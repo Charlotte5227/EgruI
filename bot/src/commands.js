@@ -1,21 +1,47 @@
 import {
   ActionRowBuilder, ButtonBuilder, ButtonStyle, ChannelType, MessageFlags,
-  ModalBuilder, PermissionFlagsBits, SlashCommandBuilder, TextInputBuilder, TextInputStyle,
+  ModalBuilder, PermissionFlagsBits, SlashCommandBuilder, TextInputBuilder, TextInputStyle, UserSelectMenuBuilder,
 } from "discord.js";
 import { randomUUID } from "node:crypto";
-import { askLocalAI, buildKnowledgeContext, parseAgentResult } from "./ai.js";
+import { askAI, buildKnowledgeContext, parseAgentResult } from "./ai.js";
 import { ensureRoomThread } from "./discord-world.js";
 import { runRoomSerial } from "./room-queue.js";
+import { handleShopComponent, handleShopModal } from "./shop.js";
 
 const ephemeral = { flags: MessageFlags.Ephemeral };
 const now = () => new Date().toISOString();
 const dead = new Set(["死亡", "void", "消滅", "墓地"]);
 const living = (x) => !dead.has(x.status) && !x.archived;
+const ITEM_RANKS = ["リター", "ジャンク", "コモン", "レア", "エピック", "リリック", "スティグマ"];
+export const BASE_ITEMS = [
+  { name: "鉛筆", rank: "リター", effect: "普通の筆記具。", status: "採用済み" },
+  { name: "ボロボロの義足", rank: "ジャンク", effect: "身体を支えるが、歩行は不安定。", status: "採用済み" },
+  { name: "貯金箱", rank: "ジャンク", effect: "少額の資金を保存できる。携帯可能。他者による回収も可能。", status: "採用済み" },
+  { name: "タンス", rank: "コモン", effect: "多額の資金を保存できる。携帯不可。物理的に可能な方法で隠せる。", status: "採用済み" },
+  { name: "白杖", rank: "コモン", effect: "地面や周囲の障害物を探ることができる。", status: "採用済み" },
+  { name: "金庫", rank: "レア", effect: "暗証番号で資金を保護する。携帯不可。", status: "採用済み" },
+  { name: "音声ガイド", rank: "レア", effect: "扉の金額や商品情報を読み上げる。聴覚が必要。", status: "採用済み" },
+  { name: "紙", rank: "リター", effect: "普通の白紙。", status: "候補" },
+  { name: "手鏡", rank: "リター", effect: "普通の鏡。", status: "候補" },
+  { name: "布", rank: "リター", effect: "普通の布。", status: "候補" },
+  { name: "ロープ", rank: "リター", effect: "普通の縄。", status: "候補" },
+  { name: "ボロボロの義手", rank: "ジャンク", effect: "物を保持できるが、扱いにくい。", status: "候補" },
+  { name: "義手", rank: "コモン", effect: "物を掴むことができる。触覚は戻らない。", status: "候補" },
+  { name: "義足", rank: "コモン", effect: "歩行を補助する。", status: "候補" },
+  { name: "車椅子", rank: "コモン", effect: "車輪を利用して移動できる。", status: "候補" },
+  { name: "松葉杖", rank: "コモン", effect: "歩行を補助する。", status: "候補" },
+  { name: "育毛剤", rank: "コモン", effect: "髪の成長を促す。具体的な効果は未確定。", status: "候補" },
+];
+
+function gameActionResponse(i, content) {
+  return i.isButton()
+    ? i.channel.send({ content, allowedMentions: { parse: [] } })
+    : i.editReply(content);
+}
 
 export const commands = [
   new SlashCommandBuilder().setName("explorer").setDescription("探索者を登録・確認します")
-    .addSubcommand((s) => s.setName("register").setDescription("ボタンから探索者を登録します")
-      .addUserOption((o) => o.setName("target").setDescription("別の人を登録する場合は運営が指定します")))
+    .addSubcommand((s) => s.setName("register").setDescription("このチャンネルに探索者登録ボタンを設置します"))
     .addSubcommand((s) => s.setName("list").setDescription("自分に紐づく探索者の記録を確認します")),
   new SlashCommandBuilder().setName("status").setDescription("現在の探索者の状態を確認します"),
   new SlashCommandBuilder().setName("return").setDescription("深度が5の倍数の部屋から入口へ戻ります"),
@@ -58,7 +84,12 @@ export const commands = [
         .addChannelOption((o) => o.setName("category").setDescription("墓地カテゴリ").addChannelTypes(ChannelType.GuildCategory).setRequired(true)))
       .addSubcommand((s) => s.setName("layer-channel").setDescription("層名と既存チャンネルを対応づけます")
         .addStringOption((o) => o.setName("layer").setDescription("層名").setRequired(true).setMaxLength(40))
-        .addChannelOption((o) => o.setName("channel").setDescription("層チャンネル").addChannelTypes(ChannelType.GuildText).setRequired(true)))),
+        .addChannelOption((o) => o.setName("channel").setDescription("層チャンネル").addChannelTypes(ChannelType.GuildText).setRequired(true)))
+      .addSubcommand((s) => s.setName("ai-provider").setDescription("AIの利用先を既定または処理別に設定します")
+        .addStringOption((o) => o.setName("task").setDescription("設定するAI処理").setRequired(true)
+          .addChoices({ name: "全体の既定", value: "default" }, { name: "進行AI", value: "progress" }, { name: "店員AI", value: "keeper" }, { name: "アイテム提案AI", value: "item" }, { name: "雑務AI", value: "chores" }))
+        .addStringOption((o) => o.setName("provider").setDescription("利用するAI").setRequired(true)
+          .addChoices({ name: "既定値に戻す", value: "inherit" }, { name: "ローカル Ollama", value: "local" }, { name: "Gemini", value: "gemini" }, { name: "Claude", value: "claude" }, { name: "OpenAI", value: "openai" })))),
 ].map((c) => c.toJSON());
 
 const settingsOf = (s) => (s.operatorSettings || []).find((x) => x.id === "global") || { id: "global", layerChannels: {} };
@@ -112,7 +143,7 @@ async function registerExplorerLocked(i, stateClient, config) {
   if (!startRoom) return i.reply({ content: "運営サイトで最初の部屋を設定してから登録してください。", ...ephemeral });
   const categoryId = settings.explorerCategoryId || config.explorerCategoryId;
   if (!categoryId) return i.reply({ content: "探索者カテゴリが未設定です。運営が /operator config explorer-category を設定してください。", ...ephemeral });
-  await i.deferReply(ephemeral);
+  await i.deferReply();
   let channel;
   try {
     const slug = name.toLocaleLowerCase("ja").replace(/[^\p{L}\p{N}-]+/gu, "-").replace(/^-|-$/g, "").slice(0, 45) || "explorer";
@@ -198,17 +229,21 @@ async function addHandoff(i, stateClient, config, item) {
 async function proposeItem(i, stateClient, config, request) {
   const state = await stateClient.read();
   const knowledge = buildKnowledgeContext(request, state.aiRulings || []);
-  const existing = (state.items || []).map((x) => x.name + "（" + x.rank + "）").join("、");
-  const prompt = "次の要望に合うアイテム案を1つ作ります。未採用案なので運営承認までゲームに適用しません。運営ルールに合わないか不明な点があれば needs_operator を true にします。\n要望: " + request +
-    "\n既存品: " + existing + "\n資料:\n" + knowledge +
-    '\nJSONだけで返答: {"name":"名称","rank":"リター|ジャンク|コモン|レア|エピック|リリック|スティグマ","effect":"効果","rationale":"根拠","needs_operator":false,"uncertainty":""}';
-  const raw = await askLocalAI({ baseUrl: config.localAiBaseUrl, model: config.localAiModel, timeoutMs: config.aiTimeoutMs, role: "item", input: prompt });
+  const existing = [...BASE_ITEMS, ...(state.items || []).filter((x) => x.approvedAt || x.status === "approved")]
+    .map((x) => x.name + "（" + x.rank + "）：" + x.effect).join("\n");
+  const prompt = "次の要望に合うアイテム案を1つ作ります。提案時に決めるのは名称・レアリティ・具体的で運用可能な効果だけです。値段は絶対に決めません。初回購入時に店員AIが価格範囲から決めるので、価格未定を理由に運営へ回さず needs_operator=false にしてください。未採用案なので運営承認までゲームに適用しません。\n要望: " + request +
+    "\n既存アイテム（重複案を避ける）:\n" + existing + "\nレアリティ基準と価格範囲（単位: 万円）:\nリター 0〜5: 使い道不明。身体の代替にならない。\nジャンク 3〜50: 使えなくもないが普通のものより劣る。\nコモン 50〜500: 役に立つ補助だが完全な代替にはならない。\nレア 500〜1,000: ありがたく、機能をほぼ代用できる。\nエピック 1,000〜100,000: 最高級。部位機能を代用し、さらに強化できる。\nリリック: 通常では考えられない特殊効果。価格範囲は未定義。\nスティグマ: ルールすら超越する深部限定の極めて貴重な効果。価格範囲は未定義。\n" +
+    "身体機能の補助と復元を区別し、通常品で視覚・聴覚などを安易に置き換えません。複雑な耐久値、成功率、容量差などを追加しません。採用済み基本品と候補品の内容:\n" + BASE_ITEMS.map((x) => x.status + "・" + x.name + "／" + x.rank + "／" + x.effect).join("\n") +
+    "\n運営資料:\n" + knowledge +
+    '\nJSONのみ: {"name":"名称","rank":"ランク名","effect":"効果と制約の詳細","rationale":"この効果にこのレアリティを選んだ理由","needs_operator":false,"uncertainty":""}';
+  const raw = await askAI({ config, task: "item", operatorSettings: settingsOf(state), timeoutMs: config.aiTimeoutMs, role: "item", input: prompt });
   const parsed = parseAgentResult(raw);
   const start = raw.indexOf("{"), end = raw.lastIndexOf("}");
   const item = JSON.parse(raw.slice(start, end + 1));
-  if (parsed.needsOperator || !item.name || !item.rank || !item.effect) throw new Error(parsed.uncertainty || "提案の形式を確認できませんでした。");
+  const rank = ITEM_RANKS.find((value) => String(item.rank || "").includes(value));
+  if (parsed.needsOperator || !item.name || !rank || !item.effect) throw new Error(parsed.uncertainty || "提案の形式を確認できませんでした。");
   const proposal = { id: randomUUID().slice(0, 8), status: "pending", name: String(item.name).slice(0, 80),
-    rank: String(item.rank).slice(0, 30), effect: String(item.effect).slice(0, 1000),
+    rank, effect: String(item.effect).slice(0, 1000),
     rationale: String(item.rationale || "").slice(0, 1000), request, createdByDiscordId: i.user.id, createdAt: now() };
   await stateClient.transact(i.id, (s) => {
     s.itemProposals ||= []; s.itemProposals.unshift(proposal);
@@ -225,12 +260,11 @@ export async function handleCommand(i, stateClient, config) {
       const list = owned(state, i.user.id);
       return i.reply({ content: list.length ? list.map((x) => "• **" + x.name + "** · " + x.status).join("\n").slice(0, 1800) : "探索者記録はありません。", ...ephemeral });
     }
-    const target = i.options.getUser("target") || i.user;
-    if (target.id !== i.user.id && !isOperator(i, state, config.operatorRoleIds)) return i.reply({ content: "別の人を登録できるのは運営だけです。", ...ephemeral });
+    if (!isOperator(i, state, config.operatorRoleIds)) return i.reply({ content: "登録ボタンを設置できるのは運営だけです。既に設置されたボタンは全員が使えます。", ...ephemeral });
     const row = new ActionRowBuilder().addComponents(new ButtonBuilder()
-      .setCustomId("er:start:" + target.id + ":" + i.user.id)
-      .setLabel(target.id === i.user.id ? "自分の探索者を登録" : "指定ユーザーを登録").setStyle(ButtonStyle.Primary));
-    return i.reply({ content: "ボタンを押して探索者名と人物設定を入力してください。", components: [row], ...ephemeral });
+      .setCustomId("er:register")
+      .setLabel("探索者を登録").setStyle(ButtonStyle.Primary));
+    return i.reply({ content: "## 探索者登録\n登録する方は下のボタンを押してください。アカウントを選択して、探索者の名前と人物設定を入力できます。", components: [row] });
   }
   if (i.commandName === "status") {
     const state = await stateClient.read();
@@ -247,18 +281,19 @@ export async function handleCommand(i, stateClient, config) {
       "\n所持金: " + Number(x.money || 0).toLocaleString("ja-JP") + "万円\n通過扉: " + Number(x.passedDoors || 0) + "枚\n身体: " + ((x.missingParts || []).join("、") || "記録なし") +
       (roomThread ? "\n部屋の会話: " + roomThread.toString() : ""));
   }
-  if (i.commandName === "return") {
+  if (i.commandName === "return" || (i.isButton() && i.customId === "er:return")) {
     if (!i.guild || !i.channel?.isThread()) return i.reply({ content: "部屋のプライベートスレッド内で実行してください。", ...ephemeral });
-    await i.deferReply(ephemeral);
+    if (i.isButton()) await i.deferUpdate();
+    else await i.deferReply();
     const state = await stateClient.read();
-    if (settingsOf(state).gameMode === "paused") return i.editReply("現在、運営がゲーム進行を一時停止しています。");
+    if (settingsOf(state).gameMode === "paused") return gameActionResponse(i, "現在、運営がゲーム進行を一時停止しています。");
     const room = findRoomForThread(state, i.channel.id);
     const explorer = room && findExplorerAtRoom(state, i.user.id, room.id);
     const entrance = (state.rooms || []).find((x) => x.isInitial && !x.voided && !x.archived);
-    if (!room || !explorer) return i.editReply("この部屋にいる探索者の記録が見つかりません。");
+    if (!room || !explorer) return gameActionResponse(i, "この部屋にいる探索者の記録が見つかりません。");
     const depth = Number(room.depth);
-    if (!(depth > 0 && depth % 5 === 0)) return i.editReply("深度が5の倍数の部屋でのみ、入口へ帰還できます。");
-    if (!entrance) return i.editReply("入口部屋が見つかりません。運営へ確認してください。");
+    if (!(depth > 0 && depth % 5 === 0)) return gameActionResponse(i, "深度が5の倍数の部屋でのみ、入口へ帰還できます。");
+    if (!entrance) return gameActionResponse(i, "入口部屋が見つかりません。運営へ確認してください。");
     const result = await runRoomSerial(room.id, () => stateClient.transact(i.id, (draft) => {
       const current = (draft.explorers || []).find((x) => x.id === explorer.id && living(x));
       const currentRoom = (draft.rooms || []).find((x) => x.id === room.id && !x.voided);
@@ -271,21 +306,22 @@ export async function handleCommand(i, stateClient, config) {
       writeAudit(draft, "帰還", "探索進行", current.name, "深度 " + currentRoom.depth + " → 入口。所持金・身体・所持品はそのまま。", i.user.id);
       return { changed: true, value: { entranceId: start.id, name: current.name } };
     }));
-    if (result.value?.error) return i.editReply(result.value.error);
+    if (result.value?.error) return gameActionResponse(i, result.value.error);
     const start = result.state?.rooms?.find((x) => x.id === result.value?.entranceId);
-    if (!start) return i.editReply("入口への帰還は記録しましたが、部屋スレッドを確認できません。運営へ連絡してください。");
+    if (!start) return gameActionResponse(i, "入口への帰還は記録しましたが、部屋スレッドを確認できません。運営へ連絡してください。");
     const thread = await ensureRoomThread({ guild: i.guild, roomId: start.id, explorerId: explorer.id, userId: i.user.id, stateClient, config });
-    return i.editReply("入口へ戻りました。所持金・身体・所持品はそのままです。\n" + thread.toString());
+    return gameActionResponse(i, "入口へ戻りました。所持金・身体・所持品はそのままです。\n" + thread.toString());
   }
-  if (i.commandName === "explore") {
+  if (i.commandName === "explore" || (i.isButton() && i.customId.startsWith("er:door:"))) {
     if (!i.guild || !i.channel?.isThread()) return i.reply({ content: "部屋のプライベートスレッド内で実行してください。", ...ephemeral });
-    await i.deferReply(ephemeral);
-    const doorNumber = i.options.getInteger("door", true);
+    if (i.isButton()) await i.deferUpdate();
+    else await i.deferReply();
+    const doorNumber = i.isButton() ? Number(i.customId.split(":")[2]) : i.options.getInteger("door", true);
     const state = await stateClient.read();
-    if (settingsOf(state).gameMode === "paused") return i.editReply("現在、運営がゲーム進行を一時停止しています。");
+    if (settingsOf(state).gameMode === "paused") return gameActionResponse(i, "現在、運営がゲーム進行を一時停止しています。");
     const room = findRoomForThread(state, i.channel.id);
     const explorer = room && findExplorerAtRoom(state, i.user.id, room.id);
-    if (!room || !explorer) return i.editReply("この部屋にいる探索者の記録が見つかりません。");
+    if (!room || !explorer) return gameActionResponse(i, "この部屋にいる探索者の記録が見つかりません。");
     const result = await runRoomSerial(room.id, async () => {
       const latest = await stateClient.read();
       const currentRoom = (latest.rooms || []).find((x) => x.id === room.id && !x.voided && !x.archived);
@@ -302,10 +338,11 @@ export async function handleCommand(i, stateClient, config) {
       if (!existing) {
         const candidates = (latest.events || []).filter((x) => x.isEventTemplate && !x.archived && !x.voided);
         const catalog = candidates.map((x) => ({ id: x.id, title: x.title, description: x.description || "", priceGuidance: x.priceGuidance || "価格の目安なし" }));
+        const approvedItems = [...BASE_ITEMS.filter((x) => x.status === "採用済み"), ...(latest.items || []).filter((x) => (x.approvedAt || x.status === "approved") && !x.voided).map((x) => ({ name: x.name, rank: x.rank, effect: x.effect, status: "採用済み" }))];
         const knowledge = buildKnowledgeContext("扉を開く 部屋生成 イベント 価格 " + amount, latest.aiRulings || []);
-        const prompt = "探索者が今選んだ扉を開きます。扉先の部屋は今この瞬間に新規生成し、存在済みの部屋を接続先に探してはいけません。扉価格は " + amount + " 万円です。イベントは必須ではありません。イベント候補一覧がある場合、候補の価格目安と扉価格、ルールを見て起こすのが自然な場合にだけ最大1件選びます。候補の説明にないイベントは選べません。候補がない、または何も起きない判断なら event_id を空文字にします。価格は固定式・確率表ではなく参考材料です。高額なら深層ワープや珍しい品、安価なら浅層ワープや損失、中間なら通常の部屋や小さな品などもあり得ますが必然ではありません。深度は通常1増やし、ワープ等を候補イベントが明示する場合だけルールに従って変更します。部屋は探索者に見える情報だけで構成します。不明・長時間を要する裁定は needs_operator=true にします。\n現在の探索者: " + JSON.stringify({ name: current.name, depth: currentRoom.depth, money: current.money, missingParts: current.missingParts || [], carriedItems: (latest.items || []).filter((x) => x.ownerId === current.id && !x.voided).map((x) => x.name) }) + "\n現在の部屋: " + JSON.stringify({ name: currentRoom.name, layer: currentRoom.layer, depth: currentRoom.depth, description: currentRoom.description }) + "\n扉: " + JSON.stringify({ number: doorNumber, price: amount, notes: door.notes || "" }) + "\nイベント候補: " + JSON.stringify(catalog) + "\n運営ルール・過去判断: " + knowledge + '\nJSONのみ: {"name":"部屋名","layer":"層名","depth":1,"description":"見える情報と選ばれたイベントを含む部屋描写","keeper_name":"店員名","event_id":"候補IDまたは空文字","event_reason":"価格との関係","needs_operator":false,"uncertainty":""}';
+        const prompt = "探索者が今選んだ扉を開きます。扉先の部屋は今この瞬間に新規生成し、存在済みの部屋を接続先に探してはいけません。扉価格は " + amount + " 万円です。イベントは必須ではありません。イベント候補一覧がある場合、候補の価格目安と扉価格、ルールを見て起こすのが自然な場合にだけ最大1件選びます。候補の説明にないイベントは選べません。候補がない、または何も起きない判断なら event_id を空文字にします。価格は固定式・確率表ではなく参考材料です。高額なら深層ワープや珍しい品、安価なら浅層ワープや損失、中間なら通常の部屋や小さな品などもあり得ますが必然ではありません。深度は通常1増やし、ワープ等を候補イベントが明示する場合だけルールに従って変更します。部屋は探索者に見える情報だけで構成します。店員が生成された時点の商品も決め、購入されるまで変えず、売れたら減るだけで補充しません。採用済みアイテム一覧から0〜4品を選んで stock に入れます。商品情報は名称・レアリティ・詳細だけとし、価格は絶対に指定しません。価格帯はリター0〜5万円（使い道不明、身体代替不可）、ジャンク3〜50万円（使えるが劣る）、コモン50〜500万円（有用な補助、完全代替不可）、レア500〜1,000万円（機能をほぼ代用）、エピック1,000〜100,000万円（最高級、代用に加え強化）。リリックとスティグマの価格範囲は未定義のままです。アイテムの値段が未確定という理由で運営に判断を回してはいけません。\n採用済みアイテム: " + JSON.stringify(approvedItems) + "\n不明・長時間を要する裁定は needs_operator=true にします。\n現在の探索者: " + JSON.stringify({ name: current.name, depth: currentRoom.depth, money: current.money, missingParts: current.missingParts || [], carriedItems: (latest.items || []).filter((x) => x.ownerId === current.id && !x.voided).map((x) => x.name) }) + "\n現在の部屋: " + JSON.stringify({ name: currentRoom.name, layer: currentRoom.layer, depth: currentRoom.depth, description: currentRoom.description }) + "\n扉: " + JSON.stringify({ number: doorNumber, price: amount, notes: door.notes || "" }) + "\nイベント候補: " + JSON.stringify(catalog) + "\n運営ルール・過去判断: " + knowledge + '\nJSONのみ: {"name":"部屋名","layer":"層名","depth":1,"description":"見える情報と選ばれたイベントを含む部屋描写","keeper_name":"店員名","stock":[{"name":"商品名","rank":"レアリティ","effect":"詳細な効果"}],"event_id":"候補IDまたは空文字","event_reason":"価格との関係","needs_operator":false,"uncertainty":""}';
         let raw;
-        try { raw = await askLocalAI({ baseUrl: config.localAiBaseUrl, model: config.localAiModel, timeoutMs: config.aiTimeoutMs, role: "progress", input: prompt }); }
+        try { raw = await askAI({ config, task: "progress", operatorSettings: settingsOf(latest), timeoutMs: config.aiTimeoutMs, role: "progress", input: prompt }); }
         catch (error) { const id = await addHandoff(i, stateClient, config, { kind: "room-generation", explorerId: current.id, roomId: currentRoom.id, roomThreadId: i.channel.id, caseSummary: current.name + " が深度 " + currentRoom.depth + " で扉 " + doorNumber + "（" + amount + "万円）を開こうとしています。", uncertainPoint: "部屋生成AIの応答に失敗しました。", aiReason: error.message }); return { error: "部屋の生成に時間がかかっているか、AIに接続できません。運営へ状況を送りました。受付番号: " + id }; }
         let proposal;
         try { const start = raw.indexOf("{"); const end = raw.lastIndexOf("}"); proposal = JSON.parse(raw.slice(start, end + 1)); }
@@ -323,6 +360,12 @@ export async function handleCommand(i, stateClient, config) {
           visitorIds: [current.id], createdAt: now(), updatedAt: now(),
         };
         generated.keeperId = randomUUID();
+        const knownNames = new Set(approvedItems.map((x) => x.name));
+        generated.stock = (Array.isArray(proposal.stock) ? proposal.stock : []).slice(0, 4)
+          .filter((x) => x && typeof x.name === "string" && knownNames.has(x.name))
+          .map((x) => approvedItems.find((known) => known.name === x.name))
+          .map((x) => ({ name: x.name.slice(0, 80), rank: x.rank.slice(0, 30), effect: x.effect.slice(0, 1000) }));
+        if (!generated.stock.length) generated.stock = [...approvedItems].sort(() => Math.random() - 0.5).slice(0, 3).map((x) => ({ name: x.name, rank: x.rank, effect: x.effect }));
       }
       const target = existing || generated;
       const receipt = await stateClient.transact(i.id, (draft) => {
@@ -340,6 +383,13 @@ export async function handleCommand(i, stateClient, config) {
           draft.rooms ||= []; draft.rooms.unshift(destination);
           const keeper = { id: destination.keeperId, roomId: destination.id, name: String(proposal.keeper_name).slice(0, 60), inventory: [], createdAt: now() };
           draft.keepers ||= []; draft.keepers.unshift(keeper);
+          draft.items ||= [];
+          for (const product of generated.stock || []) {
+            const item = { id: randomUUID(), name: product.name, rank: product.rank, effect: product.effect,
+              price: "", location: "shop", ownerId: "", roomId: destination.id, shopKeeperId: keeper.id,
+              catalogKey: product.name.toLocaleLowerCase("ja"), createdAt: now() };
+            draft.items.unshift(item); keeper.inventory.push(item.id);
+          }
           liveDoor.destinationId = destination.id;
           if (selectedEvent) {
             draft.events ||= [];
@@ -363,19 +413,19 @@ export async function handleCommand(i, stateClient, config) {
     if (result?.error) {
       if (result.handoff) {
         const id = await addHandoff(i, stateClient, config, { kind: "door-price", explorerId: explorer.id, roomId: room.id, roomThreadId: i.channel.id, caseSummary: explorer.name + " が「" + (room.name || "部屋") + "」の扉 " + doorNumber + " を開こうとしています。", uncertainPoint: result.error });
-        return i.editReply(result.error + " 運営へ送りました。受付番号: " + id);
+        return gameActionResponse(i, result.error + " 運営へ送りました。受付番号: " + id);
       }
-      return i.editReply(result.error);
+      return gameActionResponse(i, result.error);
     }
     const targetRoom = result?.target;
-    if (!targetRoom) return i.editReply("移動記録は保存しました。移動先のDiscord設定を運営に確認してください。");
+    if (!targetRoom) return gameActionResponse(i, "移動記録は保存しました。移動先のDiscord設定を運営に確認してください。");
     try {
       const thread = await ensureRoomThread({ guild: i.guild, roomId: targetRoom.id, explorerId: explorer.id, userId: i.user.id, stateClient, config });
-      return i.editReply("**" + result.value.targetName + "** へ移動しました。" + (result.value.created ? " 扉を開いた時点で部屋を生成しました。" : "") + " 扉の値段 " + result.value.cost + "万円を支払いました。" + (result.value.eventTitle ? "\n発生したイベント: " + result.value.eventTitle : "") + "\n" + thread.toString());
+      return gameActionResponse(i, "**" + result.value.targetName + "** へ移動しました。" + (result.value.created ? " 扉を開いた時点で部屋を生成しました。" : "") + " 扉の値段 " + result.value.cost + "万円を支払いました。" + (result.value.eventTitle ? "\n発生したイベント: " + result.value.eventTitle : "") + "\n" + thread.toString());
     } catch (error) {
       console.error("Room transition thread failed", error);
       const id = await addHandoff(i, stateClient, config, { kind: "room-thread", explorerId: explorer.id, roomId: targetRoom.id, caseSummary: explorer.name + " の移動記録は保存済み。到着先「" + (targetRoom.name || "部屋") + "」のスレッド作成に失敗しました。", uncertainPoint: error.message });
-      return i.editReply("移動記録は保存しましたが、到着先スレッドを作れませんでした。運営確認の受付番号: " + id);
+      return gameActionResponse(i, "移動記録は保存しましたが、到着先スレッドを作れませんでした。運営確認の受付番号: " + id);
     }
   }
   if (i.commandName === "handoff") {
@@ -392,14 +442,30 @@ export async function handleCommand(i, stateClient, config) {
   if (group === "config") {
     if (sub === "show") {
       const s = settingsOf(state);
+      const aiRoute = (task) => (s.aiProviders || {})[task] || (config.aiProviders || {})[task] || (s.aiProviders || {}).default || (config.aiProviders || {}).default || "gemini";
       return i.editReply("通知先: " + (s.operatorChannelId ? "<#" + s.operatorChannelId + ">" : "未設定") +
         "\n運営ロール: " + (s.operatorRoleId ? "<@&" + s.operatorRoleId + ">" : "環境設定") +
         "\n探索者カテゴリ: " + (s.explorerCategoryId ? "<#" + s.explorerCategoryId + ">" : "未設定") +
         "\n層カテゴリ: " + (s.layerCategoryId ? "<#" + s.layerCategoryId + ">" : "未設定") +
         "\n墓地カテゴリ: " + (s.graveyardCategoryId ? "<#" + s.graveyardCategoryId + ">" : "未設定") +
-        "\n層対応: " + (Object.entries(s.layerChannels || {}).map(([k, v]) => k + " → <#" + v + ">").join("、") || "未設定"));
+        "\n層対応: " + (Object.entries(s.layerChannels || {}).map(([k, v]) => k + " → <#" + v + ">").join("、") || "未設定") +
+        "\nAI利用先: " + ["default", "progress", "keeper", "item", "chores"].map((task) => task + "=" + aiRoute(task)).join(" / "));
     }
     const ch = i.options.getChannel("channel"), cat = i.options.getChannel("category"), role = i.options.getRole("role");
+    if (sub === "ai-provider") {
+      const task = i.options.getString("task", true);
+      const provider = i.options.getString("provider", true);
+      await stateClient.transact(i.id, (draft) => {
+        const s = ensureSettings(draft);
+        s.aiProviders ||= {};
+        if (provider === "inherit") delete s.aiProviders[task];
+        else s.aiProviders[task] = provider;
+        s.updatedAt = now(); s.updatedByDiscordId = i.user.id;
+        writeAudit(draft, "AI利用先を変更", "Bot設定", task, provider === "inherit" ? "既定値に戻す" : provider, i.user.id);
+        return { changed: true, value: { task, provider } };
+      });
+      return i.editReply(provider === "inherit" ? "AI利用先を既定値に戻しました。" : "AI利用先を保存しました。処理中の次のAI呼び出しから適用されます。APIキーはVMの.envに設定してください。");
+    }
     await stateClient.transact(i.id, (draft) => {
       const s = ensureSettings(draft);
       if (sub === "ops-channel") s.operatorChannelId = ch.id;
@@ -480,7 +546,7 @@ export async function handleCommand(i, stateClient, config) {
     const request = i.options.getString("request", true).trim();
     try {
       const item = await proposeItem(i, stateClient, config, request);
-      return i.editReply("未採用アイテム案を作成しました。提案番号: " + item.id + "\n**" + item.name + "** · " + item.rank + "\n" + item.effect + "\n\n運営の審査待ちです。");
+      return i.editReply("未採用アイテム案を作成しました。提案番号: " + item.id + "\n**" + item.name + "** · " + item.rank + "\n" + item.effect + "\nレアリティの理由: " + item.rationale + "\n価格は未設定です。初回購入時に店員AIが価格帯内で提示します。\n\n運営の審査待ちです。");
     } catch (error) {
       const id = await addHandoff(i, stateClient, config, { kind: "item-proposal", caseSummary: request, uncertainPoint: "アイテム案を完成できませんでした。", aiReason: error.message });
       return i.editReply("提案を完了できず運営へ引き継ぎました。受付番号: " + id);
@@ -494,7 +560,7 @@ export async function handleCommand(i, stateClient, config) {
       p.status = decision; p.reviewedAt = now(); p.reviewedByDiscordId = i.user.id; p.reviewReason = reason;
       if (decision === "approved") {
         draft.items ||= [];
-        draft.items.unshift({ id: randomUUID(), name: p.name, rank: p.rank, effect: p.effect, price: "", location: "", ownerId: "", createdBy: "AI提案:" + p.id, approvedAt: now() });
+        draft.items.unshift({ id: randomUUID(), name: p.name, rank: p.rank, effect: p.effect, price: "", location: "catalog", ownerId: "", roomId: "", catalogKey: p.name.toLocaleLowerCase("ja"), createdBy: "AI提案:" + p.id, approvedAt: now() });
       }
       writeAudit(draft, decision === "approved" ? "アイテム案採用" : "アイテム案却下", "アイテム提案", p.name, reason, i.user.id);
       return { changed: true, value: { decision } };
@@ -504,18 +570,30 @@ export async function handleCommand(i, stateClient, config) {
 }
 
 export async function handleComponent(i, stateClient, config) {
-  if (!i.isButton() || !i.customId.startsWith("er:start:")) return false;
-  const [, , targetId, actorId] = i.customId.split(":");
-  if (i.user.id !== actorId) { await i.reply({ content: "登録を開始した人だけが続けられます。", ...ephemeral }); return true; }
-  if (i.user.id !== targetId) {
+  const shopHandled = await handleShopComponent(i, stateClient, config);
+  if (shopHandled !== false) return shopHandled;
+  if (i.isUserSelectMenu() && i.customId.startsWith("er:target:")) {
+    const actorId = i.customId.split(":")[2];
+    if (i.user.id !== actorId) { await i.reply({ content: "この登録画面を開いた人だけが続けられます。", ...ephemeral }); return true; }
+    const targetId = i.values[0];
     const state = await stateClient.read();
-    if (!isOperator(i, state, config.operatorRoleIds)) { await i.reply({ content: "別のユーザーを登録できるのは運営だけです。", ...ephemeral }); return true; }
+    if (targetId !== i.user.id && !isOperator(i, state, config.operatorRoleIds)) { await i.reply({ content: "別のユーザーを登録できるのは運営だけです。", ...ephemeral }); return true; }
+    await i.showModal(registrationModal(targetId, actorId));
+    return true;
   }
-  await i.showModal(registrationModal(targetId, actorId));
-  return true;
+  if (!i.isButton()) return false;
+  if (i.customId === "er:register") {
+    const select = new UserSelectMenuBuilder().setCustomId("er:target:" + i.user.id)
+      .setPlaceholder("探索者を登録するアカウントを選択").setMinValues(1).setMaxValues(1);
+    return i.reply({ content: "登録するDiscordアカウントを選択してください。自分以外を選べるのは運営だけです。", components: [new ActionRowBuilder().addComponents(select)], ...ephemeral });
+  }
+  if (i.customId.startsWith("er:door:") || i.customId === "er:return") return handleCommand(i, stateClient, config);
+  return false;
 }
 
 export async function handleModal(i, stateClient, config) {
+  const shopHandled = await handleShopModal(i, stateClient, config);
+  if (shopHandled !== false) return shopHandled;
   if (!i.isModalSubmit() || !i.customId.startsWith("er:submit:")) return false;
   await registerExplorer(i, stateClient, config);
   return true;
@@ -532,3 +610,4 @@ export function findRoomForThread(state, id) {
 export function findExplorerAtRoom(state, userId, roomId) {
   return (state.explorers || []).find((x) => x.discordUserId === userId && x.locationId === roomId && living(x));
 }
+

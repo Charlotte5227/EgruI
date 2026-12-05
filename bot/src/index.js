@@ -1,8 +1,8 @@
 import { Client, Events, GatewayIntentBits, MessageFlags } from "discord.js";
 import { loadConfig } from "./config.js";
-import { handleCommand, handleComponent, handleModal, createAiHandoff, findRoomForThread, findExplorerAtRoom } from "./commands.js";
+import { handleCommand, handleComponent, handleModal, createAiHandoff, findRoomForThread, findExplorerAtRoom, BASE_ITEMS } from "./commands.js";
 import { StateClient } from "./state-client.js";
-import { askLocalAI, buildKnowledgeContext, parseAgentResult, loadRulebooks, rulebookStatus } from "./ai.js";
+import { askAI, buildKnowledgeContext, parseAgentResult, loadRulebooks, rulebookStatus } from "./ai.js";
 import { runRoomSerial } from "./room-queue.js";
 import { randomUUID } from "node:crypto";
 
@@ -113,20 +113,12 @@ async function processRoomMessage(message) {
     return;
   }
 
-  if (!config.localAiBaseUrl || !config.localAiModel) {
-    const id = await createAiHandoff({ id: message.id, user: message.author, client }, stateClient, config, {
-      kind: "local-ai-unavailable", explorerId: explorer.id, roomId: room.id, roomThreadId: message.channel.id,
-      caseSummary: handoffSummary(explorer, room, state, message.content), uncertainPoint: "ローカルAIへの接続設定がありません。",
-    });
-    await message.reply("この行動を処理できるAIに接続できません。運営へ確認を送りました（受付番号: " + id + "）。").catch(() => {});
-    return;
-  }
-
   await runRoomSerial(room.id, async () => {
     const fresh = await stateClient.read();
     const currentRoom = findRoomForThread(fresh, message.channel.id);
     const currentExplorer = currentRoom && findExplorerAtRoom(fresh, message.author.id, currentRoom.id);
     if (!currentRoom || !currentExplorer) return;
+    const currentOperatorSettings = (fresh.operatorSettings || []).find((x) => x.id === "global") || {};
     const role = selectRole(message.content, currentRoom);
     const recent = await message.channel.messages.fetch({ limit: 12 }).catch(() => null);
     const transcript = recent
@@ -149,15 +141,12 @@ async function processRoomMessage(message) {
       "JSONだけで返答: {\"reply\":\"プレイヤーへの返答\",\"decision\":\"判断内容または空欄\",\"rationale\":\"理由\",\"death\":false,\"death_reason\":\"死亡時の理由\",\"needs_operator\":false,\"uncertainty\":\"不明点\"}\n心臓または脳が特別なアイテム等なしに失われた場合、またはイベント等で死亡が明白なら death=true にします。身体状態は欠損による不便と手持ちアイテム・状況を考えて判断します。死亡か迷うなら death=false と needs_operator=true にし、運営に確認します。\n\n状況:\n" + JSON.stringify(context);
     let result;
     try {
-      const raw = await askLocalAI({
-        baseUrl: config.localAiBaseUrl, model: config.localAiModel, timeoutMs: config.aiTimeoutMs,
-        role, input: prompt,
-      });
+      const raw = await askAI({ config, task: role, operatorSettings: currentOperatorSettings, timeoutMs: config.aiTimeoutMs, role, input: prompt });
       result = parseAgentResult(raw);
     } catch (error) {
       const id = await createAiHandoff({ id: message.id, user: message.author, client }, stateClient, config, {
         kind: "ai-timeout-or-error", explorerId: currentExplorer.id, roomId: currentRoom.id, roomThreadId: message.channel.id,
-        caseSummary: handoffSummary(currentExplorer, currentRoom, fresh, message.content), uncertainPoint: "ローカルAIの応答が時間切れ、または読み取り不能でした。",
+        caseSummary: handoffSummary(currentExplorer, currentRoom, fresh, message.content), uncertainPoint: "選択されたAIの応答が時間切れ、または読み取り不能でした。",
         aiReason: error.message,
       });
       await message.reply("判断に時間がかかっているため、運営へ引き継ぎました（受付番号: " + id + "）。").catch(() => {});
@@ -208,6 +197,18 @@ async function processRoomMessage(message) {
 try {
   const loaded = await loadRulebooks({ operatorPath: config.operatorRulebookPath, playerPath: config.playerRulebookPath });
   console.info("Rulebooks loaded", loaded);
+  await stateClient.transact("base-item-catalog-v1", (draft) => {
+    draft.items ||= [];
+    let added = 0;
+    for (const item of BASE_ITEMS.filter((x) => x.status === "採用済み")) {
+      const key = item.name.toLocaleLowerCase("ja");
+      if (draft.items.some((x) => x.catalogKey === key || (x.name === item.name && x.location === "catalog"))) continue;
+      draft.items.unshift({ id: "base-" + key.replace(/[^\p{L}\p{N}]+/gu, "-"), name: item.name, rank: item.rank,
+        effect: item.effect, price: "", location: "catalog", ownerId: "", roomId: "", catalogKey: key, createdAt: new Date().toISOString() });
+      added++;
+    }
+    return { changed: added > 0, value: { added } };
+  }).then((result) => console.info("Base item catalog", result.value));
 } catch (error) {
   console.error("Rulebook load failed; AI actions will be handed to operators", error.message);
 }
@@ -222,6 +223,8 @@ client.on(Events.InteractionCreate, async (interaction) => {
   try {
     if (interaction.isChatInputCommand()) await handleCommand(interaction, stateClient, config);
     else if (interaction.isButton()) await handleComponent(interaction, stateClient, config);
+    else if (interaction.isUserSelectMenu()) await handleComponent(interaction, stateClient, config);
+    else if (interaction.isStringSelectMenu()) await handleComponent(interaction, stateClient, config);
     else if (interaction.isModalSubmit()) await handleModal(interaction, stateClient, config);
   } catch (error) {
     console.error("Interaction failed", { id: interaction.id, error });
@@ -237,3 +240,4 @@ client.on(Events.MessageCreate, async (message) => {
 });
 
 await client.login(config.token);
+
