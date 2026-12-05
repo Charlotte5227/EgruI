@@ -385,9 +385,11 @@ export async function handleCommand(i, stateClient, config) {
           draft.keepers ||= []; draft.keepers.unshift(keeper);
           draft.items ||= [];
           for (const product of generated.stock || []) {
+            const catalogKey = product.name.toLocaleLowerCase("ja");
+            const pricedReference = draft.items.find((x) => (x.catalogKey || x.name.toLocaleLowerCase("ja")) === catalogKey && x.price !== "" && x.price != null && Number.isFinite(Number(x.price)));
             const item = { id: randomUUID(), name: product.name, rank: product.rank, effect: product.effect,
-              price: "", location: "shop", ownerId: "", roomId: destination.id, shopKeeperId: keeper.id,
-              catalogKey: product.name.toLocaleLowerCase("ja"), createdAt: now() };
+              price: pricedReference ? Number(pricedReference.price) : "", location: "shop", ownerId: "", roomId: destination.id, shopKeeperId: keeper.id,
+              catalogKey, createdAt: now() };
             draft.items.unshift(item); keeper.inventory.push(item.id);
           }
           liveDoor.destinationId = destination.id;
