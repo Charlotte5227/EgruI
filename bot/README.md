@@ -27,7 +27,7 @@ The bot uses `GET /api/state` and compare-and-swap `POST /api/state`. A 409 resp
 
 The existing API is intentionally unauthenticated and the shared state is public. Discord snowflake IDs are stored on explorer records to associate them with their owner; bot replies never include another player's records. Do not store tokens, API keys, private rulebooks, or operator-only notes in the repository or player messages.
 
-The current commands only cover the first integration phase. They do not decide door prices, events, item effects, bodily survival, death, return, or void. Those need their deterministic rules and AI/operator handoff implemented as separate operations before they can affect the game.
+The current commands only cover the first integration phase. They do not decide door prices, events, item effects, bodily survival, death, return, or void. Those need their deterministic rules and AI/operator handoff implemented as separate operations before they can affect the game. See [STATUS.md](STATUS.md) for the implementation boundary and setup requirements.
 
 ## Rule knowledge
 
