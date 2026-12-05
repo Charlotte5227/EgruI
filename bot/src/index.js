@@ -91,6 +91,14 @@ async function applyDeath(message, explorerId, roomId, stateClient, config, reas
 
 async function processRoomMessage(message) {
   if (!message.guild || message.author.bot || message.webhookId || !message.channel.isThread()) return;
+  const botUserId = client.user?.id;
+  if (!botUserId) return;
+  let addressedToBot = message.mentions.has(botUserId);
+  if (!addressedToBot && message.reference?.messageId) {
+    const referencedMessage = await message.fetchReference().catch(() => null);
+    addressedToBot = referencedMessage?.author?.id === botUserId;
+  }
+  if (!addressedToBot) return;
   const state = await stateClient.read();
   const room = findRoomForThread(state, message.channel.id);
   if (!room) return;
