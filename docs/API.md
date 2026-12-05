@@ -2,54 +2,34 @@
 
 ベースURL: `https://egrui-operations.charlotte-5227.chatgpt.site`
 
-このAPIは現在、認証なしの読み書きAPIです。URLを知っている人は記録を読んだり変更したりできます。Discord Botなどから利用する場合は、Bot専用の認証と権限設計を別途追加してください。ブラウザーに秘密鍵を置かないでください。
+このAPIはリンクを知る人が閲覧・編集できる公開APIです。認証はありません。秘密情報や公開したくない個人情報を保存しないでください。Site版、GitHub Pages版、Discord Botが同じ世界記録を利用します。
 
 ## GET /api/state
 
-現在の運営記録を返します。
+画面とBot向けに、探索者・部屋・アイテムなどを配列形式で返します。画面/APIの形は従来版と互換ですが、D1内部では各記録を`world_records(collection, id)`の個別行として保存します。各行に`_version`が付き、`_revision`は一覧の変更回数です。
 
 ```http
 GET /api/state
 Accept: application/json
 ```
 
-レスポンス例（実際のデータ項目を一部省略）:
-
-```json
-{
-  "_revision": 12,
-  "explorers": [],
-  "rooms": [],
-  "items": []
-}
-```
-
-`_revision`は競合検出用の整数です。
-
 ## POST /api/state
 
-GETで取得したオブジェクトを更新し、取得時の`_revision`を含めて送信します。成功すると次のrevisionがレスポンスに含まれます。
+取得した一覧を更新してPOSTします。変更のない記録は保存し直さず、変わった行だけをその行の版番号で条件付き更新します。`_revision`のみの競合ではなく、同じ探索者・部屋など同一レコードが先に変更されたときに`409 Conflict`になります。別の部屋や別の探索者に対する更新は独立して保存できます。
 
 ```http
 POST /api/state
 Content-Type: application/json
 ```
 
-```json
-{
-  "_revision": 12,
-  "explorers": [],
-  "rooms": [],
-  "items": []
-}
-```
+新しいレコードは`_version: 0`または版番号なしで追加します。既存のレコードを更新する場合は、GETで得た`_version`をそのまま保ってください。成功すると最新版の`state`が返ります。409を受けた時は最新一覧を取り直し、対象レコードの内容を再確認します。古い全体データをそのまま再送しないでください。
 
-成功レスポンスは`{"ok":true,"revision":13}`です。別の保存が先に行われていた場合はHTTP `409 Conflict`になり、データは上書きされません。競合応答の本文に現在のrevisionが含まれない場合もあるため、最新状態をGETして変更内容を再検証してから送信してください。古い状態全体をそのまま再送しないでください。
+voidやバックアップ置換など、記録そのものを削除する必要がある操作は、同じPOST本文の`hardDelete`配列に`{ "collection": "rooms", "id": "...", "_version": 1 }`の形で対象を明記します。削除も対象行の版番号が一致するときだけ保存されます。
 
 ## CORS
 
-ブラウザー利用向けにGitHub PagesオリジンとSite自身のオリジンを許可しています。BotやサーバーからのHTTPリクエストでは通常CORSの制約は適用されませんが、認証は現在ありません。
+GitHub Pagesオリジン（`https://charlotte5227.github.io`）とSite自身のオリジンからのブラウザーAPI利用を許可しています。Botなどサーバー間通信では通常CORSは不要です。CORSは認証や利用者制限の代わりにはなりません。
 
-## Botの追加フィールド
+## D1移行
 
-Botは同じJSON状態に`botReceipts`（短期重複防止）、`botControl`（停止・再開）、`botHandoffs`（運営引き継ぎ）を追加します。これらは任意の拡張フィールドです。現APIは既知の記録配列を検証し、他のJSONフィールドを保持します。共有API自体は認証なしなので、これらの値もAPIから読み取れます。
+`drizzle/0001_entity_records.sql`は`app_state`にある既存配列を`world_records`へ一度移します。既存`app_state`は移行元として残します。Site公開時に登録済みマイグレーションを先に適用してからWorkerを更新します。移行前にサイトからJSONバックアップを保存してください。

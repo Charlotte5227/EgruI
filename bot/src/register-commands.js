@@ -10,4 +10,3 @@ const route = config.guildId
 
 await rest.put(route, { body: commands });
 console.info(config.guildId ? "Guild commands registered." : "Global commands registered.");
-

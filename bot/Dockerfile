@@ -5,4 +5,3 @@ RUN npm install --omit=dev --no-package-lock
 COPY src ./src
 ENV NODE_ENV=production
 CMD ["node", "src/index.js"]
-

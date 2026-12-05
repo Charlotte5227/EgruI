@@ -24,9 +24,13 @@ export class StateClient {
       if (!change?.changed) return { state, value: change?.value, duplicate: false };
 
       const now = Date.now();
+      const expiredReceipts = draft.botReceipts.filter((item) => Number.isFinite(item.createdAt) && now - item.createdAt >= RECEIPT_TTL_MS);
       draft.botReceipts = draft.botReceipts
         .filter((item) => Number.isFinite(item.createdAt) && now - item.createdAt < RECEIPT_TTL_MS);
-      draft.botReceipts.push({ actionId, createdAt: now, value: change.value ?? null });
+      draft.botReceipts.push({ id: actionId, actionId, createdAt: now, value: change.value ?? null });
+      draft.hardDelete = expiredReceipts
+        .filter((item) => item.id)
+        .map((item) => ({ collection: "botReceipts", id: item.id, _version: item._version || 0 }));
 
       try {
         const response = await fetch(`${this.baseUrl}/api/state`, {
@@ -37,7 +41,9 @@ export class StateClient {
         });
         if (response.status === 409) continue;
         if (!response.ok) throw new Error(`State API POST failed (${response.status})`);
-        return { state: draft, value: change.value, duplicate: false };
+        const latest = await this.read();
+        const committed = (latest.botReceipts || []).find((item) => item.actionId === actionId);
+        return { state: latest, value: committed?.value ?? change.value, duplicate: false };
       } catch (error) {
         // A timeout can happen after the server committed. Read before retrying so
         // one Discord interaction can never debit or create the same record twice.
@@ -51,4 +57,3 @@ export class StateClient {
     throw new Error("State changed too often; retry the action once the latest record is visible.");
   }
 }
-

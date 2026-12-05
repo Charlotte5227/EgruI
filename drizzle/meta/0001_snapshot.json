@@ -1,0 +1,70 @@
+{
+  "id": "dfcf15a2-bbd8-47f7-82e2-59c0be60ef38",
+  "prevId": "44a001fa-fac2-40cb-9bba-495219f99630",
+  "version": "7",
+  "dialect": "sqlite",
+  "tables": {
+    "app_state": {
+      "name": "app_state",
+      "schema": "",
+      "columns": {
+        "id": { "name": "id", "type": "integer", "primaryKey": true, "notNull": true, "autoincrement": false },
+        "data": { "name": "data", "type": "text", "primaryKey": false, "notNull": true, "autoincrement": false },
+        "updated_at": { "name": "updated_at", "type": "text", "primaryKey": false, "notNull": true, "autoincrement": false }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {}
+    },
+    "world_records": {
+      "name": "world_records",
+      "schema": "",
+      "columns": {
+        "collection": { "name": "collection", "type": "text", "primaryKey": false, "notNull": true, "autoincrement": false },
+        "id": { "name": "id", "type": "text", "primaryKey": false, "notNull": true, "autoincrement": false },
+        "data": { "name": "data", "type": "text", "primaryKey": false, "notNull": true, "autoincrement": false },
+        "version": { "name": "version", "type": "integer", "primaryKey": false, "notNull": true, "default": 1, "autoincrement": false },
+        "updated_at": { "name": "updated_at", "type": "text", "primaryKey": false, "notNull": true, "autoincrement": false }
+      },
+      "indexes": {
+        "world_records_collection_idx": { "name": "world_records_collection_idx", "columns": ["collection", "updated_at"], "isUnique": false, "where": null, "with": {} }
+      },
+      "foreignKeys": {},
+      "compositePrimaryKeys": { "world_records_collection_id_pk": { "name": "world_records_collection_id_pk", "columns": ["collection", "id"] } },
+      "uniqueConstraints": {},
+      "checkConstraints": {}
+    },
+    "world_meta": {
+      "name": "world_meta",
+      "schema": "",
+      "columns": {
+        "id": { "name": "id", "type": "integer", "primaryKey": true, "notNull": false, "autoincrement": false },
+        "revision": { "name": "revision", "type": "integer", "primaryKey": false, "notNull": true, "default": 0, "autoincrement": false },
+        "updated_at": { "name": "updated_at", "type": "text", "primaryKey": false, "notNull": true, "autoincrement": false }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": { "world_meta_id_check": { "name": "world_meta_id_check", "value": "id = 1" } }
+    },
+    "write_assertion_guard": {
+      "name": "write_assertion_guard",
+      "schema": "",
+      "columns": {
+        "id": { "name": "id", "type": "integer", "primaryKey": true, "notNull": false, "autoincrement": false }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": { "write_assertion_guard_id_check": { "name": "write_assertion_guard_id_check", "value": "id = 1" } }
+    }
+  },
+  "enums": {},
+  "schemas": {},
+  "sequences": {},
+  "views": {}
+}

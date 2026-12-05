@@ -1,0 +1,154 @@
+import { ChannelType, PermissionFlagsBits } from "discord.js";
+import { randomUUID } from "node:crypto";
+
+const locks = new Map();
+const cleanName = (value) => String(value || "").toLocaleLowerCase("ja")
+  .replace(/[^\p{L}\p{N}-]+/gu, "-").replace(/^-|-$/g, "").slice(0, 80) || "room";
+
+async function locked(key, action) {
+  const previous = locks.get(key) || Promise.resolve();
+  const next = previous.catch(() => {}).then(action);
+  locks.set(key, next);
+  try { return await next; }
+  finally { if (locks.get(key) === next) locks.delete(key); }
+}
+
+function settings(state) {
+  return (state.operatorSettings || []).find((item) => item.id === "global") || {};
+}
+
+async function inviteCurrentOperators(guild, thread, state, config) {
+  const roleId = settings(state).operatorRoleId || config.operatorRoleIds[0];
+  if (!roleId) return;
+  const role = await guild.roles.fetch(roleId).catch(() => null);
+  for (const member of role?.members?.values() || []) {
+    await thread.members.add(member.id).catch(() => {});
+  }
+}
+
+async function setLayerChannel(stateClient, layer, channelId, actionId) {
+  await stateClient.transact(actionId, (draft) => {
+    draft.operatorSettings = Array.isArray(draft.operatorSettings) ? draft.operatorSettings : [];
+    let row = draft.operatorSettings.find((item) => item.id === "global");
+    if (!row) { row = { id: "global", gameMode: "running", layerChannels: {} }; draft.operatorSettings.push(row); }
+    row.layerChannels ||= {};
+    row.layerChannels[layer] = channelId;
+    row.updatedAt = new Date().toISOString();
+    return { changed: true, value: { layer, channelId } };
+  });
+}
+
+async function layerChannel(guild, room, state, stateClient, config) {
+  const values = settings(state);
+  const layer = String(room.layer || room.layerName || (room.isInitial ? "入口" : "")).trim();
+  if (!layer) throw new Error("部屋の層名が未設定です。運営サイトに層名を記録してください。");
+  const map = values.layerChannels || {};
+  const mappedId = map[layer];
+  if (mappedId) {
+    const existing = await guild.channels.fetch(mappedId).catch(() => null);
+    if (existing?.type === ChannelType.GuildText) return { channel: existing, layer };
+  }
+  return locked("layer:" + guild.id + ":" + layer, async () => {
+    const latest = await stateClient.read();
+    const existingId = settings(latest).layerChannels?.[layer];
+    if (existingId) {
+      const channel = await guild.channels.fetch(existingId).catch(() => null);
+      if (channel?.type === ChannelType.GuildText) return { channel, layer };
+    }
+    const categoryId = settings(latest).layerCategoryId || config.layerCategoryId;
+    if (!categoryId) throw new Error("層チャンネルの作成カテゴリが未設定です。/operator config layer-category を設定してください。");
+    const channel = await guild.channels.create({
+      name: ("層-" + cleanName(layer)).slice(0, 95),
+      type: ChannelType.GuildText,
+      parent: categoryId,
+      permissionOverwrites: [
+        { id: guild.id, allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.ReadMessageHistory], deny: [PermissionFlagsBits.SendMessages, PermissionFlagsBits.CreatePrivateThreads] },
+        { id: guild.members.me?.id || guild.client.user.id, allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages, PermissionFlagsBits.ReadMessageHistory, PermissionFlagsBits.CreatePrivateThreads, PermissionFlagsBits.ManageThreads] },
+      ],
+      reason: "エグルアイの層用チャンネル",
+    });
+    try {
+      await setLayerChannel(stateClient, layer, channel.id, "layer-channel:" + guild.id + ":" + layer);
+    } catch (error) {
+      await channel.delete("層チャンネル設定を保存できなかったため削除").catch(() => {});
+      throw error;
+    }
+    await channel.send("このチャンネル内の各部屋はプライベートスレッドで作成されます。部屋を訪問していない人にはスレッドの内容を見せません。");
+    return { channel, layer };
+  });
+}
+
+export async function ensureRoomThread({ guild, roomId, explorerId, userId, stateClient, config }) {
+  let state = await stateClient.read();
+  let room = (state.rooms || []).find((item) => item.id === roomId && !item.voided && !item.archived);
+  if (!room) throw new Error("部屋が見つかりません。");
+  const oldThread = room.discordThreadId ? await guild.channels.fetch(room.discordThreadId).catch(() => null) : null;
+  if (oldThread?.isThread()) {
+    if (oldThread.archived) await oldThread.setArchived(false).catch(() => {});
+    if (userId) {
+      await oldThread.members.add(userId).catch((error) => { throw new Error("訪問者をプライベートスレッドに招待できません: " + error.message); });
+    }
+    await inviteCurrentOperators(guild, oldThread, state, config);
+    if (explorerId && !room.visitorIds?.includes(explorerId)) {
+      await stateClient.transact("room-visit:" + room.id + ":" + explorerId, (draft) => {
+        const target = (draft.rooms || []).find((item) => item.id === roomId);
+        if (!target) return { changed: false, value: {} };
+        target.visitorIds = [...new Set([...(target.visitorIds || []), explorerId])];
+        return { changed: true, value: { threadId: oldThread.id } };
+      });
+      if (userId) await oldThread.send("<@" + userId + "> さんがこの部屋に到着しました。").catch(() => {});
+    }
+    return oldThread;
+  }
+
+  const parent = await layerChannel(guild, room, state, stateClient, config);
+  const thread = await parent.channel.threads.create({
+    name: (room.name || "部屋 " + (room.depth ?? "")).slice(0, 95),
+    type: ChannelType.PrivateThread,
+    invitable: false,
+    autoArchiveDuration: 1440,
+    reason: "エグルアイの部屋スレッド",
+  });
+  const visitors = new Set(room.visitorIds || []);
+  if (explorerId) visitors.add(explorerId);
+  const explorers = (state.explorers || []).filter((x) => visitors.has(x.id));
+  for (const explorer of explorers) {
+    await thread.members.add(explorer.discordUserId).catch((error) => {
+      throw new Error("探索者をプライベートスレッドに招待できません: " + error.message);
+    });
+  }
+  await inviteCurrentOperators(guild, thread, state, config);
+  const saved = await stateClient.transact("room-thread:" + room.id, (draft) => {
+    const target = (draft.rooms || []).find((item) => item.id === roomId && !item.voided);
+    if (!target) return { changed: false, value: { error: "部屋が保存中に消えました。" } };
+    target.discordThreadId = thread.id;
+    target.discordParentChannelId = parent.channel.id;
+    target.discordLayerName = parent.layer;
+    target.visitorIds = [...new Set([...(target.visitorIds || []), ...visitors])];
+    target.updatedAt = new Date().toISOString();
+    return { changed: true, value: { threadId: thread.id } };
+  });
+  if (saved.value?.error) {
+    await thread.delete("部屋スレッドを状態に保存できなかったため削除").catch(() => {});
+    throw new Error(saved.value.error);
+  }
+  const description = room.description || "";
+  await thread.send("部屋: **" + (room.name || "名称未設定") + "** · 深度 " + (room.depth ?? "未設定") +
+    (description ? "\n" + description.slice(0, 1500) : "") +
+    (userId ? "\n<@" + userId + "> さんが到着しました。" : ""));
+  return thread;
+}
+
+export async function inviteExplorerToRoom({ guild, room, explorer, stateClient }) {
+  if (!room.discordThreadId) return null;
+  const thread = await guild.channels.fetch(room.discordThreadId).catch(() => null);
+  if (!thread?.isThread()) return null;
+  await thread.members.add(explorer.discordUserId);
+  await stateClient.transact("room-visit:" + room.id + ":" + explorer.id + ":" + randomUUID(), (draft) => {
+    const target = (draft.rooms || []).find((item) => item.id === room.id);
+    if (!target) return { changed: false, value: {} };
+    target.visitorIds = [...new Set([...(target.visitorIds || []), explorer.id])];
+    return { changed: true, value: { threadId: thread.id } };
+  });
+  return thread;
+}
