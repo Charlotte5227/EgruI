@@ -60,15 +60,17 @@ async function applyDeath(message, explorerId, roomId, stateClient, config, reas
     const explorer = (draft.explorers || []).find((x) => x.id === explorerId && x.status === "探索中");
     const room = (draft.rooms || []).find((x) => x.id === roomId && !x.voided && !x.archived);
     if (!explorer || !room || explorer.locationId !== room.id) return { changed: false, value: { error: "死亡処理前に探索者または部屋の状態が変わりました。" } };
-    const keeper = (draft.keepers || []).find((x) => x.roomId === room.id && !x.voided);
+    draft.keepers ||= [];
+    let keeper = draft.keepers.find((x) => x.roomId === room.id && !x.voided);
+    if (!keeper) { keeper = { id: randomUUID(), roomId: room.id, name: "店員", inventory: [], createdAt: new Date().toISOString() }; draft.keepers.unshift(keeper); }
     const carried = (draft.items || []).filter((x) => x.ownerId === explorer.id && !x.voided);
     if (keeper) {
       keeper.money = Number(keeper.money || 0) + Number(explorer.money || 0);
       keeper.inventory ||= [];
     }
     for (const item of carried) {
-      item.ownerId = ""; item.roomId = room.id; item.location = keeper ? "shop" : "room"; item.recoveredBy = keeper ? keeper.id : ""; item.droppedAt = new Date().toISOString();
-      if (keeper && !keeper.inventory.includes(item.id)) keeper.inventory.push(item.id);
+      item.ownerId = ""; item.roomId = room.id; item.location = "shop"; item.recoveredBy = keeper.id; item.droppedAt = new Date().toISOString();
+      if (!keeper.inventory.includes(item.id)) keeper.inventory.push(item.id);
     }
     explorer.status = "死亡"; explorer.deathReason = String(reason || "AIが死亡と判断").slice(0, 800); explorer.diedAt = new Date().toISOString(); explorer.money = 0; explorer.updatedAt = explorer.diedAt;
     draft.events ||= []; draft.events.unshift({ id: "death-" + message.id, kind: "死亡", title: "探索者死亡", description: explorer.name + " は「" + explorer.deathReason + "」により死亡。所持品はこの部屋の店員が回収。", explorerId, roomId, at: explorer.diedAt });

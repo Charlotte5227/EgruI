@@ -355,7 +355,7 @@ export async function handleCommand(i, stateClient, config) {
         liveDoor.status = "通過済み"; source.updatedAt = now();
         draft.events ||= []; draft.events.unshift({ id: "move-" + i.id, kind: "移動", title: "扉を開いて移動", description: actor.name + " が「" + (source.name || "部屋") + "」の扉 " + doorNumber + "（" + price + "万円）を開き「" + (destination.name || "部屋") + "」へ移動", explorerId: actor.id, roomId: destination.id, at: now() }); draft.events = draft.events.slice(0, 3000);
         writeAudit(draft, linked ? "扉を開いて移動" : "扉を開いて部屋を生成", "探索進行", actor.name, "扉 " + doorNumber + " / " + (source.name || "部屋") + " → " + (destination.name || "部屋") + " / " + price + "万円", i.user.id);
-        return { changed: true, value: { targetId: destination.id, targetName: destination.name || "部屋", cost: price, created: !linked, eventTitle: selectedEvent?.title || "" } };
+        return { changed: true, value: { targetId: destination.id, targetName: destination.name || "部屋", cost: price, created: !linked, eventTitle: !linked ? selectedEvent?.title || "" : "" } };
       });
       if (receipt.value?.error) return { error: receipt.value.error };
       return { receipt, target: receipt.state?.rooms?.find((x) => x.id === receipt.value?.targetId), value: receipt.value };
