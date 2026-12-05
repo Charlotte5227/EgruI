@@ -111,6 +111,16 @@ function refreshRoomDoorPrices(room, missingOnly = false) {
   });
 }
 
+function uniqueProducts(items) {
+  const seen = new Set();
+  return items.filter((item) => {
+    const key = String(item?.name || "").trim().toLocaleLowerCase("ja");
+    if (!key || seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
 async function ensureInitialRoomKeeper(stateClient, roomId, actionId, actorId) {
   const catalog = BASE_ITEMS.filter((x) => x.status === "採用済み");
   return stateClient.transact(actionId, (draft) => {
@@ -378,7 +388,7 @@ export async function handleCommand(i, stateClient, config) {
       if (!existing) {
         const candidates = (latest.events || []).filter((x) => x.isEventTemplate && !x.archived && !x.voided);
         const catalog = candidates.map((x) => ({ id: x.id, title: x.title, description: x.description || "", priceGuidance: x.priceGuidance || "価格の目安なし" }));
-        const approvedItems = [...BASE_ITEMS.filter((x) => x.status === "採用済み"), ...(latest.items || []).filter((x) => (x.approvedAt || x.status === "approved") && !x.voided).map((x) => ({ name: x.name, rank: x.rank, effect: x.effect, status: "採用済み" }))];
+        const approvedItems = uniqueProducts([...BASE_ITEMS.filter((x) => x.status === "採用済み"), ...(latest.items || []).filter((x) => (x.approvedAt || x.status === "approved") && !x.voided).map((x) => ({ name: x.name, rank: x.rank, effect: x.effect, status: "採用済み" }))]);
         const knowledge = buildKnowledgeContext("扉を開く 部屋生成 イベント 価格 " + amount, latest.aiRulings || []);
         const prompt = "探索者が今選んだ扉を開きます。扉先の部屋は今この瞬間に新規生成し、存在済みの部屋を接続先に探してはいけません。扉価格は " + amount + " 万円です。イベントは必須ではありません。イベント候補一覧がある場合、候補の価格目安と扉価格、ルールを見て起こすのが自然な場合にだけ最大1件選びます。候補の説明にないイベントは選べません。候補がない、または何も起きない判断なら event_id を空文字にします。価格は固定式・確率表ではなく参考材料です。高額なら深層ワープや珍しい品、安価なら浅層ワープや損失、中間なら通常の部屋や小さな品などもあり得ますが必然ではありません。深度は通常1増やし、ワープ等を候補イベントが明示する場合だけルールに従って変更します。部屋は探索者に見える情報だけで構成します。店員ごとに取扱商品を登録し、購入後も取扱品目は店員の商品リストに残します。購入ごとに探索者の所持品記録を新しく作ります。通常は商品が補充されますが、同じ商品が繰り返し求められた場合は店員AIが状況に応じて一時的な品切れを伝えられます。固定の購入上限や在庫数は設定しません。採用済みアイテム一覧から0〜4品を選んで stock に入れます。商品情報は名称・レアリティ・詳細だけとし、価格は絶対に指定しません。価格帯はリター0〜5万円（使い道不明、身体代替不可）、ジャンク3〜50万円（使えるが劣る）、コモン50〜500万円（有用な補助、完全代替不可）、レア500〜1,000万円（機能をほぼ代用）、エピック1,000〜100,000万円（最高級、代用に加え強化）。リリックとスティグマの価格範囲は未定義のままです。アイテムの値段が未確定という理由で運営に判断を回してはいけません。\n採用済みアイテム: " + JSON.stringify(approvedItems) + "\n不明・長時間を要する裁定は needs_operator=true にします。\n現在の探索者: " + JSON.stringify({ name: current.name, depth: currentRoom.depth, money: current.money, missingParts: current.missingParts || [], carriedItems: (latest.items || []).filter((x) => x.ownerId === current.id && !x.voided).map((x) => x.name) }) + "\n現在の部屋: " + JSON.stringify({ name: currentRoom.name, layer: currentRoom.layer, depth: currentRoom.depth, description: currentRoom.description }) + "\n扉: " + JSON.stringify({ number: doorNumber, price: amount, notes: door.notes || "" }) + "\nイベント候補: " + JSON.stringify(catalog) + "\n運営ルール・過去判断: " + knowledge + '\nJSONのみ: {"name":"部屋名","layer":"層名","depth":1,"description":"見える情報と選ばれたイベントを含む部屋描写","keeper_name":"店員名","stock":[{"name":"商品名","rank":"レアリティ","effect":"詳細な効果"}],"event_id":"候補IDまたは空文字","event_reason":"価格との関係","needs_operator":false,"uncertainty":""}';
         let raw;
@@ -400,11 +410,12 @@ export async function handleCommand(i, stateClient, config) {
         };
         generated.keeperId = randomUUID();
         const knownNames = new Set(approvedItems.map((x) => x.name));
-        generated.stock = (Array.isArray(proposal.stock) ? proposal.stock : []).slice(0, 4)
+        generated.stock = uniqueProducts((Array.isArray(proposal.stock) ? proposal.stock : []).slice(0, 8))
           .filter((x) => x && typeof x.name === "string" && knownNames.has(x.name))
           .map((x) => approvedItems.find((known) => known.name === x.name))
           .map((x) => ({ name: x.name.slice(0, 80), rank: x.rank.slice(0, 30), effect: x.effect.slice(0, 1000) }));
-        if (!generated.stock.length) generated.stock = [...approvedItems].sort(() => Math.random() - 0.5).slice(0, 3).map((x) => ({ name: x.name, rank: x.rank, effect: x.effect }));
+        generated.stock = generated.stock.slice(0, 4);
+        if (!generated.stock.length) generated.stock = uniqueProducts([...approvedItems].sort(() => Math.random() - 0.5)).slice(0, 3).map((x) => ({ name: x.name, rank: x.rank, effect: x.effect }));
       }
       const target = existing || generated;
       const receipt = await stateClient.transact(i.id, (draft) => {
@@ -573,7 +584,7 @@ export async function handleCommand(i, stateClient, config) {
     const room = (state.rooms || []).find((x) => x.id === target || (!target && x.discordThreadId === i.channel?.id));
     if (!room) return i.editReply("部屋が見つかりません。target に部屋IDを指定してください。");
     const requestedKeeperId = value || "";
-    const candidates = [...BASE_ITEMS.filter((x) => x.status === "採用済み"), ...(state.items || []).filter((x) => (x.approvedAt || x.status === "approved") && !x.voided).map((x) => ({ name: x.name, rank: x.rank, effect: x.effect }))];
+    const candidates = uniqueProducts([...BASE_ITEMS.filter((x) => x.status === "採用済み"), ...(state.items || []).filter((x) => (x.approvedAt || x.status === "approved") && !x.voided).map((x) => ({ name: x.name, rank: x.rank, effect: x.effect }))]);
     const result = await stateClient.transact(i.id, (draft) => {
       const liveRoom = (draft.rooms || []).find((x) => x.id === room.id && !x.voided && !x.archived);
       if (!liveRoom) return { changed: false, value: { error: "部屋が更新または削除されています。" } };
