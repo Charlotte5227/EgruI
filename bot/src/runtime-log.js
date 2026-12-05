@@ -1,8 +1,8 @@
-import { appendFile, mkdir, readFile, rename, stat, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { appendFile, mkdir, readFile, stat, writeFile } from "node:fs/promises";
+import { homedir } from "node:os";
+import { join } from "node:path";
 
-const logPath = join(dirname(fileURLToPath(import.meta.url)), "..", "logs", "runtime-errors.log");
+const logPath = join(process.env.EGRUI_LOG_DIR || join(homedir(), ".local", "state", "egrui-bot"), "runtime-errors.log");
 const maxBytes = 512 * 1024;
 
 export async function recordRuntimeError(context, error, metadata = {}) {
