@@ -14,6 +14,24 @@ export const commands = [
   new SlashCommandBuilder()
     .setName("status")
     .setDescription("自分の探索者の状態を確認します"),
+  new SlashCommandBuilder()
+    .setName("operator")
+    .setDescription("運営者用のBot操作")
+    .addSubcommand((command) => command.setName("status").setDescription("Botの運転状態を確認します"))
+    .addSubcommand((command) => command
+      .setName("pause")
+      .setDescription("プレイヤーの状態変更コマンドを停止します")
+      .addStringOption((option) => option.setName("reason").setDescription("停止理由（任意）").setMaxLength(300)))
+    .addSubcommand((command) => command.setName("resume").setDescription("プレイヤーの状態変更コマンドを再開します"))
+    .addSubcommand((command) => command.setName("handoffs").setDescription("未処理の運営引き継ぎを確認します"))
+    .addSubcommand((command) => command
+      .setName("handoff-close")
+      .setDescription("運営引き継ぎを対応済みにします")
+      .addStringOption((option) => option.setName("id").setDescription("引き継ぎID").setRequired(true))),
+  new SlashCommandBuilder()
+    .setName("handoff")
+    .setDescription("運営者に判断を引き継ぎます")
+    .addStringOption((option) => option.setName("reason").setDescription("相談内容").setRequired(true).setMaxLength(500)),
 ].map((command) => command.toJSON());
 
 const ephemeral = { flags: MessageFlags.Ephemeral };
@@ -36,7 +54,111 @@ function renderStatus(explorer, state) {
   ].join("\n");
 }
 
-export async function handleCommand(interaction, stateClient) {
+export async function handleCommand(interaction, stateClient, config) {
+  if (interaction.commandName === "operator") {
+    const memberRoles = interaction.member?.roles;
+    const authorized = config.operatorRoleIds.length > 0
+      && config.operatorRoleIds.some((roleId) => Array.isArray(memberRoles)
+        ? memberRoles.includes(roleId)
+        : memberRoles?.cache?.has(roleId));
+    if (!authorized) return interaction.reply({ content: "この操作は運営者専用です。", ...ephemeral });
+
+    const subcommand = interaction.options.getSubcommand();
+    await interaction.deferReply(ephemeral);
+    const state = await stateClient.read();
+    if (subcommand === "status") {
+      const openHandoffs = (state.botHandoffs || []).filter((item) => item.status === "open").length;
+      return interaction.editReply(`Bot: ${state.botControl?.mode === "paused" ? "停止中" : "稼働中"}\n未処理の引き継ぎ: ${openHandoffs}件`);
+    }
+    if (subcommand === "handoffs") {
+      const queue = (state.botHandoffs || []).filter((item) => item.status === "open").slice(0, 15);
+      return interaction.editReply(queue.length
+        ? queue.map((item) => `• ${item.id} · ${item.createdAt}\n  ${String(item.reason || "理由未記入").slice(0, 160)}`).join("\n").slice(0, 1900)
+        : "未処理の引き継ぎはありません。");
+    }
+
+    if (subcommand === "handoff-close") {
+      const handoffId = interaction.options.getString("id", true).trim();
+      const result = await stateClient.transact(interaction.id, async (draft) => {
+        const item = (draft.botHandoffs || []).find((entry) => entry.id === handoffId && entry.status === "open");
+        if (!item) return { changed: false, value: { error: "未処理の引き継ぎが見つかりません。" } };
+        item.status = "resolved";
+        item.resolvedAt = new Date().toISOString();
+        item.resolvedByDiscordId = interaction.user.id;
+        draft.audit = Array.isArray(draft.audit) ? draft.audit : [];
+        draft.audit.unshift({
+          id: randomUUID(),
+          at: item.resolvedAt,
+          action: "引き継ぎを対応済みに変更",
+          type: "運営操作",
+          label: `引き継ぎ ${item.id}`,
+          details: "Discord運営者がキューをクローズ",
+          actor: "Discord運営者",
+        });
+        draft.audit = draft.audit.slice(0, 500);
+        return { changed: true, value: { id: item.id } };
+      });
+      return interaction.editReply(result.value?.error || `引き継ぎ ${result.value.id} を対応済みにしました。`);
+    }
+
+    const mode = subcommand === "pause" ? "paused" : "running";
+    const reason = interaction.options.getString("reason")?.trim() || "";
+    const result = await stateClient.transact(interaction.id, async (draft) => {
+      const current = draft.botControl || { mode: "running" };
+      if (current.mode === mode && current.reason === reason) {
+        return { changed: false, value: { mode, unchanged: true } };
+      }
+      draft.botControl = { mode, reason, updatedAt: new Date().toISOString(), updatedByDiscordId: interaction.user.id };
+      draft.audit = Array.isArray(draft.audit) ? draft.audit : [];
+      draft.audit.unshift({
+        id: randomUUID(),
+        at: draft.botControl.updatedAt,
+        action: mode === "paused" ? "Bot停止" : "Bot再開",
+        type: "運営操作",
+        label: "Bot運転状態",
+        details: reason,
+        actor: "Discord運営者",
+      });
+      draft.audit = draft.audit.slice(0, 500);
+      return { changed: true, value: { mode, reason } };
+    });
+    return interaction.editReply(result.value?.mode === "paused"
+      ? `プレイヤーの状態変更コマンドを停止しました。${reason ? `\n理由: ${reason}` : ""}`
+      : "プレイヤーの状態変更コマンドを再開しました。");
+  }
+
+  if (interaction.commandName === "handoff") {
+    await interaction.deferReply(ephemeral);
+    const reason = interaction.options.getString("reason", true).trim();
+    const result = await stateClient.transact(interaction.id, async (draft) => {
+      draft.botHandoffs = Array.isArray(draft.botHandoffs) ? draft.botHandoffs : [];
+      const handoff = {
+        id: randomUUID().slice(0, 8),
+        actionId: interaction.id,
+        status: "open",
+        reason,
+        discordUserId: interaction.user.id,
+        createdAt: new Date().toISOString(),
+      };
+      draft.botHandoffs.unshift(handoff);
+      draft.audit = Array.isArray(draft.audit) ? draft.audit : [];
+      draft.audit.unshift({
+        id: randomUUID(),
+        at: handoff.createdAt,
+        action: "運営への引き継ぎ",
+        type: "要確認",
+        label: `引き継ぎ ${handoff.id}`,
+        details: reason.slice(0, 300),
+        actor: "Discord利用者",
+      });
+      draft.audit = draft.audit.slice(0, 500);
+      return { changed: true, value: { id: handoff.id } };
+    });
+    return interaction.editReply(result.value?.id
+      ? `運営へ引き継ぎました。受付ID: ${result.value.id}`
+      : "引き継ぎを保存できませんでした。時間をおいてから再度お試しください。");
+  }
+
   if (interaction.commandName === "status") {
     await interaction.deferReply(ephemeral);
     const state = await stateClient.read();
@@ -62,6 +184,7 @@ export async function handleCommand(interaction, stateClient) {
     const name = interaction.options.getString("name", true).trim();
     const personality = interaction.options.getString("personality")?.trim() || "";
     const result = await stateClient.transact(interaction.id, async (state) => {
+      if (state.botControl?.mode === "paused") return { changed: false, value: { error: "現在、運営者がBotの状態変更を一時停止しています。しばらくしてから再度お試しください。" } };
       const duplicateName = ownedExplorers(state, interaction.user.id).some((explorer) => explorer.name.toLocaleLowerCase("ja") === name.toLocaleLowerCase("ja"));
       if (duplicateName) return { changed: false, value: { error: "同じ名前の探索者をすでに登録しています。" } };
       const initialRoom = (state.rooms || []).find((room) => room.isInitial && !room.voided && !room.archived);
