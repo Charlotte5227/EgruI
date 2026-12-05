@@ -91,6 +91,26 @@ function writeAudit(s, action, type, label, details, actor) {
 }
 const owned = (s, uid) => (s.explorers || []).filter((x) => x.discordUserId === uid);
 
+function nextDoorPrice(depth) {
+  const d = Math.max(0, Number(depth) || 0);
+  const cheapWeight = Math.max(0.02, 0.55 * Math.exp(-d / 5));
+  const highWeight = 0.08 + 0.35 * (d / (d + 10));
+  const roll = Math.random();
+  if (roll < cheapWeight) return 1 + Math.floor(Math.random() * 100);
+  if (roll < cheapWeight + (1 - cheapWeight - highWeight)) return 101 + Math.floor(Math.random() * 900);
+  return 1001 + Math.floor(-Math.log(1 - Math.random()) * 1500);
+}
+
+function refreshRoomDoorPrices(room, missingOnly = false) {
+  if (!Array.isArray(room.doors)) room.doors = [];
+  while (room.doors.length < 3) room.doors.push({ price: "", status: "未開封", destinationId: "", warpTo: "", event: "", notes: "" });
+  room.doors = room.doors.map((door) => {
+    if (["閉鎖", "closed"].includes(door.status)) return door;
+    if (missingOnly && door.price !== "" && door.price != null && Number.isFinite(Number(door.price))) return door;
+    return { ...door, price: nextDoorPrice(room.depth) };
+  });
+}
+
 async function ensureInitialRoomKeeper(stateClient, roomId, actionId, actorId) {
   const catalog = BASE_ITEMS.filter((x) => x.status === "採用済み");
   return stateClient.transact(actionId, (draft) => {
@@ -103,6 +123,7 @@ async function ensureInitialRoomKeeper(stateClient, roomId, actionId, actorId) {
       draft.keepers.unshift(keeper);
     }
     keeper.roomId = room.id; room.keeperId = keeper.id; keeper.inventory ||= [];
+    refreshRoomDoorPrices(room);
     const goods = draft.items.filter((x) => x.shopKeeperId === keeper.id && x.roomId === room.id && x.location === "shop" && !x.voided && !x.archived);
     const listed = new Set(keeper.inventory.map((x) => typeof x === "string" ? x : x?.id).filter(Boolean));
     for (const item of goods) if (!listed.has(item.id)) keeper.inventory.push(item.id);
@@ -304,7 +325,8 @@ export async function handleCommand(i, stateClient, config) {
       const start = (draft.rooms || []).find((x) => x.isInitial && !x.voided && !x.archived);
       if (!current || !currentRoom || current.locationId !== currentRoom.id || !start) return { changed: false, value: { error: "現在の記録が更新されました。/statusで確認してください。" } };
       if (!(Number(currentRoom.depth) > 0 && Number(currentRoom.depth) % 5 === 0)) return { changed: false, value: { error: "帰還条件を満たさなくなりました。" } };
-      current.locationId = start.id; current.updatedAt = now();
+       refreshRoomDoorPrices(start);
+       current.locationId = start.id; current.updatedAt = now();
       current.routeNotes = [current.routeNotes, "深度 " + currentRoom.depth + " から入口へ帰還"].filter(Boolean).join("\n");
       draft.events ||= []; draft.events.unshift({ id: "return-" + i.id, kind: "帰還", title: "入口へ帰還", description: current.name + " が深度 " + currentRoom.depth + " から入口へ戻った", explorerId: current.id, roomId: start.id, at: now() });
       writeAudit(draft, "帰還", "探索進行", current.name, "深度 " + currentRoom.depth + " → 入口。所持金・身体・所持品はそのまま。", i.user.id);
@@ -327,13 +349,26 @@ export async function handleCommand(i, stateClient, config) {
     const explorer = room && findExplorerAtRoom(state, i.user.id, room.id);
     if (!room || !explorer) return gameActionResponse(i, "この部屋にいる探索者の記録が見つかりません。");
     const result = await runRoomSerial(room.id, async () => {
-      const latest = await stateClient.read();
-      const currentRoom = (latest.rooms || []).find((x) => x.id === room.id && !x.voided && !x.archived);
+      let latest = await stateClient.read();
+      let currentRoom = (latest.rooms || []).find((x) => x.id === room.id && !x.voided && !x.archived);
       const current = (latest.explorers || []).find((x) => x.id === explorer.id && living(x));
       if (!currentRoom || !current || current.locationId !== currentRoom.id) return { error: "現在の部屋の記録が更新されています。/statusで確認してください。" };
-      const door = currentRoom.doors?.[doorNumber - 1];
+      let door = currentRoom.doors?.[doorNumber - 1];
       if (!door || ["閉鎖", "closed"].includes(door.status)) return { error: "その扉は閉鎖されています。" };
-      const amount = door.price === "" || door.price == null ? NaN : Number(door.price);
+      let amount = door.price === "" || door.price == null ? NaN : Number(door.price);
+      if (!Number.isFinite(amount) || amount < 0) {
+        await stateClient.transact("fill-door-prices:" + randomUUID(), (draft) => {
+          const liveRoom = (draft.rooms || []).find((x) => x.id === currentRoom.id && !x.voided && !x.archived);
+          if (!liveRoom) return { changed: false, value: null };
+          refreshRoomDoorPrices(liveRoom, true);
+          return { changed: true, value: { roomId: liveRoom.id } };
+        });
+        latest = await stateClient.read();
+        currentRoom = (latest.rooms || []).find((x) => x.id === room.id && !x.voided && !x.archived);
+        door = currentRoom?.doors?.[doorNumber - 1];
+        amount = door?.price === "" || door?.price == null ? NaN : Number(door.price);
+        if (Number.isFinite(amount)) await ensureRoomThread({ guild: i.guild, roomId: currentRoom.id, explorerId: current.id, userId: i.user.id, stateClient, config });
+      }
       if (!Number.isFinite(amount) || amount < 0) return { error: "この扉の値段が未記録です。", handoff: true };
       if (Number(current.money || 0) < amount) return { error: "この扉の値段を支払える所持金がありません。" };
       const existing = (latest.rooms || []).find((x) => x.id === door.destinationId && !x.voided && !x.archived);
@@ -383,6 +418,7 @@ export async function handleCommand(i, stateClient, config) {
         const linked = (draft.rooms || []).find((x) => x.id === liveDoor.destinationId && !x.voided && !x.archived);
         const destination = linked || generated;
         if (!destination) return { changed: false, value: { error: "行き先の部屋を確定できません。" } };
+        refreshRoomDoorPrices(destination);
         if (!linked) {
           draft.rooms ||= []; draft.rooms.unshift(destination);
           const keeper = { id: destination.keeperId, roomId: destination.id, name: String(proposal?.keeper_name || "店員").slice(0, 60), inventory: [], createdAt: now() };
