@@ -4,6 +4,7 @@ import {
 } from "discord.js";
 import { randomUUID } from "node:crypto";
 import { askAI } from "./ai.js";
+import { ensureRoomThread } from "./discord-world.js";
 import { runRoomSerial } from "./room-queue.js";
 
 const ephemeral = { flags: MessageFlags.Ephemeral };
@@ -377,6 +378,35 @@ async function confirmPurchase(i, stateClient, offerId) {
 }
 
 export async function handleShopComponent(i, stateClient, config) {
+  if (i.isButton() && i.customId === "er:room:take") {
+    const state = await stateClient.read();
+    if ((state.operatorSettings || []).find((x) => x.id === "global")?.gameMode === "paused") return i.reply({ content: "現在、運営がゲーム進行を一時停止しています。", ...ephemeral });
+    const { room, explorer } = findRoomAndExplorer(state, i.user.id, i.channel.id);
+    if (!room || !explorer) return i.reply({ content: missingRecordMessage(state, i.user.id, i.channel.id), ...ephemeral });
+    const items = (state.items || []).filter((x) => x.roomId === room.id && x.location === "room" && !x.voided && !x.archived).slice(0, 25);
+    if (!items.length) return i.reply({ content: "この部屋に拾える品はありません。", ...ephemeral });
+    const menu = new StringSelectMenuBuilder().setCustomId("er:room:take-select").setPlaceholder("拾う品を選択").addOptions(items.map((x) => ({ label: (x.name + " · " + x.rank).slice(0, 100), description: String(x.effect || "説明なし").slice(0, 100), value: x.id })));
+    return i.reply({ content: "部屋にある品から拾うものを選んでください。", components: [new ActionRowBuilder().addComponents(menu)], ...ephemeral });
+  }
+  if (i.isStringSelectMenu?.() && i.customId === "er:room:take-select") {
+    await i.deferUpdate();
+    const selectedItemId = i.values[0];
+    const state = await stateClient.read();
+    const { room, explorer } = findRoomAndExplorer(state, i.user.id, i.channel.id);
+    if (!room || !explorer) return i.editReply({ content: missingRecordMessage(state, i.user.id, i.channel.id), components: [] });
+    const result = await runRoomSerial(room.id, () => stateClient.transact(i.id, (draft) => {
+      const actor = (draft.explorers || []).find((x) => x.id === explorer.id && isAlive(x) && x.locationId === room.id);
+      const item = (draft.items || []).find((x) => x.id === selectedItemId && x.roomId === room.id && x.location === "room" && !x.voided && !x.archived);
+      if (!actor || !item) return { changed: false, value: { error: "探索者または拾得品の状態が変わりました。品の一覧を開き直してください。" } };
+      item.location = "explorer"; item.ownerId = actor.id; item.pickedUpFromRoomId = room.id; item.roomId = ""; item.pickedUpAt = now();
+      audit(draft, "部屋の品を拾得", actor.name, actor.name + " が「" + item.name + "」を拾った。", i.user.id, { explorerId: actor.id, roomId: room.id, itemId: item.id });
+      return { changed: true, value: { name: item.name } };
+    }));
+    if (result.value?.error) return i.editReply({ content: result.value.error, components: [] });
+    await ensureRoomThread({ guild: i.guild, roomId: room.id, explorerId: explorer.id, userId: i.user.id, stateClient, config }).catch((error) => console.warn("Room item panel refresh failed", error.message));
+    await i.channel.send({ content: "**" + explorer.name + "** が部屋で「" + result.value.name + "」を拾いました。", allowedMentions: { parse: [] } });
+    return i.editReply({ content: "「" + result.value.name + "」を所持品に加えました。", components: [] });
+  }
   if (i.isButton() && ["er:shop:buy", "er:shop:sell"].includes(i.customId)) {
     if (!i.channel?.isThread()) return i.reply({ content: "部屋スレッド内で操作してください。", ...ephemeral });
     const state = await stateClient.read();
@@ -411,4 +441,3 @@ export async function handleShopModal(i, stateClient, config) {
   if (i.isModalSubmit() && i.customId.startsWith("er:shop:bargain-submit:")) return submitBargain(i, stateClient, config);
   return false;
 }
-
