@@ -1,4 +1,4 @@
-import { ActionRowBuilder, ButtonBuilder, ButtonStyle, ChannelType, PermissionFlagsBits } from "discord.js";
+import { ActionRowBuilder, ButtonBuilder, ButtonStyle, ChannelType } from "discord.js";
 import { randomUUID } from "node:crypto";
 
 const locks = new Map();
@@ -15,6 +15,19 @@ async function locked(key, action) {
 
 function settings(state) {
   return (state.operatorSettings || []).find((item) => item.id === "global") || {};
+}
+
+export async function moveExplorerChannelToGraveyard({ guild, privateChannelId, state, config }) {
+  const cemeteryCategoryId = settings(state).graveyardCategoryId || config.graveyardCategoryId;
+  if (!cemeteryCategoryId || !privateChannelId) return "墓地カテゴリまたは探索者チャンネルが未設定です。";
+  const channel = await guild.channels.fetch(privateChannelId).catch(() => null);
+  if (!channel?.isTextBased() || typeof channel.setParent !== "function") return "探索者チャンネルを移動できませんでした。";
+  try {
+    await channel.setParent(cemeteryCategoryId, { lockPermissions: false, reason: "探索者死亡。閲覧記録を墓地カテゴリに保管。" });
+    return "";
+  } catch (error) {
+    return error.message;
+  }
 }
 
 async function inviteCurrentOperators(guild, thread, state, config) {
@@ -46,14 +59,20 @@ async function layerChannel(guild, room, state, stateClient, config) {
   const mappedId = map[layer];
   if (mappedId) {
     const existing = await guild.channels.fetch(mappedId).catch(() => null);
-    if (existing?.type === ChannelType.GuildText) return { channel: existing, layer };
+    if (existing?.type === ChannelType.GuildText) {
+      if (existing.parentId) await existing.lockPermissions();
+      return { channel: existing, layer };
+    }
   }
   return locked("layer:" + guild.id + ":" + layer, async () => {
     const latest = await stateClient.read();
     const existingId = settings(latest).layerChannels?.[layer];
     if (existingId) {
       const channel = await guild.channels.fetch(existingId).catch(() => null);
-      if (channel?.type === ChannelType.GuildText) return { channel, layer };
+      if (channel?.type === ChannelType.GuildText) {
+        if (channel.parentId) await channel.lockPermissions();
+        return { channel, layer };
+      }
     }
     const categoryId = settings(latest).layerCategoryId || config.layerCategoryId;
     if (!categoryId) throw new Error("層チャンネルの作成カテゴリが未設定です。運営が /operator の『層カテゴリを設定』から設定してください。");
@@ -61,13 +80,10 @@ async function layerChannel(guild, room, state, stateClient, config) {
       name: ("層-" + cleanName(layer)).slice(0, 95),
       type: ChannelType.GuildText,
       parent: categoryId,
-      permissionOverwrites: [
-        { id: guild.id, allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.ReadMessageHistory], deny: [PermissionFlagsBits.SendMessages, PermissionFlagsBits.CreatePrivateThreads] },
-        { id: guild.members.me?.id || guild.client.user.id, allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages, PermissionFlagsBits.ReadMessageHistory, PermissionFlagsBits.CreatePrivateThreads, PermissionFlagsBits.ManageThreads] },
-      ],
       reason: "エグルアイの層用チャンネル",
     });
     try {
+      await channel.lockPermissions();
       await setLayerChannel(stateClient, layer, channel.id, "layer-channel:" + guild.id + ":" + layer);
     } catch (error) {
       await channel.delete("層チャンネル設定を保存できなかったため削除").catch(() => {});
@@ -98,6 +114,10 @@ function roomPanel(room, state) {
     new ActionRowBuilder().addComponents(
       new ButtonBuilder().setCustomId("er:shop:buy").setLabel("商品を買う").setStyle(ButtonStyle.Success),
       new ButtonBuilder().setCustomId("er:shop:sell").setLabel("身体を売る").setStyle(ButtonStyle.Danger),
+    ),
+    new ActionRowBuilder().addComponents(
+      new ButtonBuilder().setCustomId("er:room:take").setLabel("部屋の品を拾う").setStyle(ButtonStyle.Secondary)
+        .setDisabled(!(state.items || []).some((item) => item.roomId === room.id && item.location === "room" && !item.voided && !item.archived)),
     ),
   ];
   const keeper = (state.keepers || []).find((item) => item.roomId === room.id && !item.voided);
@@ -204,4 +224,3 @@ export async function inviteExplorerToRoom({ guild, room, explorer, stateClient 
   });
   return thread;
 }
-
