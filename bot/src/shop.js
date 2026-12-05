@@ -182,7 +182,7 @@ async function offerPurchase(i, stateClient, config) {
   const previousPurchases = (state.items || []).filter((x) =>
     (x.obtainedFromKeeperId === keeper.id || (x.shopKeeperId === keeper.id && x.location === "explorer")) &&
     (x.catalogKey || x.name.toLocaleLowerCase("ja")) === catalogKey).length;
-  if (previousPurchases >= 2) {
+  if (previousPurchases > 0) {
     try {
       const raw = await askAI({ config, task: "keeper", role: "keeper", operatorSettings: (state.operatorSettings || []).find((x) => x.id === "global") || {}, timeoutMs: config.aiTimeoutMs,
         input: "店員として、同じ商品が繰り返し求められた今回の販売可否を決めます。商品は通常補充されるため、在庫数や購入上限を固定ルールとして作らないでください。ただし、繰り返し購入が不自然・大量購入・抜け道狙いに見える状況なら、今回だけ『今は品切れ』と断ることができます。普通の購入なら販売可能にします。運営への引き継ぎは不要です。JSONのみ: {\"available\":true,\"reply\":\"店員の短い返答\"}\n商品: " + JSON.stringify({ name: item.name, rank: item.rank, effect: item.effect, thisShopPriorPurchases: previousPurchases, explorer: explorer.name }) });
