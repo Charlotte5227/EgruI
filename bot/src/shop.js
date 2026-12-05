@@ -123,7 +123,7 @@ function selectReply(i, mode, state) {
   const keeper = keeperForRoom(state, room);
   if (!keeper) return i.reply({ content: "この部屋に店員の記録がありません。", ...ephemeral });
   const goods = keeperGoods(state, room, keeper);
-  if (!goods.length) return i.reply({ content: "この売買所に購入できる品はありません。店員が生成された時点の商品は固定され、補充されません。", ...ephemeral });
+  if (!goods.length) return i.reply({ content: "この店員の取扱商品が登録されていません。", ...ephemeral });
   const menu = new StringSelectMenuBuilder().setCustomId("er:shop:buy-select").setPlaceholder("購入する商品を選択").addOptions(goods.slice(0, 25).map((x) => ({ label: (x.name + " · " + x.rank).slice(0, 100), description: String(x.effect || "説明なし").slice(0, 100), value: x.id })));
   return i.reply({ content: "商品を選択してください。価格未確定の商品は、店員がランク基準に沿って価格を提示します。", components: [new ActionRowBuilder().addComponents(menu)], ...ephemeral });
 }
@@ -138,6 +138,20 @@ async function offerPurchase(i, stateClient, config) {
   if (!keeper) return i.reply({ content: "この部屋に店員の記録がありません。", ...ephemeral });
   if (!item) return i.reply({ content: "商品が見つからないか、すでに購入されています。商品一覧を開き直してください。", ...ephemeral });
   await i.deferReply(ephemeral);
+  const catalogKey = item.catalogKey || item.name.toLocaleLowerCase("ja");
+  const previousPurchases = (state.items || []).filter((x) =>
+    (x.obtainedFromKeeperId === keeper.id || (x.shopKeeperId === keeper.id && x.location === "explorer")) &&
+    (x.catalogKey || x.name.toLocaleLowerCase("ja")) === catalogKey).length;
+  if (previousPurchases >= 2) {
+    try {
+      const raw = await askAI({ config, task: "keeper", role: "keeper", operatorSettings: (state.operatorSettings || []).find((x) => x.id === "global") || {}, timeoutMs: config.aiTimeoutMs,
+        input: "店員として、同じ商品が繰り返し求められた今回の販売可否を決めます。商品は通常補充されるため、在庫数や購入上限を固定ルールとして作らないでください。ただし、繰り返し購入が不自然・大量購入・抜け道狙いに見える状況なら、今回だけ『今は品切れ』と断ることができます。普通の購入なら販売可能にします。運営への引き継ぎは不要です。JSONのみ: {\"available\":true,\"reply\":\"店員の短い返答\"}\n商品: " + JSON.stringify({ name: item.name, rank: item.rank, effect: item.effect, thisShopPriorPurchases: previousPurchases, explorer: explorer.name }) });
+      const decision = JSON.parse(raw.slice(raw.indexOf("{"), raw.lastIndexOf("}") + 1));
+      if (decision.available === false) return i.editReply("店員「" + String(decision.reply || "今は品切れだよ。").slice(0, 300) + "」");
+    } catch (error) {
+      console.warn("Shop availability judgment failed; keeping item available", error.message);
+    }
+  }
   let price = Number(item.price);
   if (item.price === "" || item.price == null || !Number.isFinite(price)) {
     const bounds = rankPriceBounds(item.rank);
@@ -305,13 +319,16 @@ async function confirmPurchase(i, stateClient, offerId) {
     if (Number(actor.money || 0) < offer.price) return { changed: false, value: { error: "所持金が不足しています。" } };
     if (item.price !== "" && item.price != null && Number(item.price) !== Number(offer.price)) return { changed: false, value: { error: "商品価格がすでに確定しています。商品を選び直してください。" } };
     actor.money = Number(actor.money || 0) - offer.price; actor.updatedAt = now();
-    item.location = "explorer"; item.ownerId = actor.id; item.roomId = ""; item.price = offer.price; item.boughtAt = now();
+    item.price = offer.price;
     item.pendingOffers = [];
     const key = item.catalogKey || item.name.toLocaleLowerCase("ja");
     for (const other of draft.items || []) if ((other.catalogKey || other.name.toLocaleLowerCase("ja")) === key && (other.price === "" || other.price == null)) other.price = offer.price;
+    const purchasedItemId = randomUUID();
+    draft.items.unshift({ id: purchasedItemId, name: item.name, rank: item.rank, effect: item.effect, price: offer.price,
+      location: "explorer", ownerId: actor.id, roomId: "", catalogKey: key, obtainedFromKeeperId: keeper.id,
+      createdAt: now(), boughtAt: now() });
     if (keeper?.money != null) keeper.money = Number(keeper.money || 0) + offer.price;
-    if (keeper?.inventory) keeper.inventory = keeper.inventory.filter((entry) => (typeof entry === "string" ? entry : entry.id) !== item.id);
-    audit(draft, "商品を購入", actor.name, actor.name + " が「" + item.name + "」を " + offer.price.toLocaleString("ja-JP") + "万円で購入。", i.user.id, { explorerId: actor.id, roomId: room.id, itemId: item.id, amount: offer.price });
+    audit(draft, "商品を購入", actor.name, actor.name + " が「" + item.name + "」を " + offer.price.toLocaleString("ja-JP") + "万円で購入。", i.user.id, { explorerId: actor.id, roomId: room.id, itemId: purchasedItemId, amount: offer.price });
     return { changed: true, value: { itemName: item.name, price: offer.price, money: actor.money } };
   }));
   if (result.value?.error) return i.editReply({ content: result.value.error, components: [] });
