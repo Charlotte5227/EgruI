@@ -53,6 +53,18 @@ function findRoomAndExplorer(state, userId, channelId) {
   return { room, explorer };
 }
 
+function keeperForRoom(state, room) {
+  if (!room) return null;
+  const keepers = (state.keepers || []).filter((x) => !x.voided && !x.archived);
+  return keepers.find((x) => x.id === room.keeperId) || keepers.find((x) => x.roomId === room.id) || null;
+}
+
+function keeperGoods(state, room, keeper) {
+  if (!room || !keeper) return [];
+  const inventory = new Set((keeper.inventory || []).map((x) => typeof x === "string" ? x : x?.id).filter(Boolean));
+  return (state.items || []).filter((x) => inventory.has(x.id) && x.shopKeeperId === keeper.id && x.location === "shop" && x.roomId === room.id && !x.voided && !x.archived);
+}
+
 function missingRecordMessage(state, userId, channelId) {
   const { room } = findRoomAndExplorer(state, userId, channelId);
   if (!room) return "このスレッドと保存された部屋記録が結び付いていません。探索者本人が /status を実行すると、現在地の部屋スレッドを再同期できます。";
@@ -108,7 +120,9 @@ function selectReply(i, mode, state) {
     const menu = new StringSelectMenuBuilder().setCustomId("er:shop:sell-select").setPlaceholder("売却する身体部位を選択").addOptions(offers.slice(0, 25).map((x) => ({ label: (x.label + " · " + x.price.toLocaleString("ja-JP") + "万円").slice(0, 100), value: x.code })));
     return i.reply({ content: "固定価格で売却します。心臓または脳味噌の売却は、特別なアイテム等がなければ死亡します。", components: [new ActionRowBuilder().addComponents(menu)], ...ephemeral });
   }
-  const goods = (state.items || []).filter((x) => x.location === "shop" && x.roomId === room.id && !x.voided && !x.archived);
+  const keeper = keeperForRoom(state, room);
+  if (!keeper) return i.reply({ content: "この部屋に店員の記録がありません。", ...ephemeral });
+  const goods = keeperGoods(state, room, keeper);
   if (!goods.length) return i.reply({ content: "この売買所に購入できる品はありません。店員が生成された時点の商品は固定され、補充されません。", ...ephemeral });
   const menu = new StringSelectMenuBuilder().setCustomId("er:shop:buy-select").setPlaceholder("購入する商品を選択").addOptions(goods.slice(0, 25).map((x) => ({ label: (x.name + " · " + x.rank).slice(0, 100), description: String(x.effect || "説明なし").slice(0, 100), value: x.id })));
   return i.reply({ content: "商品を選択してください。価格未確定の商品は、店員がランク基準に沿って価格を提示します。", components: [new ActionRowBuilder().addComponents(menu)], ...ephemeral });
@@ -118,8 +132,10 @@ async function offerPurchase(i, stateClient, config) {
   const itemId = i.values[0];
   const state = await stateClient.read();
   const { room, explorer } = findRoomAndExplorer(state, i.user.id, i.channel.id);
-  const item = (state.items || []).find((x) => x.id === itemId && x.location === "shop" && x.roomId === room?.id && !x.voided);
   if (!room || !explorer) return i.reply({ content: missingRecordMessage(state, i.user.id, i.channel.id), ...ephemeral });
+  const keeper = keeperForRoom(state, room);
+  const item = keeperGoods(state, room, keeper).find((x) => x.id === itemId);
+  if (!keeper) return i.reply({ content: "この部屋に店員の記録がありません。", ...ephemeral });
   if (!item) return i.reply({ content: "商品が見つからないか、すでに購入されています。商品一覧を開き直してください。", ...ephemeral });
   await i.deferReply(ephemeral);
   let price = Number(item.price);
@@ -143,7 +159,8 @@ async function offerPurchase(i, stateClient, config) {
   const offerId = randomUUID();
   const firstPrice = item.price === "" || item.price == null || !Number.isFinite(Number(item.price));
   const savedOffer = await stateClient.transact("shop-offer:" + offerId, (draft) => {
-    const target = (draft.items || []).find((x) => x.id === item.id && x.location === "shop" && x.roomId === room.id);
+    const targetKeeper = keeperForRoom(draft, room);
+    const target = keeperGoods(draft, room, targetKeeper).find((x) => x.id === item.id);
     if (!target) return { changed: false, value: { error: "商品が売り切れました。" } };
     target.pendingOffers ||= [];
     target.pendingOffers = target.pendingOffers.filter((x) => Date.now() - Date.parse(x.createdAt) < 15 * 60 * 1000);
@@ -165,8 +182,11 @@ function purchaseButtons(offerId, canBargain) {
 async function beginBargain(i, stateClient) {
   const offerId = i.customId.slice("er:shop:bargain:".length);
   const state = await stateClient.read();
-  const offer = (state.items || []).flatMap((x) => (x.pendingOffers || []).map((row) => ({ item: x, row })))
-    .find((x) => x.row.id === offerId && x.row.discordUserId === i.user.id && x.item.location === "shop" && x.item.roomId === i.channel.id);
+  const { room, explorer } = findRoomAndExplorer(state, i.user.id, i.channel.id);
+  if (!room || !explorer) return i.reply({ content: missingRecordMessage(state, i.user.id, i.channel.id), ...ephemeral });
+  const keeper = keeperForRoom(state, room);
+  const item = keeperGoods(state, room, keeper).find((x) => (x.pendingOffers || []).some((row) => row.id === offerId && row.discordUserId === i.user.id));
+  const offer = item && { item, row: item.pendingOffers.find((row) => row.id === offerId && row.discordUserId === i.user.id) };
   if (!offer) return i.reply({ content: "交渉の有効期限が切れています。商品を選び直してください。", ...ephemeral });
   const modal = new ModalBuilder().setCustomId("er:shop:bargain-submit:" + offerId).setTitle("店員と価格交渉")
     .addComponents(new ActionRowBuilder().addComponents(new TextInputBuilder().setCustomId("target").setLabel("希望価格（万円）").setStyle(TextInputStyle.Short).setRequired(true).setMaxLength(9).setPlaceholder("希望する価格を数字で入力")));
@@ -178,8 +198,12 @@ async function submitBargain(i, stateClient, config) {
   const targetPrice = Number(i.fields.getTextInputValue("target").replaceAll(",", "").trim());
   if (!Number.isSafeInteger(targetPrice) || targetPrice < 0) return i.reply({ content: "希望価格は0以上の整数（万円）で入力してください。", ...ephemeral });
   const state = await stateClient.read();
-  const found = (state.items || []).flatMap((item) => (item.pendingOffers || []).map((offer) => ({ item, offer })))
-    .find((x) => x.offer.id === offerId && x.offer.discordUserId === i.user.id && x.item.location === "shop" && x.item.roomId === i.channel.id);
+  const { room, explorer } = findRoomAndExplorer(state, i.user.id, i.channel.id);
+  if (!room || !explorer) return i.reply({ content: missingRecordMessage(state, i.user.id, i.channel.id), ...ephemeral });
+  const keeper = keeperForRoom(state, room);
+  const item = keeperGoods(state, room, keeper).find((x) => (x.pendingOffers || []).some((offer) => offer.id === offerId && offer.discordUserId === i.user.id));
+  const foundOffer = item?.pendingOffers?.find((offer) => offer.id === offerId && offer.discordUserId === i.user.id);
+  const found = item && { item, offer: foundOffer };
   if (!found) return i.reply({ content: "交渉の有効期限が切れています。商品を選び直してください。", ...ephemeral });
   await i.deferReply(ephemeral);
   const bounds = rankPriceBounds(found.item.rank);
@@ -200,7 +224,8 @@ async function submitBargain(i, stateClient, config) {
     return i.editReply("交渉を運営へ引き継ぎました（" + id + "）。");
   }
   await stateClient.transact("shop-bargain:" + offerId + ":" + i.id, (draft) => {
-    const item = (draft.items || []).find((x) => x.id === found.item.id && x.location === "shop");
+    const currentKeeper = keeperForRoom(draft, room);
+    const item = keeperGoods(draft, room, currentKeeper).find((x) => x.id === found.item.id);
     const offer = item?.pendingOffers?.find((x) => x.id === offerId && x.discordUserId === i.user.id);
     if (!offer) return { changed: false, value: { error: "商品または交渉が更新されています。" } };
     offer.price = newPrice; offer.bargainedAt = now(); offer.requestedPrice = targetPrice;
@@ -273,7 +298,8 @@ async function confirmPurchase(i, stateClient, offerId) {
   if (!room || !explorer) return i.editReply({ content: missingRecordMessage(state, i.user.id, i.channel.id), components: [] });
   const result = await runRoomSerial(room.id, () => stateClient.transact(i.id, (draft) => {
     const actor = (draft.explorers || []).find((x) => x.id === explorer.id && isAlive(x) && x.locationId === room.id);
-    const item = (draft.items || []).find((x) => x.location === "shop" && x.roomId === room.id && !x.voided && (x.pendingOffers || []).some((o) => o.id === offerId && o.discordUserId === i.user.id));
+    const keeper = keeperForRoom(draft, room);
+    const item = keeperGoods(draft, room, keeper).find((x) => (x.pendingOffers || []).some((o) => o.id === offerId && o.discordUserId === i.user.id));
     const offer = item?.pendingOffers?.find((x) => x.id === offerId && x.discordUserId === i.user.id);
     if (!actor || !item || !offer || Date.now() - Date.parse(offer.createdAt) > 15 * 60 * 1000) return { changed: false, value: { error: "購入内容の有効期限が切れたか、商品が売り切れました。" } };
     if (Number(actor.money || 0) < offer.price) return { changed: false, value: { error: "所持金が不足しています。" } };
@@ -283,7 +309,6 @@ async function confirmPurchase(i, stateClient, offerId) {
     item.pendingOffers = [];
     const key = item.catalogKey || item.name.toLocaleLowerCase("ja");
     for (const other of draft.items || []) if ((other.catalogKey || other.name.toLocaleLowerCase("ja")) === key && (other.price === "" || other.price == null)) other.price = offer.price;
-    const keeper = (draft.keepers || []).find((x) => x.roomId === room.id && !x.voided);
     if (keeper?.money != null) keeper.money = Number(keeper.money || 0) + offer.price;
     if (keeper?.inventory) keeper.inventory = keeper.inventory.filter((entry) => (typeof entry === "string" ? entry : entry.id) !== item.id);
     audit(draft, "商品を購入", actor.name, actor.name + " が「" + item.name + "」を " + offer.price.toLocaleString("ja-JP") + "万円で購入。", i.user.id, { explorerId: actor.id, roomId: room.id, itemId: item.id, amount: offer.price });
