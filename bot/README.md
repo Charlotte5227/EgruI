@@ -7,13 +7,15 @@ Node.js 24.17+ Discord bot starter that reads and writes the same shared state a
 - `/explorer create name personality`: creates a player-owned explorer in the room marked as the initial room in the operations site, with the specified initial 10万円.
 - `/explorer list`: lists only the caller's explorers.
 - `/status`: privately shows the caller's explorer status.
+- `/handoff reason`: privately sends a request to the operator queue.
+- `/operator status`, `/operator pause`, `/operator resume`, `/operator handoffs`, `/operator handoff-close id`: operator-only status and handoff controls.
 
 If no room is marked as the initial room, creation is held without changing shared data. Create and mark the initial room in the operations site first. The operations site UI continues to be the operator interface.
 
 ## Run
 
 1. Create a Discord application and bot in the Discord Developer Portal. Keep its token private.
-2. Copy `.env.example` to `.env`, then set `DISCORD_TOKEN` and `DISCORD_CLIENT_ID`. Optionally set `DISCORD_GUILD_ID` to register commands in a test server first.
+2. Copy `.env.example` to `.env`, then set `DISCORD_TOKEN` and `DISCORD_CLIENT_ID`. Optionally set `DISCORD_GUILD_ID` to register commands in a test server first. Set `OPERATOR_ROLE_IDS` to the comma-separated IDs of the Discord roles allowed to use `/operator`.
 3. Run `npm install`.
 4. Run `npm run register-commands` once, then `npm start`.
 
