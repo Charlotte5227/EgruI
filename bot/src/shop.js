@@ -65,6 +65,44 @@ function keeperGoods(state, room, keeper) {
   return (state.items || []).filter((x) => inventory.has(x.id) && x.shopKeeperId === keeper.id && x.location === "shop" && x.roomId === room.id && !x.voided && !x.archived);
 }
 
+async function replenishLegacyGoods(stateClient, state, room, keeper) {
+  const inventory = new Set((keeper.inventory || []).map((x) => typeof x === "string" ? x : x?.id).filter(Boolean));
+  const unlistedGoods = (state.items || []).filter((x) => x.shopKeeperId === keeper.id && x.location === "shop" && x.roomId === room.id && !x.voided && !x.archived && !inventory.has(x.id));
+  const availableKeys = new Set(keeperGoods(state, room, keeper).map((x) => x.catalogKey || x.name.toLocaleLowerCase("ja")));
+  const previouslySold = new Map();
+  for (const item of state.items || []) {
+    if (item.shopKeeperId !== keeper.id || item.location !== "explorer" || !item.ownerId || item.voided || item.archived) continue;
+    const key = item.catalogKey || item.name.toLocaleLowerCase("ja");
+    if (!availableKeys.has(key) && !previouslySold.has(key)) previouslySold.set(key, item);
+  }
+  if (!unlistedGoods.length && !previouslySold.size) return state;
+  const result = await stateClient.transact("shop-replenish:" + keeper.id + ":" + randomUUID(), (draft) => {
+    const currentKeeper = keeperForRoom(draft, room);
+    if (!currentKeeper) return { changed: false, value: {} };
+    currentKeeper.inventory ||= [];
+    const ids = new Set(currentKeeper.inventory.map((x) => typeof x === "string" ? x : x?.id).filter(Boolean));
+    let changed = false;
+    for (const item of draft.items || []) {
+      if (item.shopKeeperId === currentKeeper.id && item.location === "shop" && item.roomId === room.id && !item.voided && !item.archived && !ids.has(item.id)) {
+        currentKeeper.inventory.push(item.id); ids.add(item.id); changed = true;
+      }
+    }
+    const keys = new Set(keeperGoods(draft, room, currentKeeper).map((x) => x.catalogKey || x.name.toLocaleLowerCase("ja")));
+    for (const item of previouslySold.values()) {
+      const sold = (draft.items || []).find((x) => x.id === item.id && x.shopKeeperId === currentKeeper.id && x.location === "explorer" && x.ownerId && !x.voided && !x.archived);
+      if (!sold) continue;
+      const key = sold.catalogKey || sold.name.toLocaleLowerCase("ja");
+      if (keys.has(key)) continue;
+      const replacement = { id: randomUUID(), name: sold.name, rank: sold.rank, effect: sold.effect, price: sold.price,
+        location: "shop", ownerId: "", roomId: room.id, shopKeeperId: currentKeeper.id, catalogKey: key,
+        restockedFromItemId: sold.id, createdAt: now() };
+      draft.items.unshift(replacement); currentKeeper.inventory.push(replacement.id); keys.add(key); changed = true;
+    }
+    return changed ? { changed: true, value: { restored: true } } : { changed: false, value: {} };
+  });
+  return result.state || await stateClient.read();
+}
+
 function missingRecordMessage(state, userId, channelId) {
   const { room } = findRoomAndExplorer(state, userId, channelId);
   if (!room) return "このスレッドと保存された部屋記録が結び付いていません。探索者本人が /status を実行すると、現在地の部屋スレッドを再同期できます。";
@@ -111,7 +149,7 @@ async function createHandoff(i, stateClient, config, state, summary, uncertain, 
   return id;
 }
 
-function selectReply(i, mode, state) {
+async function selectReply(i, mode, state, stateClient) {
   const { room, explorer } = findRoomAndExplorer(state, i.user.id, i.channel.id);
   if (!room || !explorer) return i.reply({ content: missingRecordMessage(state, i.user.id, i.channel.id), ...ephemeral });
   if (mode === "sell") {
@@ -120,8 +158,10 @@ function selectReply(i, mode, state) {
     const menu = new StringSelectMenuBuilder().setCustomId("er:shop:sell-select").setPlaceholder("売却する身体部位を選択").addOptions(offers.slice(0, 25).map((x) => ({ label: (x.label + " · " + x.price.toLocaleString("ja-JP") + "万円").slice(0, 100), value: x.code })));
     return i.reply({ content: "固定価格で売却します。心臓または脳味噌の売却は、特別なアイテム等がなければ死亡します。", components: [new ActionRowBuilder().addComponents(menu)], ...ephemeral });
   }
-  const keeper = keeperForRoom(state, room);
+  let keeper = keeperForRoom(state, room);
   if (!keeper) return i.reply({ content: "この部屋に店員の記録がありません。", ...ephemeral });
+  state = await replenishLegacyGoods(stateClient, state, room, keeper);
+  keeper = keeperForRoom(state, room);
   const goods = keeperGoods(state, room, keeper);
   if (!goods.length) return i.reply({ content: "この店員の取扱商品が登録されていません。", ...ephemeral });
   const menu = new StringSelectMenuBuilder().setCustomId("er:shop:buy-select").setPlaceholder("購入する商品を選択").addOptions(goods.slice(0, 25).map((x) => ({ label: (x.name + " · " + x.rank).slice(0, 100), description: String(x.effect || "説明なし").slice(0, 100), value: x.id })));
@@ -341,7 +381,7 @@ export async function handleShopComponent(i, stateClient, config) {
     if (!i.channel?.isThread()) return i.reply({ content: "部屋スレッド内で操作してください。", ...ephemeral });
     const state = await stateClient.read();
     if ((state.operatorSettings || []).find((x) => x.id === "global")?.gameMode === "paused") return i.reply({ content: "現在、運営がゲーム進行を一時停止しています。", ...ephemeral });
-    return selectReply(i, i.customId.endsWith("buy") ? "buy" : "sell", state);
+    return selectReply(i, i.customId.endsWith("buy") ? "buy" : "sell", state, stateClient);
   }
   if (i.isButton() && i.customId.startsWith("er:shop:bargain:")) return beginBargain(i, stateClient);
   if (i.isButton() && (i.customId.startsWith("er:shop:confirm:") || i.customId.startsWith("er:shop:sell-confirm:"))) {
