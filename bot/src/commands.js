@@ -19,8 +19,8 @@ export const commands = [
     .addSubcommand((s) => s.setName("list").setDescription("自分に紐づく探索者の記録を確認します")),
   new SlashCommandBuilder().setName("status").setDescription("現在の探索者の状態を確認します"),
   new SlashCommandBuilder().setName("explore").setDescription("部屋で探索行動を行います")
-    .addSubcommand((s) => s.setName("pass").setDescription("設定済みの開放扉を通過します")
-      .addIntegerOption((o) => o.setName("door").setDescription("通過する扉番号（1〜3）").setRequired(true).setMinValue(1).setMaxValue(3))),
+    .addSubcommand((s) => s.setName("open").setDescription("扉を開き、行き先の部屋をその場で作ります")
+      .addIntegerOption((o) => o.setName("door").setDescription("開ける扉番号（1〜3）").setRequired(true).setMinValue(1).setMaxValue(3))),
   new SlashCommandBuilder().setName("handoff").setDescription("運営へ相談を送ります")
     .addStringOption((o) => o.setName("reason").setDescription("相談したい行動や状況").setRequired(true).setMaxLength(800)),
   new SlashCommandBuilder().setName("operator").setDescription("運営者用のBot操作")
@@ -253,49 +253,92 @@ export async function handleCommand(i, stateClient, config) {
     const room = findRoomForThread(state, i.channel.id);
     const explorer = room && findExplorerAtRoom(state, i.user.id, room.id);
     if (!room || !explorer) return i.editReply("この部屋にいる探索者の記録が見つかりません。");
-    const receipt = await runRoomSerial(room.id, () => stateClient.transact(i.id, (draft) => {
-      const currentRoom = (draft.rooms || []).find((x) => x.id === room.id && !x.voided);
-      const current = (draft.explorers || []).find((x) => x.id === explorer.id && living(x));
-      if (!currentRoom || !current || current.locationId !== currentRoom.id) return { changed: false, value: { error: "現在の部屋の記録が更新されています。/statusで確認してください。" } };
+    const result = await runRoomSerial(room.id, async () => {
+      const latest = await stateClient.read();
+      const currentRoom = (latest.rooms || []).find((x) => x.id === room.id && !x.voided && !x.archived);
+      const current = (latest.explorers || []).find((x) => x.id === explorer.id && living(x));
+      if (!currentRoom || !current || current.locationId !== currentRoom.id) return { error: "現在の部屋の記録が更新されています。/statusで確認してください。" };
       const door = currentRoom.doors?.[doorNumber - 1];
-      if (!door || !["開放", "通過済み", "open"].includes(door.status)) return { changed: false, value: { error: "その扉はまだ開放されていません。扉の状態を運営に確認してください。" } };
-      const targetId = door.destinationId || "";
-      const target = (draft.rooms || []).find((x) => x.id === targetId && !x.voided && !x.archived);
-      if (!target) return { changed: false, value: { error: "扉の接続先が未設定または消滅しています。運営へ確認を送りました。", handoff: true } };
-      const key = currentRoom.id + ":" + doorNumber;
-      const passed = new Set(current.passedDoorIds || []);
-      const firstPass = !passed.has(key);
-      const rawPrice = door.price;
-      const amount = rawPrice === "" || rawPrice === null || rawPrice === undefined ? NaN : Number(rawPrice);
-      if (firstPass && (!Number.isFinite(amount) || amount < 0)) return { changed: false, value: { error: "扉の料金が未確定または不正です。状態は変更せず運営へ確認を送りました。", handoff: true } };
-      const cost = firstPass ? amount : 0;
-      if (Number(current.money || 0) < cost) return { changed: false, value: { error: "この扉の料金を支払える所持金がありません。状態は変更していません。" } };
-      current.money = Number(current.money || 0) - cost;
-      current.locationId = target.id;
-      if (firstPass) { passed.add(key); current.passedDoors = passed.size; current.passedDoorIds = [...passed]; }
-      current.routeNotes = [current.routeNotes, (currentRoom.name || currentRoom.id) + " の扉 " + doorNumber + " → " + (target.name || target.id)].filter(Boolean).join("\n");
-      current.updatedAt = now();
-      door.status = "通過済み";
-      currentRoom.updatedAt = now();
-      draft.events ||= [];
-      draft.events.unshift({ id: "move-" + i.id, kind: "移動", title: "扉を通過", description: current.name + " が「" + (currentRoom.name || "部屋") + "」の扉 " + doorNumber + " を通り「" + (target.name || "部屋") + "」へ移動" + (cost ? "（支払 " + cost + "万円）" : ""), explorerId: current.id, roomId: target.id, at: now() });
-      draft.events = draft.events.slice(0, 3000);
-      writeAudit(draft, "扉を通過", "探索進行", current.name, "扉 " + doorNumber + " / " + (currentRoom.name || "部屋") + " → " + (target.name || "部屋"), i.user.id);
-      return { changed: true, value: { targetId: target.id, targetName: target.name || "部屋", layer: target.layer || "", cost, firstPass } };
-    }));
-    if (receipt.value?.error) {
-      if (receipt.value.handoff) {
-        const id = await addHandoff(i, stateClient, config, { kind: "door-destination", explorerId: explorer.id, roomId: room.id, roomThreadId: i.channel.id, caseSummary: explorer.name + " が「" + (room.name || "部屋") + "」の扉 " + doorNumber + " の通過を希望。", uncertainPoint: receipt.value.error });
-        return i.editReply(receipt.value.error + " 受付番号: " + id);
+      if (!door || ["閉鎖", "closed"].includes(door.status)) return { error: "その扉は閉鎖されています。" };
+      const amount = door.price === "" || door.price == null ? NaN : Number(door.price);
+      if (!Number.isFinite(amount) || amount < 0) return { error: "この扉の値段が未記録です。", handoff: true };
+      if (Number(current.money || 0) < amount) return { error: "この扉の値段を支払える所持金がありません。" };
+      const existing = (latest.rooms || []).find((x) => x.id === door.destinationId && !x.voided && !x.archived);
+      let generated = null;
+      let selectedEvent = null;
+      if (!existing) {
+        const candidates = (latest.events || []).filter((x) => x.isEventTemplate && !x.archived && !x.voided);
+        const catalog = candidates.map((x) => ({ id: x.id, title: x.title, description: x.description || "", priceGuidance: x.priceGuidance || "価格の目安なし" }));
+        const knowledge = buildKnowledgeContext("扉を開く 部屋生成 イベント 価格 " + amount, latest.aiRulings || []);
+        const prompt = "探索者が今選んだ扉を開きます。扉先の部屋は今この瞬間に新規生成し、存在済みの部屋を接続先に探してはいけません。扉価格は " + amount + " 万円です。イベントは必須ではありません。イベント候補一覧がある場合、候補の価格目安と扉価格、ルールを見て起こすのが自然な場合にだけ最大1件選びます。候補の説明にないイベントは選べません。候補がない、または何も起きない判断なら event_id を空文字にします。価格は固定式・確率表ではなく参考材料です。高額なら深層ワープや珍しい品、安価なら浅層ワープや損失、中間なら通常の部屋や小さな品などもあり得ますが必然ではありません。深度は通常1増やし、ワープ等を候補イベントが明示する場合だけルールに従って変更します。部屋は探索者に見える情報だけで構成します。不明・長時間を要する裁定は needs_operator=true にします。\n現在の探索者: " + JSON.stringify({ name: current.name, depth: currentRoom.depth, money: current.money, missingParts: current.missingParts || [], carriedItems: (latest.items || []).filter((x) => x.ownerId === current.id && !x.voided).map((x) => x.name) }) + "\n現在の部屋: " + JSON.stringify({ name: currentRoom.name, layer: currentRoom.layer, depth: currentRoom.depth, description: currentRoom.description }) + "\n扉: " + JSON.stringify({ number: doorNumber, price: amount, notes: door.notes || "" }) + "\nイベント候補: " + JSON.stringify(catalog) + "\n運営ルール・過去判断: " + knowledge + '\nJSONのみ: {"name":"部屋名","layer":"層名","depth":1,"description":"見える情報と選ばれたイベントを含む部屋描写","keeper_name":"店員名","event_id":"候補IDまたは空文字","event_reason":"価格との関係","needs_operator":false,"uncertainty":""}';
+        let raw;
+        try { raw = await askLocalAI({ baseUrl: config.localAiBaseUrl, model: config.localAiModel, timeoutMs: config.aiTimeoutMs, role: "progress", input: prompt }); }
+        catch (error) { const id = await addHandoff(i, stateClient, config, { kind: "room-generation", explorerId: current.id, roomId: currentRoom.id, roomThreadId: i.channel.id, caseSummary: current.name + " が深度 " + currentRoom.depth + " で扉 " + doorNumber + "（" + amount + "万円）を開こうとしています。", uncertainPoint: "部屋生成AIの応答に失敗しました。", aiReason: error.message }); return { error: "部屋の生成に時間がかかっているか、AIに接続できません。運営へ状況を送りました。受付番号: " + id }; }
+        let proposal;
+        try { const start = raw.indexOf("{"); const end = raw.lastIndexOf("}"); proposal = JSON.parse(raw.slice(start, end + 1)); }
+        catch { proposal = { needs_operator: true, uncertainty: "部屋生成AIの応答を読み取れませんでした。", raw }; }
+        if (proposal.needs_operator || !proposal.name || !proposal.layer || !proposal.description || !proposal.keeper_name || (proposal.event_id && !candidates.some((x) => x.id === proposal.event_id))) {
+          const id = await addHandoff(i, stateClient, config, { kind: "room-generation", explorerId: current.id, roomId: currentRoom.id, roomThreadId: i.channel.id, caseSummary: current.name + " が深度 " + currentRoom.depth + " で扉 " + doorNumber + "（" + amount + "万円）を開こうとしています。", uncertainPoint: proposal.uncertainty || "部屋またはイベントの内容が不十分か、候補外のイベントが返されました。", aiReason: String(proposal.rationale || proposal.event_reason || "").slice(0, 900) });
+          return { error: "部屋の生成判断を運営に引き継ぎました。受付番号: " + id };
+        }
+        selectedEvent = candidates.find((x) => x.id === proposal.event_id) || null;
+        generated = {
+          id: randomUUID(), name: String(proposal.name).slice(0, 80), layer: String(proposal.layer).slice(0, 40),
+          depth: Number.isFinite(Number(proposal.depth)) ? Number(proposal.depth) : Number(currentRoom.depth || 0) + 1,
+          creatorId: current.id, description: [String(proposal.description), selectedEvent ? "発生した出来事: " + selectedEvent.title + (selectedEvent.description ? "。" + selectedEvent.description : "") : ""].filter(Boolean).join("\n").slice(0, 1800), isInitial: false,
+          doors: [1, 2, 3].map(() => ({ price: "", status: "未開封", destinationId: "", warpTo: "", event: "", notes: "" })),
+          visitorIds: [current.id], createdAt: now(), updatedAt: now(),
+        };
+        generated.keeperId = randomUUID();
       }
-      return i.editReply(receipt.value.error);
+      const target = existing || generated;
+      const receipt = await stateClient.transact(i.id, (draft) => {
+        const source = (draft.rooms || []).find((x) => x.id === currentRoom.id && !x.voided && !x.archived);
+        const actor = (draft.explorers || []).find((x) => x.id === current.id && living(x));
+        if (!source || !actor || actor.locationId !== source.id) return { changed: false, value: { error: "現在の状態が更新されています。/statusで確認してください。" } };
+        const liveDoor = source.doors?.[doorNumber - 1];
+        if (!liveDoor || ["閉鎖", "closed"].includes(liveDoor.status)) return { changed: false, value: { error: "その扉は閉鎖されています。" } };
+        const price = Number(liveDoor.price);
+        if (!Number.isFinite(price) || price < 0 || Number(actor.money || 0) < price) return { changed: false, value: { error: "扉の値段または所持金が更新されています。" } };
+        const linked = (draft.rooms || []).find((x) => x.id === liveDoor.destinationId && !x.voided && !x.archived);
+        const destination = linked || generated;
+        if (!destination) return { changed: false, value: { error: "行き先の部屋を確定できません。" } };
+        if (!linked) {
+          draft.rooms ||= []; draft.rooms.unshift(destination);
+          const keeper = { id: destination.keeperId, roomId: destination.id, name: String(proposal.keeper_name).slice(0, 60), inventory: [], createdAt: now() };
+          draft.keepers ||= []; draft.keepers.unshift(keeper);
+          liveDoor.destinationId = destination.id;
+          if (selectedEvent) {
+            draft.events ||= [];
+            draft.events.unshift({ id: "door-event-" + i.id, kind: "イベント", title: selectedEvent.title, description: selectedEvent.description || proposal.description, templateId: selectedEvent.id, explorerId: actor.id, roomId: destination.id, doorPrice: price, eventReason: String(proposal.event_reason || "").slice(0, 500), at: now() });
+          }
+        }
+        actor.money = Number(actor.money || 0) - price;
+        actor.locationId = destination.id;
+        const key = source.id + ":" + doorNumber;
+        const passed = new Set(actor.passedDoorIds || []); passed.add(key);
+        actor.passedDoorIds = [...passed]; actor.passedDoors = actor.passedDoorIds.length;
+        actor.routeNotes = [actor.routeNotes, (source.name || source.id) + " の扉 " + doorNumber + " → " + (destination.name || destination.id)].filter(Boolean).join("\n"); actor.updatedAt = now();
+        liveDoor.status = "通過済み"; source.updatedAt = now();
+        draft.events ||= []; draft.events.unshift({ id: "move-" + i.id, kind: "移動", title: "扉を開いて移動", description: actor.name + " が「" + (source.name || "部屋") + "」の扉 " + doorNumber + "（" + price + "万円）を開き「" + (destination.name || "部屋") + "」へ移動", explorerId: actor.id, roomId: destination.id, at: now() }); draft.events = draft.events.slice(0, 3000);
+        writeAudit(draft, linked ? "扉を開いて移動" : "扉を開いて部屋を生成", "探索進行", actor.name, "扉 " + doorNumber + " / " + (source.name || "部屋") + " → " + (destination.name || "部屋") + " / " + price + "万円", i.user.id);
+        return { changed: true, value: { targetId: destination.id, targetName: destination.name || "部屋", cost: price, created: !linked, eventTitle: selectedEvent?.title || "" } };
+      });
+      if (receipt.value?.error) return { error: receipt.value.error };
+      return { receipt, target: receipt.state?.rooms?.find((x) => x.id === receipt.value?.targetId), value: receipt.value };
+    });
+    if (result?.error) {
+      if (result.handoff) {
+        const id = await addHandoff(i, stateClient, config, { kind: "door-price", explorerId: explorer.id, roomId: room.id, roomThreadId: i.channel.id, caseSummary: explorer.name + " が「" + (room.name || "部屋") + "」の扉 " + doorNumber + " を開こうとしています。", uncertainPoint: result.error });
+        return i.editReply(result.error + " 運営へ送りました。受付番号: " + id);
+      }
+      return i.editReply(result.error);
     }
-    const latestExplorer = receipt.state?.explorers?.find((x) => x.id === explorer.id);
-    const targetRoom = receipt.state?.rooms?.find((x) => x.id === receipt.value?.targetId);
+    const targetRoom = result?.target;
     if (!targetRoom) return i.editReply("移動記録は保存しました。移動先のDiscord設定を運営に確認してください。");
     try {
       const thread = await ensureRoomThread({ guild: i.guild, roomId: targetRoom.id, explorerId: explorer.id, userId: i.user.id, stateClient, config });
-      return i.editReply("**" + receipt.value.targetName + "** へ移動しました。" + (receipt.value.cost ? " 扉の料金として " + receipt.value.cost + "万円を支払いました。" : "") + "\n" + thread.toString());
+      return i.editReply("**" + result.value.targetName + "** へ移動しました。" + (result.value.created ? " 扉を開いた時点で部屋を生成しました。" : "") + " 扉の値段 " + result.value.cost + "万円を支払いました。" + (result.value.eventTitle ? "\n発生したイベント: " + result.value.eventTitle : "") + "\n" + thread.toString());
     } catch (error) {
       console.error("Room transition thread failed", error);
       const id = await addHandoff(i, stateClient, config, { kind: "room-thread", explorerId: explorer.id, roomId: targetRoom.id, caseSummary: explorer.name + " の移動記録は保存済み。到着先「" + (targetRoom.name || "部屋") + "」のスレッド作成に失敗しました。", uncertainPoint: error.message });
