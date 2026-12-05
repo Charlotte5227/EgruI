@@ -14,7 +14,7 @@ client.once(Events.ClientReady, (readyClient) => {
 client.on(Events.InteractionCreate, async (interaction) => {
   if (!interaction.isChatInputCommand()) return;
   try {
-    await handleCommand(interaction, stateClient);
+    await handleCommand(interaction, stateClient, config);
   } catch (error) {
     console.error("Command failed", { command: interaction.commandName, error });
     const message = "処理を完了できませんでした。状態を確認してから、もう一度お試しください。";
