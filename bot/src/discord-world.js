@@ -167,7 +167,9 @@ export async function ensureRoomThread({ guild, roomId, explorerId, userId, stat
     });
   }
   await inviteCurrentOperators(guild, thread, state, config);
-  const saved = await stateClient.transact("room-thread:" + room.id, (draft) => {
+  // Thread IDs change when a deleted Discord thread is recreated. Include the
+  // new ID in the receipt key so the idempotency guard does not suppress that update.
+  const saved = await stateClient.transact("room-thread:" + room.id + ":" + thread.id, (draft) => {
     const target = (draft.rooms || []).find((item) => item.id === roomId && !item.voided);
     if (!target) return { changed: false, value: { error: "部屋が保存中に消えました。" } };
     target.discordThreadId = thread.id;
@@ -177,9 +179,10 @@ export async function ensureRoomThread({ guild, roomId, explorerId, userId, stat
     target.updatedAt = new Date().toISOString();
     return { changed: true, value: { threadId: thread.id } };
   });
-  if (saved.value?.error) {
+  const persistedRoom = saved.state?.rooms?.find((item) => item.id === roomId && !item.voided);
+  if (saved.value?.error || persistedRoom?.discordThreadId !== thread.id) {
     await thread.delete("部屋スレッドを状態に保存できなかったため削除").catch(() => {});
-    throw new Error(saved.value.error);
+    throw new Error(saved.value?.error || "新しい部屋スレッドIDを保存できませんでした。/statusを再実行するか運営へお知らせください。");
   }
   state = await stateClient.read();
   room = (state.rooms || []).find((item) => item.id === roomId && !item.voided && !item.archived) || room;
