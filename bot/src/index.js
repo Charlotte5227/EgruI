@@ -5,6 +5,7 @@ import { StateClient } from "./state-client.js";
 import { askAI, buildKnowledgeContext, parseAgentResult, loadRulebooks, rulebookStatus } from "./ai.js";
 import { runRoomSerial } from "./room-queue.js";
 import { randomUUID } from "node:crypto";
+import { recordRuntimeError } from "./runtime-log.js";
 
 const config = loadConfig();
 const stateClient = new StateClient(config.apiBaseUrl);
@@ -236,6 +237,7 @@ client.on(Events.InteractionCreate, async (interaction) => {
     else if (interaction.isModalSubmit()) await handleModal(interaction, stateClient, config);
   } catch (error) {
     console.error("Interaction failed", { id: interaction.id, error });
+    await recordRuntimeError("Interaction failed", error, { interactionId: interaction.id, command: interaction.commandName || interaction.customId || "unknown" });
     const message = "処理を完了できませんでした。状態を確認してから、もう一度お試しください。";
     if (interaction.deferred || interaction.replied) await interaction.editReply(message).catch(() => {});
     else await interaction.reply({ content: message, flags: MessageFlags.Ephemeral }).catch(() => {});
@@ -244,7 +246,7 @@ client.on(Events.InteractionCreate, async (interaction) => {
 
 client.on(Events.MessageCreate, async (message) => {
   try { await processRoomMessage(message); }
-  catch (error) { console.error("Room message failed", { messageId: message.id, error }); }
+  catch (error) { console.error("Room message failed", { messageId: message.id, error }); await recordRuntimeError("Room message failed", error, { messageId: message.id }); }
 });
 
 await client.login(config.token);
