@@ -249,6 +249,7 @@ export async function handleCommand(i, stateClient, config) {
     await i.deferReply(ephemeral);
     const doorNumber = i.options.getInteger("door", true);
     const state = await stateClient.read();
+    if (settingsOf(state).gameMode === "paused") return i.editReply("現在、運営がゲーム進行を一時停止しています。");
     const room = findRoomForThread(state, i.channel.id);
     const explorer = room && findExplorerAtRoom(state, i.user.id, room.id);
     if (!room || !explorer) return i.editReply("この部屋にいる探索者の記録が見つかりません。");
