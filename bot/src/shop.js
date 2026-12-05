@@ -45,10 +45,25 @@ function salesFor(explorer) {
   return options;
 }
 
-function findRoomAndExplorer(state, userId, roomId) {
-  const room = (state.rooms || []).find((x) => x.id === roomId && !x.voided && !x.archived);
-  const explorer = (state.explorers || []).find((x) => x.discordUserId === userId && x.locationId === roomId && isAlive(x));
+function findRoomAndExplorer(state, userId, channelId) {
+  // A Discord thread ID and the persisted room ID are different identifiers.
+  // Resolve either so shop buttons continue to work after a thread is recreated.
+  const room = (state.rooms || []).find((x) => (x.id === channelId || x.discordThreadId === channelId) && !x.voided && !x.archived);
+  const explorer = room && (state.explorers || []).find((x) => x.discordUserId === userId && x.locationId === room.id && isAlive(x));
   return { room, explorer };
+}
+
+function missingRecordMessage(state, userId, channelId) {
+  const { room } = findRoomAndExplorer(state, userId, channelId);
+  if (!room) return "このスレッドと保存された部屋記録が結び付いていません。探索者本人が /status を実行すると、現在地の部屋スレッドを再同期できます。";
+  const explorer = (state.explorers || []).find((x) => x.discordUserId === userId);
+  if (!explorer) return "このDiscordアカウントの探索者記録がありません。探索者登録ボタンから登録してください。";
+  if (!isAlive(explorer)) return "この探索者は現在探索中ではありません。状態は /status で確認できます。新しい探索者として再登録することもできます。";
+  if (explorer.locationId !== room.id) {
+    const location = (state.rooms || []).find((x) => x.id === explorer.locationId && !x.voided && !x.archived);
+    return "探索者の現在地は「" + (location?.name || "別の部屋") + "」です。/status を実行して現在地の部屋スレッドへ移動してください。";
+  }
+  return "探索者の記録を読み込めませんでした。少し待ってから再試行してください。解消しない場合は運営へお知らせください。";
 }
 
 function audit(draft, action, label, details, userId, meta = {}) {
@@ -86,7 +101,7 @@ async function createHandoff(i, stateClient, config, state, summary, uncertain, 
 
 function selectReply(i, mode, state) {
   const { room, explorer } = findRoomAndExplorer(state, i.user.id, i.channel.id);
-  if (!room || !explorer) return i.reply({ content: "この部屋にいる探索者の記録が見つかりません。", ...ephemeral });
+  if (!room || !explorer) return i.reply({ content: missingRecordMessage(state, i.user.id, i.channel.id), ...ephemeral });
   if (mode === "sell") {
     const offers = salesFor(explorer);
     if (!offers.length) return i.reply({ content: "現在売却できる身体部位はありません。", ...ephemeral });
@@ -104,7 +119,8 @@ async function offerPurchase(i, stateClient, config) {
   const state = await stateClient.read();
   const { room, explorer } = findRoomAndExplorer(state, i.user.id, i.channel.id);
   const item = (state.items || []).find((x) => x.id === itemId && x.location === "shop" && x.roomId === room?.id && !x.voided);
-  if (!room || !explorer || !item) return i.reply({ content: "商品または探索者の状態が更新されています。選び直してください。", ...ephemeral });
+  if (!room || !explorer) return i.reply({ content: missingRecordMessage(state, i.user.id, i.channel.id), ...ephemeral });
+  if (!item) return i.reply({ content: "商品が見つからないか、すでに購入されています。商品一覧を開き直してください。", ...ephemeral });
   await i.deferReply(ephemeral);
   let price = Number(item.price);
   if (item.price === "" || item.price == null || !Number.isFinite(price)) {
@@ -197,7 +213,7 @@ async function submitBargain(i, stateClient, config) {
 async function commitSale(i, stateClient, code) {
   const state = await stateClient.read();
   const { room, explorer } = findRoomAndExplorer(state, i.user.id, i.channel.id);
-  if (!room || !explorer) return i.reply({ content: "この部屋にいる探索者の記録が見つかりません。", ...ephemeral });
+  if (!room || !explorer) return i.reply({ content: missingRecordMessage(state, i.user.id, i.channel.id), ...ephemeral });
   const offer = salesFor(explorer).find((x) => x.code === code);
   if (!offer) return i.reply({ content: "身体状態が更新されているため売却できません。売却メニューを開き直してください。", ...ephemeral });
   const vital = offer.parts.includes("心臓") || offer.parts.includes("脳");
@@ -254,7 +270,7 @@ async function confirmPurchase(i, stateClient, offerId) {
   await i.deferUpdate();
   const state = await stateClient.read();
   const { room, explorer } = findRoomAndExplorer(state, i.user.id, i.channel.id);
-  if (!room || !explorer) return i.editReply({ content: "この部屋にいる探索者の記録が見つかりません。", components: [] });
+  if (!room || !explorer) return i.editReply({ content: missingRecordMessage(state, i.user.id, i.channel.id), components: [] });
   const result = await runRoomSerial(room.id, () => stateClient.transact(i.id, (draft) => {
     const actor = (draft.explorers || []).find((x) => x.id === explorer.id && isAlive(x) && x.locationId === room.id);
     const item = (draft.items || []).find((x) => x.location === "shop" && x.roomId === room.id && !x.voided && (x.pendingOffers || []).some((o) => o.id === offerId && o.discordUserId === i.user.id));
@@ -294,7 +310,8 @@ export async function handleShopComponent(i, stateClient, config) {
     const state = await stateClient.read();
     const { room, explorer } = findRoomAndExplorer(state, i.user.id, i.channel.id);
     const offer = explorer && salesFor(explorer).find((x) => x.code === i.values[0]);
-    if (!room || !offer) return i.reply({ content: "身体状態が更新されています。選び直してください。", ...ephemeral });
+    if (!room || !explorer) return i.reply({ content: missingRecordMessage(state, i.user.id, i.channel.id), ...ephemeral });
+    if (!offer) return i.reply({ content: "身体状態が更新されています。売却メニューを開き直してください。", ...ephemeral });
     const row = new ActionRowBuilder().addComponents(new ButtonBuilder().setCustomId("er:shop:sell-confirm:" + offer.code).setLabel("売却する").setStyle(ButtonStyle.Danger));
     return i.reply({ content: "**" + offer.label + "** を **" + offer.price.toLocaleString("ja-JP") + "万円** で売却しますか？" + (offer.parts.some((x) => ["心臓", "脳"].includes(x)) ? "\nこの部位の売却は、特別なアイテム等がなければ死亡につながります。" : ""), components: [row], ...ephemeral });
   }
