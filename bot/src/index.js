@@ -4,6 +4,7 @@ import { handleCommand, handleComponent, handleModal, createAiHandoff, findRoomF
 import { StateClient } from "./state-client.js";
 import { askLocalAI, buildKnowledgeContext, parseAgentResult, loadRulebooks, rulebookStatus } from "./ai.js";
 import { runRoomSerial } from "./room-queue.js";
+import { randomUUID } from "node:crypto";
 
 const config = loadConfig();
 const stateClient = new StateClient(config.apiBaseUrl);
@@ -17,14 +18,14 @@ function visibleRoom(room, state) {
     number: index + 1,
     price: door.price || "",
     status: door.status || "",
-    destination: door.status === "open" ? door.destinationId : "",
+    destination: door.destinationId || "",
   }));
   return {
     id: room.id, name: room.name, layer: room.layer || "", depth: room.depth,
     description: room.description || "",
     visibleObjects: room.objects || room.visibleObjects || [],
     doors,
-    keeper: keeper ? { name: keeper.name, money: keeper.money, inventory: keeper.inventory || [] } : null,
+    keeper: keeper ? { name: keeper.name, money: keeper.money, inventory: (keeper.inventory || []).map((entry) => typeof entry === "string" ? (state.items || []).find((x) => x.id === entry)?.name || entry : entry.name || entry.id || String(entry)) } : null,
     items: items.map((x) => ({ name: x.name, rank: x.rank, effect: x.effect })),
   };
 }
@@ -46,6 +47,44 @@ function handoffSummary(explorer, room, state, action) {
   if (visible.keeper) current.push("店員 " + (visible.keeper.name || "在室"));
   if (visible.items.length) current.push("見える品 " + visible.items.map((x) => x.name).slice(0, 5).join("、"));
   return current.join(" / ").slice(0, 900);
+}
+
+function recordAudit(state, action, type, label, details, actor) {
+  state.audit ||= [];
+  state.audit.unshift({ id: "audit-" + randomUUID(), at: new Date().toISOString(), action, type, label, details, actor });
+  state.audit = state.audit.slice(0, 500);
+}
+
+async function applyDeath(message, explorerId, roomId, stateClient, config, reason) {
+  const result = await stateClient.transact(message.id + ":death", (draft) => {
+    const explorer = (draft.explorers || []).find((x) => x.id === explorerId && x.status === "探索中");
+    const room = (draft.rooms || []).find((x) => x.id === roomId && !x.voided && !x.archived);
+    if (!explorer || !room || explorer.locationId !== room.id) return { changed: false, value: { error: "死亡処理前に探索者または部屋の状態が変わりました。" } };
+    const keeper = (draft.keepers || []).find((x) => x.roomId === room.id && !x.voided);
+    const carried = (draft.items || []).filter((x) => x.ownerId === explorer.id && !x.voided);
+    if (keeper) {
+      keeper.money = Number(keeper.money || 0) + Number(explorer.money || 0);
+      keeper.inventory ||= [];
+    }
+    for (const item of carried) {
+      item.ownerId = ""; item.roomId = room.id; item.location = keeper ? "shop" : "room"; item.recoveredBy = keeper ? keeper.id : ""; item.droppedAt = new Date().toISOString();
+      if (keeper && !keeper.inventory.includes(item.id)) keeper.inventory.push(item.id);
+    }
+    explorer.status = "死亡"; explorer.deathReason = String(reason || "AIが死亡と判断").slice(0, 800); explorer.diedAt = new Date().toISOString(); explorer.money = 0; explorer.updatedAt = explorer.diedAt;
+    draft.events ||= []; draft.events.unshift({ id: "death-" + message.id, kind: "死亡", title: "探索者死亡", description: explorer.name + " は「" + explorer.deathReason + "」により死亡。所持品はこの部屋の店員が回収。", explorerId, roomId, at: explorer.diedAt });
+    recordAudit(draft, "探索者死亡", "探索進行", explorer.name, explorer.deathReason + " / 携帯品 " + carried.length + "点を店員が回収", message.author.id);
+    return { changed: true, value: { privateChannelId: explorer.privateChannelId, keeperName: keeper?.name || "", itemCount: carried.length } };
+  });
+  if (result.value?.error) return result.value;
+  const state = result.state || await stateClient.read();
+  const settings = (state.operatorSettings || []).find((x) => x.id === "global") || {};
+  const cemeteryCategoryId = settings.graveyardCategoryId || config.graveyardCategoryId;
+  if (!cemeteryCategoryId || !result.value?.privateChannelId) return { ...result.value, channelError: "墓地カテゴリまたは探索者チャンネルが未設定です。" };
+  const characterChannel = await message.guild.channels.fetch(result.value.privateChannelId).catch(() => null);
+  if (!characterChannel?.isTextBased() || typeof characterChannel.setParent !== "function") return { ...result.value, channelError: "探索者チャンネルを移動できませんでした。" };
+  try { await characterChannel.setParent(cemeteryCategoryId, { lockPermissions: false, reason: "探索者死亡。閲覧記録を墓地カテゴリに保管。" }); }
+  catch (error) { return { ...result.value, channelError: error.message }; }
+  return result.value;
 }
 
 async function processRoomMessage(message) {
@@ -96,7 +135,7 @@ async function processRoomMessage(message) {
     const knowledge = buildKnowledgeContext(message.content, fresh.aiRulings || []);
     const context = {
       explorer: { name: currentExplorer.name, status: currentExplorer.status, money: currentExplorer.money,
-        missingParts: currentExplorer.missingParts || [], carriedItems: (fresh.items || []).filter((x) => x.ownerId === currentExplorer.id && !x.voided).map((x) => x.name) },
+        missingParts: currentExplorer.missingParts || [], carriedItems: (fresh.items || []).filter((x) => x.ownerId === currentExplorer.id && !x.voided).map((x) => ({ name: x.name, effect: x.effect || "" })) },
       room: visibleRoom(currentRoom, fresh),
       otherExplorersInRoom: (fresh.explorers || [])
         .filter((x) => x.locationId === currentRoom.id && x.id !== currentExplorer.id && x.status === "探索中")
@@ -105,7 +144,7 @@ async function processRoomMessage(message) {
       approvedRulings: knowledge,
     };
     const prompt = "次のDiscord会話に、選択された役割で自然に返答してください。固定ルールと承認済み判断例を使って処理できる範囲は進め方を提案します。所持金・身体・部屋位置・商品・アイテムなどの状態は変更しません。プレイヤーに許されていない情報、運営用メモ、運営専用の判断理由は開示せず、見て分かる情報だけを描写してください。資料や状態にない事実を作らないでください。判断に迷う・資料にない行動は needs_operator=true にしてください。\n" +
-      "JSONだけで返答: {\"reply\":\"プレイヤーへの返答\",\"decision\":\"判断内容または空欄\",\"rationale\":\"理由\",\"needs_operator\":false,\"uncertainty\":\"不明点\"}\n\n状況:\n" + JSON.stringify(context);
+      "JSONだけで返答: {\"reply\":\"プレイヤーへの返答\",\"decision\":\"判断内容または空欄\",\"rationale\":\"理由\",\"death\":false,\"death_reason\":\"死亡時の理由\",\"needs_operator\":false,\"uncertainty\":\"不明点\"}\n心臓または脳が特別なアイテム等なしに失われた場合、またはイベント等で死亡が明白なら death=true にします。身体状態は欠損による不便と手持ちアイテム・状況を考えて判断します。死亡か迷うなら death=false と needs_operator=true にし、運営に確認します。\n\n状況:\n" + JSON.stringify(context);
     let result;
     try {
       const raw = await askLocalAI({
@@ -131,6 +170,22 @@ async function processRoomMessage(message) {
         aiReason: result.rationale || result.decision,
       });
       await message.reply((result.reply ? result.reply + "\n" : "") + "運営に確認しています（受付番号: " + id + "）。").catch(() => {});
+      return;
+    }
+
+    if (result.death) {
+      const death = await applyDeath(message, currentExplorer.id, currentRoom.id, stateClient, config, result.deathReason || result.decision || result.reply);
+      if (death.error) {
+        const id = await createAiHandoff({ id: message.id, user: message.author, client }, stateClient, config, { kind: "death-transition", explorerId: currentExplorer.id, roomId: currentRoom.id, roomThreadId: message.channel.id, caseSummary: handoffSummary(currentExplorer, currentRoom, fresh, message.content), uncertainPoint: death.error, aiReason: result.rationale });
+        await message.reply("死亡と記録する前提でしたが、状態が更新されていたため運営へ引き継ぎました（受付番号: " + id + "）。").catch(() => {});
+        return;
+      }
+      let notice = "**" + currentExplorer.name + " は死亡しました。** 携帯品は店員が回収しました。";
+      if (death.channelError) {
+        const id = await createAiHandoff({ id: message.id + ":graveyard", user: message.author, client }, stateClient, config, { kind: "graveyard-channel", explorerId: currentExplorer.id, roomId: currentRoom.id, roomThreadId: message.channel.id, caseSummary: handoffSummary(currentExplorer, currentRoom, fresh, message.content), uncertainPoint: death.channelError, aiReason: result.rationale });
+        notice += " 墓地へのチャンネル移動を運営へ依頼しました（受付番号: " + id + "）。";
+      }
+      await message.reply({ content: (result.reply ? result.reply + "\n" : "") + notice, allowedMentions: { parse: [] } }).catch(() => {});
       return;
     }
 

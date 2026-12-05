@@ -115,6 +115,8 @@ export function parseAgentResult(text) {
     rationale: typeof parsed.rationale === "string" ? parsed.rationale : "",
     needsOperator: parsed.needs_operator === true,
     uncertainty: typeof parsed.uncertainty === "string" ? parsed.uncertainty : "",
+    death: parsed.death === true,
+    deathReason: typeof parsed.death_reason === "string" ? parsed.death_reason : "",
   };
 }
 

@@ -13,6 +13,7 @@ export function loadConfig() {
   const operatorChannelId = process.env.OPERATOR_CHANNEL_ID?.trim() || "";
   const explorerCategoryId = process.env.EXPLORER_CATEGORY_ID?.trim() || "";
   const layerCategoryId = process.env.LAYER_CATEGORY_ID?.trim() || "";
+  const graveyardCategoryId = process.env.GRAVEYARD_CATEGORY_ID?.trim() || "";
   const operatorRulebookPath = process.env.OPERATOR_RULEBOOK_PATH?.trim() || "";
   const playerRulebookPath = process.env.PLAYER_RULEBOOK_PATH?.trim() || "";
 
@@ -27,7 +28,7 @@ export function loadConfig() {
   }
   return {
     token, clientId, guildId, apiBaseUrl, operatorRoleIds, localAiBaseUrl, localAiModel,
-    aiTimeoutMs, operatorChannelId, explorerCategoryId, layerCategoryId,
+    aiTimeoutMs, operatorChannelId, explorerCategoryId, layerCategoryId, graveyardCategoryId,
     operatorRulebookPath, playerRulebookPath,
   };
 }

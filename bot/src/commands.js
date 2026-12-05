@@ -18,6 +18,7 @@ export const commands = [
       .addUserOption((o) => o.setName("target").setDescription("別の人を登録する場合は運営が指定します")))
     .addSubcommand((s) => s.setName("list").setDescription("自分に紐づく探索者の記録を確認します")),
   new SlashCommandBuilder().setName("status").setDescription("現在の探索者の状態を確認します"),
+  new SlashCommandBuilder().setName("return").setDescription("深度が5の倍数の部屋から入口へ戻ります"),
   new SlashCommandBuilder().setName("explore").setDescription("部屋で探索行動を行います")
     .addSubcommand((s) => s.setName("open").setDescription("扉を開き、行き先の部屋をその場で作ります")
       .addIntegerOption((o) => o.setName("door").setDescription("開ける扉番号（1〜3）").setRequired(true).setMinValue(1).setMaxValue(3))),
@@ -53,6 +54,8 @@ export const commands = [
         .addChannelOption((o) => o.setName("category").setDescription("作成先").addChannelTypes(ChannelType.GuildCategory).setRequired(true)))
       .addSubcommand((s) => s.setName("layer-category").setDescription("層チャンネルの作成カテゴリ")
         .addChannelOption((o) => o.setName("category").setDescription("作成先").addChannelTypes(ChannelType.GuildCategory).setRequired(true)))
+      .addSubcommand((s) => s.setName("graveyard-category").setDescription("死亡した探索者チャンネルの移動先")
+        .addChannelOption((o) => o.setName("category").setDescription("墓地カテゴリ").addChannelTypes(ChannelType.GuildCategory).setRequired(true)))
       .addSubcommand((s) => s.setName("layer-channel").setDescription("層名と既存チャンネルを対応づけます")
         .addStringOption((o) => o.setName("layer").setDescription("層名").setRequired(true).setMaxLength(40))
         .addChannelOption((o) => o.setName("channel").setDescription("層チャンネル").addChannelTypes(ChannelType.GuildText).setRequired(true)))),
@@ -244,6 +247,36 @@ export async function handleCommand(i, stateClient, config) {
       "\n所持金: " + Number(x.money || 0).toLocaleString("ja-JP") + "万円\n通過扉: " + Number(x.passedDoors || 0) + "枚\n身体: " + ((x.missingParts || []).join("、") || "記録なし") +
       (roomThread ? "\n部屋の会話: " + roomThread.toString() : ""));
   }
+  if (i.commandName === "return") {
+    if (!i.guild || !i.channel?.isThread()) return i.reply({ content: "部屋のプライベートスレッド内で実行してください。", ...ephemeral });
+    await i.deferReply(ephemeral);
+    const state = await stateClient.read();
+    if (settingsOf(state).gameMode === "paused") return i.editReply("現在、運営がゲーム進行を一時停止しています。");
+    const room = findRoomForThread(state, i.channel.id);
+    const explorer = room && findExplorerAtRoom(state, i.user.id, room.id);
+    const entrance = (state.rooms || []).find((x) => x.isInitial && !x.voided && !x.archived);
+    if (!room || !explorer) return i.editReply("この部屋にいる探索者の記録が見つかりません。");
+    const depth = Number(room.depth);
+    if (!(depth > 0 && depth % 5 === 0)) return i.editReply("深度が5の倍数の部屋でのみ、入口へ帰還できます。");
+    if (!entrance) return i.editReply("入口部屋が見つかりません。運営へ確認してください。");
+    const result = await runRoomSerial(room.id, () => stateClient.transact(i.id, (draft) => {
+      const current = (draft.explorers || []).find((x) => x.id === explorer.id && living(x));
+      const currentRoom = (draft.rooms || []).find((x) => x.id === room.id && !x.voided);
+      const start = (draft.rooms || []).find((x) => x.isInitial && !x.voided && !x.archived);
+      if (!current || !currentRoom || current.locationId !== currentRoom.id || !start) return { changed: false, value: { error: "現在の記録が更新されました。/statusで確認してください。" } };
+      if (!(Number(currentRoom.depth) > 0 && Number(currentRoom.depth) % 5 === 0)) return { changed: false, value: { error: "帰還条件を満たさなくなりました。" } };
+      current.locationId = start.id; current.updatedAt = now();
+      current.routeNotes = [current.routeNotes, "深度 " + currentRoom.depth + " から入口へ帰還"].filter(Boolean).join("\n");
+      draft.events ||= []; draft.events.unshift({ id: "return-" + i.id, kind: "帰還", title: "入口へ帰還", description: current.name + " が深度 " + currentRoom.depth + " から入口へ戻った", explorerId: current.id, roomId: start.id, at: now() });
+      writeAudit(draft, "帰還", "探索進行", current.name, "深度 " + currentRoom.depth + " → 入口。所持金・身体・所持品はそのまま。", i.user.id);
+      return { changed: true, value: { entranceId: start.id, name: current.name } };
+    }));
+    if (result.value?.error) return i.editReply(result.value.error);
+    const start = result.state?.rooms?.find((x) => x.id === result.value?.entranceId);
+    if (!start) return i.editReply("入口への帰還は記録しましたが、部屋スレッドを確認できません。運営へ連絡してください。");
+    const thread = await ensureRoomThread({ guild: i.guild, roomId: start.id, explorerId: explorer.id, userId: i.user.id, stateClient, config });
+    return i.editReply("入口へ戻りました。所持金・身体・所持品はそのままです。\n" + thread.toString());
+  }
   if (i.commandName === "explore") {
     if (!i.guild || !i.channel?.isThread()) return i.reply({ content: "部屋のプライベートスレッド内で実行してください。", ...ephemeral });
     await i.deferReply(ephemeral);
@@ -363,6 +396,7 @@ export async function handleCommand(i, stateClient, config) {
         "\n運営ロール: " + (s.operatorRoleId ? "<@&" + s.operatorRoleId + ">" : "環境設定") +
         "\n探索者カテゴリ: " + (s.explorerCategoryId ? "<#" + s.explorerCategoryId + ">" : "未設定") +
         "\n層カテゴリ: " + (s.layerCategoryId ? "<#" + s.layerCategoryId + ">" : "未設定") +
+        "\n墓地カテゴリ: " + (s.graveyardCategoryId ? "<#" + s.graveyardCategoryId + ">" : "未設定") +
         "\n層対応: " + (Object.entries(s.layerChannels || {}).map(([k, v]) => k + " → <#" + v + ">").join("、") || "未設定"));
     }
     const ch = i.options.getChannel("channel"), cat = i.options.getChannel("category"), role = i.options.getRole("role");
@@ -372,6 +406,7 @@ export async function handleCommand(i, stateClient, config) {
       if (sub === "ops-role") s.operatorRoleId = role.id;
       if (sub === "explorer-category") s.explorerCategoryId = cat.id;
       if (sub === "layer-category") s.layerCategoryId = cat.id;
+      if (sub === "graveyard-category") s.graveyardCategoryId = cat.id;
       if (sub === "layer-channel") s.layerChannels[i.options.getString("layer", true).trim()] = ch.id;
       s.updatedAt = now(); s.updatedByDiscordId = i.user.id;
       writeAudit(draft, "Discord設定変更", "Bot設定", sub, "設定値を更新", i.user.id);
