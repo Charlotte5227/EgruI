@@ -10,22 +10,18 @@ Node.js 24.17以降のDiscord Botです。既存の運営サイトAPIと同じ�
 - `/explore open door:1`：部屋スレッドで扉を選択。開いた瞬間にAIが新しい部屋を生成し、扉の値段を支払って到着先のプライベートスレッドへ案内します。接続先の部屋を事前登録する必要はありません。
 - 部屋スレッド：作成時に扉ボタンと、深度5の倍数のときだけ有効な帰還ボタンを表示します。操作結果は同じスレッドに共有します。店員がいる場合は店員名も表示し、通常のメッセージで話しかけられます。
 - 売買所：部屋の「商品を買う」「身体を売る」ボタンから取引します。身体部位は固定価格で、購入・売却が成立すると所持金や身体状態、商品記録を更新し、結果を部屋スレッドに共有します。心臓・脳味噌の売却は死亡処理も行います。
-- 商品価格：商品案では値段を設定しません。初回購入時に店員AIがレアリティの価格範囲内で値段を提示し、購入成立時に確定します。初回購入前の値下げ交渉もできます。店員生成時に決まった商品は購入で減るだけで、補充しません。
+- 商品価格：商品案では値段を設定しません。初回購入時に店員AIがレアリティの価格範囲内で値段を提示し、購入成立時に確定します。初回購入前の値下げ交渉もできます。通常は商品を補充します。同じ商品が繰り返し求められた場合などに、店員AIがその場の品切れを伝えられます。
 - イベント候補：運営サイトの「履歴・イベント候補」で候補を任意登録できます。イベントの発生は必須ではなく、AIが扉の値段・候補の目安・状況を見て選択します。何も起きない場合もあります。
 - 部屋の自由入力：進行AI・店員AIが運営ルールと承認済み判断例を参照して会話。AIが迷った場合、AI処理を中断し、状況と理由を運営へ送ります。
 - `/handoff`：プレイヤーから運営へ相談。
-- `/operator config ...`：運営ロール、通知先、探索者カテゴリ、層カテゴリ・チャンネルを設定。
-- `/operator config graveyard-category`：死亡した探索者の非公開チャンネルを移す墓地カテゴリを指定。
-- `/operator pause`・`resume`：Discord接続は維持したまま、ゲームの受付を止める・再開する。
-- `/operator handoffs`・`resolve`：案件の対応と理由を記録し、依頼者へ結果を返す。再利用可の判断例は今後のAI文脈に含めます。
-- `/operator item-propose`・`item-review`：AIが案を作り、初期運用では運営が採否を決定。
+- `/operator`：運営操作を一つのコマンドから選びます。停止・再開、引き継ぎ、部屋スレッド再接続、アイテム案、各種Discord設定、AIの利用先を扱います。
 - アイテム提案時は価格を作らず、名前・レアリティ・効果・レアリティの根拠を出します。AIには改訂運営ルールのランク基準と既存アイテム一覧を渡します。価格未定だけを理由に運営へ回すことはありません。
 
 Botの起動・再起動はVM上で行います。Discordコマンドからプロセス自体を止めたり起動したりする機能はありません。
 
 ## AIとデータ
 
-- ローカルOllama、Gemini API、Claude API、OpenAI APIから利用するAIを選べます。VMの`.env`では`AI_PROVIDER_DEFAULT`で既定を設定し、`AI_PROVIDER_PROGRESS`、`AI_PROVIDER_KEEPER`、`AI_PROVIDER_ITEM`、`AI_PROVIDER_CHORES`で処理ごとの初期値を設定します。さらに運営者はDiscordの`/operator config ai-provider`で既定または処理別の利用先を変更できます。
+- ローカルOllama、Gemini API、Claude API、OpenAI APIから利用するAIを選べます。VMの`.env`では`AI_PROVIDER_DEFAULT`で既定を設定し、`AI_PROVIDER_PROGRESS`、`AI_PROVIDER_KEEPER`、`AI_PROVIDER_ITEM`、`AI_PROVIDER_CHORES`で処理ごとの初期値を設定します。さらに運営者は`/operator`で「AI利用先を設定」を選びます。
 - 現在の既定値はGeminiです。Claudeは`claude`または`anthropic`、OpenAIは`openai`、Ollamaは`local`を指定します。APIキーはVMの`.env`にだけ設定します。
 - AIプロバイダーを自動で切り替えることはありません。選択したAIが未設定・応答失敗・時間切れの場合は運営へ引き継ぎます。
 - APIキーはVMの`.env`だけに保存し、GitHubへ登録しません。外部APIを選んだ処理では、ゲーム状況・関連ルール・会話内容がそのプロバイダーへ送られて推論に使われます。ローカルAIを選んだ処理は設定したOllamaサーバーへ送られます。
@@ -42,6 +38,23 @@ npm install
 npm run register-commands
 npm start
 ```
+
+## 運営コマンド
+
+運営操作は`/operator`に集約しています。`action`から操作を選び、必要な場合だけ`target`・`value`・`reason`を入力します。
+
+| 操作 | 入力 |
+| --- | --- |
+| 停止・再開 | `action=pause`または`resume`。停止理由は任意で`reason` |
+| 引き継ぎを見る | `action=handoffs` |
+| 引き継ぎに回答 | `action=resolve`、`target=受付番号`、`value=運営判断`、`reason=AI向け判断理由`。再利用する判断は`reusable=true` |
+| 部屋スレッド再接続 | `action=room-link`、`target=運営サイトの部屋ID` |
+| アイテム提案・審査 | `item-propose`では`value=要望`、`item-review`では`target=提案番号`と`value=採用`または`却下` |
+| Discord設定 | `action`で設定先を選び、`target`にチャンネル・カテゴリ・ロールのメンションまたはIDを入力 |
+| 層チャンネル設定 | `action=layer-channel`、`target=層名`、`value=チャンネルのメンションまたはID` |
+| AI利用先 | `action=ai-provider`、`target=default/progress/keeper/item/chores`、`value=local/gemini/claude/openai/inherit` |
+
+コマンド定義を変更した場合は、VM上でファイルを更新した後に`npm run register-commands`を一度実行してDiscordへ反映し、Botを再起動してください。Bot実行中の反映はこの手順書の運用担当者側で行います。
 
 本番向けに利用する前に、導入手順書の権限・カテゴリ・ルールファイル・D1移行を確認してください。
 
