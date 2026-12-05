@@ -56,7 +56,7 @@ async function layerChannel(guild, room, state, stateClient, config) {
       if (channel?.type === ChannelType.GuildText) return { channel, layer };
     }
     const categoryId = settings(latest).layerCategoryId || config.layerCategoryId;
-    if (!categoryId) throw new Error("層チャンネルの作成カテゴリが未設定です。/operator config layer-category を設定してください。");
+    if (!categoryId) throw new Error("層チャンネルの作成カテゴリが未設定です。運営が /operator の『層カテゴリを設定』から設定してください。");
     const channel = await guild.channels.create({
       name: ("層-" + cleanName(layer)).slice(0, 95),
       type: ChannelType.GuildText,
