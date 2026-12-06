@@ -801,6 +801,13 @@ export async function handleCommand(i, stateClient, config) {
     if (sub === "layer-channel" && target !== "入口" && !/^第[1-9]\d*層$/u.test(target)) {
       return i.editReply("層名は深度と一致させてください。入口なら「入口」、深度1なら「第1層」の形式です（浅層などの別名は使えません）。");
     }
+    if (sub === "layer-channel" && (
+      Object.entries(settingsOf(state).layerChannels || {}).some(([layer, id]) => layer !== target && id === configId) ||
+      (state.rooms || []).some((room) => !room.voided && !room.archived && room.discordParentChannelId === configId &&
+        (room.isInitial || !(Number(room.depth) > 0) ? "入口" : "第" + Math.floor(Number(room.depth)) + "層") !== target)
+    )) {
+      return i.editReply("そのチャンネルは別の深度に割り当て済みです。深度ごとに別チャンネルを選んでください。");
+    }
     if (!configId || (sub === "layer-channel" && !target)) return i.editReply(sub === "layer-channel" ? "target に層名、value にチャンネルのメンションまたはIDを入力してください。" : "target にチャンネル・カテゴリ・ロールのメンションまたはIDを入力してください。");
     if (!i.guild) return i.editReply("サーバー内で実行してください。");
     if (sub === "ops-role" || sub === "explorer-role") {
@@ -906,10 +913,18 @@ export async function handleCommand(i, stateClient, config) {
       });
       normalizedLayers = layerResult.value?.count || 0;
       let latest = await stateClient.read();
-      const channelResult = await normalizeLayerChannels({ guild: i.guild, state: latest, config });
+      const channelResult = await normalizeLayerChannels({ guild: i.guild, state: latest, stateClient, config, actionId: i.id });
       movedChannels = channelResult.moved;
       checkedChannels = channelResult.checked;
+      createdChannels += channelResult.created;
+      renamedChannels += channelResult.renamed;
       for (const failure of channelResult.failures) failures.push("階層チャンネル " + failure);
+      const layerClaims = new Map();
+      for (const [layer, channelId] of channelResult.assigned) {
+        const priorLayer = layerClaims.get(channelId);
+        if (priorLayer) failures.push("階層チャンネル " + channelId + " が「" + priorLayer + "」と「" + layer + "」に重複割当されています");
+        else layerClaims.set(channelId, layer);
+      }
 
       const activeRooms = (latest.rooms || []).filter((room) => !room.voided && !room.archived)
         .sort((a, b) => Number(a.depth || 0) - Number(b.depth || 0) || String(a.id).localeCompare(String(b.id)));
