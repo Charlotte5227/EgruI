@@ -1,6 +1,7 @@
 import {
-  ActionRowBuilder, ButtonBuilder, ButtonStyle, ChannelType, MessageFlags,
+  ActionRowBuilder, ButtonBuilder, ButtonStyle, ChannelSelectMenuBuilder, ChannelType, MessageFlags,
   ModalBuilder, PermissionFlagsBits, SlashCommandBuilder, TextInputBuilder, TextInputStyle, UserSelectMenuBuilder,
+  RoleSelectMenuBuilder, StringSelectMenuBuilder,
 } from "discord.js";
 import { randomUUID } from "node:crypto";
 import { askAI, buildKnowledgeContext, parseAgentResult } from "./ai.js";
@@ -15,6 +16,31 @@ const now = () => new Date().toISOString();
 const dead = new Set(["死亡", "void", "消滅", "墓地"]);
 const living = (x) => !dead.has(x.status) && !x.archived;
 const ITEM_RANKS = ["リター", "ジャンク", "コモン", "レア", "エピック", "リリック", "スティグマ"];
+const operatorSessions = new Map();
+const operatorActions = [
+  { value: "status", label: "Bot・ゲーム状態", description: "接続状態とゲーム停止状態を確認" },
+  { value: "logs", label: "エラーログ", description: "直近のBotエラーを見る" },
+  { value: "pause", label: "ゲームを一時停止", description: "ゲーム操作を止める" },
+  { value: "resume", label: "ゲームを再開", description: "一時停止を解除" },
+  { value: "handoffs", label: "運営判断待ち", description: "AIやプレイヤーからの引き継ぎを見る" },
+  { value: "room-inspect", label: "部屋を確認", description: "店員・商品・扉の記録を見る" },
+  { value: "room-link", label: "部屋を再接続", description: "部屋のプライベートスレッドを作成・接続" },
+  { value: "rebuild-room", label: "部屋を再配置", description: "一部屋のチャンネル・スレッドを修正" },
+  { value: "rebuild-all", label: "全ての部屋を再配置", description: "全体を点検し、位置や参加者を修正" },
+  { value: "keeper-repair", label: "店員・商品を修復", description: "部屋の店員と商品記録を確認・配置" },
+  { value: "resolve", label: "運営判断を記録", description: "判断とAI向けの理由を保存" },
+  { value: "item-propose", label: "アイテムを提案", description: "運営の要望からアイテム案を作成" },
+  { value: "item-review", label: "アイテム案を審査", description: "提案を採用または却下" },
+  { value: "config-show", label: "設定を確認", description: "通知先・カテゴリ・AIの設定を見る" },
+  { value: "ops-channel", label: "運営通知先", description: "通知を送るチャンネルを選ぶ" },
+  { value: "ops-role", label: "運営ロール", description: "運営操作を許可するロールを選ぶ" },
+  { value: "explorer-role", label: "探索者ロール", description: "登録時に付与するロールを選ぶ" },
+  { value: "explorer-category", label: "探索者カテゴリ", description: "個人チャンネルを作るカテゴリを選ぶ" },
+  { value: "layer-category", label: "層カテゴリ", description: "層チャンネルのカテゴリを選ぶ" },
+  { value: "graveyard-category", label: "墓地カテゴリ", description: "死亡時の移動先カテゴリを選ぶ" },
+  { value: "layer-channel", label: "深度チャンネル", description: "入口または第N層のチャンネルを割り当て" },
+  { value: "ai-provider", label: "AI利用先", description: "処理ごとにAIの利用先を設定" },
+];
 export const BASE_ITEMS = [
   { name: "鉛筆", rank: "リター", effect: "普通の筆記具。", status: "採用済み" },
   { name: "ボロボロの義足", rank: "ジャンク", effect: "身体を支えるが、歩行は不安定。", status: "採用済み" },
@@ -52,56 +78,7 @@ export const commands = [
       .addIntegerOption((o) => o.setName("door").setDescription("開ける扉番号（1〜3）").setRequired(true).setMinValue(1).setMaxValue(3))),
   new SlashCommandBuilder().setName("handoff").setDescription("運営へ相談を送ります")
     .addStringOption((o) => o.setName("reason").setDescription("相談したい行動や状況").setRequired(true).setMaxLength(800)),
-  new SlashCommandBuilder().setName("operator").setDescription("運営用の確認・修復・設定を行います")
-    .addSubcommand((s) => s.setName("status").setDescription("Botの接続、ゲーム停止状態、未対応件数を確認します"))
-    .addSubcommand((s) => s.setName("logs").setDescription("Botが記録した直近のエラーを表示します"))
-    .addSubcommand((s) => s.setName("pause").setDescription("ゲームの操作受付を一時停止します")
-      .addStringOption((o) => o.setName("reason").setDescription("停止理由（任意）").setMaxLength(500)))
-    .addSubcommand((s) => s.setName("resume").setDescription("一時停止中のゲームを再開します"))
-    .addSubcommand((s) => s.setName("handoffs").setDescription("運営の判断待ちになっている案件を確認します"))
-    .addSubcommand((s) => s.setName("room-inspect").setDescription("部屋と店員・扉の記録を確認します")
-      .addStringOption((o) => o.setName("room_id").setDescription("部屋パネルの識別コード。省略時は現在の部屋").setMaxLength(100)))
-    .addSubcommand((s) => s.setName("room-link").setDescription("部屋のプライベートスレッドを作成・再接続します")
-      .addStringOption((o) => o.setName("room_id").setDescription("部屋パネルの識別コード").setRequired(true).setMaxLength(100)))
-    .addSubcommand((s) => s.setName("rebuild-room").setDescription("部屋を正しい階層チャンネルへ再配置します")
-      .addStringOption((o) => o.setName("room_id").setDescription("部屋パネルの識別コード").setRequired(true).setMaxLength(100)))
-    .addSubcommand((s) => s.setName("rebuild-all").setDescription("全ての部屋と階層チャンネルを一括点検・再配置します"))
-    .addSubcommand((s) => s.setName("keeper-repair").setDescription("部屋の店員と商品記録を修復・再配置します")
-      .addStringOption((o) => o.setName("room_id").setDescription("部屋パネルの識別コード。省略時は現在の部屋").setMaxLength(100))
-      .addStringOption((o) => o.setName("keeper_id").setDescription("既存店員を移す場合だけ、その店員IDを入力").setMaxLength(100)))
-    .addSubcommand((s) => s.setName("resolve").setDescription("運営判断と、その判断理由を記録します")
-      .addStringOption((o) => o.setName("handoff_id").setDescription("引き継ぎ一覧に表示された受付番号").setRequired(true).setMaxLength(100))
-      .addStringOption((o) => o.setName("ruling").setDescription("今回のケースに対する運営の判断").setRequired(true).setMaxLength(700))
-      .addStringOption((o) => o.setName("rationale").setDescription("AIが類似ケースで参考にする判断理由").setRequired(true).setMaxLength(1000))
-      .addBooleanOption((o) => o.setName("reusable").setDescription("この判断基準を類似ケースにも適用する")))
-    .addSubcommand((s) => s.setName("item-propose").setDescription("運営の要望をもとにアイテム案を作成します")
-      .addStringOption((o) => o.setName("situation").setDescription("欲しいアイテムの用途や雰囲気").setRequired(true).setMaxLength(600)))
-    .addSubcommand((s) => s.setName("item-review").setDescription("提案されたアイテムを採用または却下します")
-      .addStringOption((o) => o.setName("proposal_id").setDescription("アイテム案の番号").setRequired(true).setMaxLength(100))
-      .addStringOption((o) => o.setName("decision").setDescription("採用するか却下するか").setRequired(true)
-        .addChoices({ name: "採用", value: "approved" }, { name: "却下", value: "rejected" }))
-      .addStringOption((o) => o.setName("reason").setDescription("判断理由（任意）").setMaxLength(700)))
-    .addSubcommand((s) => s.setName("config-show").setDescription("現在の運営通知先やDiscord設定を確認します"))
-    .addSubcommand((s) => s.setName("ops-channel").setDescription("運営への通知を送るテキストチャンネルを設定します")
-      .addChannelOption((o) => o.setName("channel").setDescription("運営通知用チャンネル").addChannelTypes(ChannelType.GuildText).setRequired(true)))
-    .addSubcommand((s) => s.setName("ops-role").setDescription("運営操作を許可するロールを設定します")
-      .addRoleOption((o) => o.setName("role").setDescription("運営ロール").setRequired(true)))
-    .addSubcommand((s) => s.setName("explorer-role").setDescription("探索者登録時に自動付与するロールを設定します")
-      .addRoleOption((o) => o.setName("role").setDescription("探索者ロール").setRequired(true)))
-    .addSubcommand((s) => s.setName("explorer-category").setDescription("探索者の個人チャンネルを作るカテゴリを設定します")
-      .addChannelOption((o) => o.setName("category").setDescription("探索者チャンネル用カテゴリ").addChannelTypes(ChannelType.GuildCategory).setRequired(true)))
-    .addSubcommand((s) => s.setName("layer-category").setDescription("階層チャンネルを作るカテゴリを設定します")
-      .addChannelOption((o) => o.setName("category").setDescription("ダンジョン階層用カテゴリ").addChannelTypes(ChannelType.GuildCategory).setRequired(true)))
-    .addSubcommand((s) => s.setName("graveyard-category").setDescription("死亡した探索者のチャンネルを移すカテゴリを設定します")
-      .addChannelOption((o) => o.setName("category").setDescription("墓地カテゴリ").addChannelTypes(ChannelType.GuildCategory).setRequired(true)))
-    .addSubcommand((s) => s.setName("layer-channel").setDescription("深度名に既存のテキストチャンネルを割り当てます")
-      .addStringOption((o) => o.setName("layer").setDescription("深度名（入口 または 第1層）").setRequired(true).setMaxLength(40))
-      .addChannelOption((o) => o.setName("channel").setDescription("その階層に使うテキストチャンネル").addChannelTypes(ChannelType.GuildText).setRequired(true)))
-    .addSubcommand((s) => s.setName("ai-provider").setDescription("処理別に使用するAIを設定します")
-      .addStringOption((o) => o.setName("task").setDescription("AIを切り替える処理").setRequired(true)
-        .addChoices({ name: "全体の既定", value: "default" }, { name: "進行・部屋生成", value: "progress" }, { name: "店員", value: "keeper" }, { name: "アイテム案", value: "item" }, { name: "雑務", value: "chores" }))
-      .addStringOption((o) => o.setName("provider").setDescription("使用するAI。継承は全体の既定を使います").setRequired(true)
-        .addChoices({ name: "ローカルAI", value: "local" }, { name: "Gemini", value: "gemini" }, { name: "Claude", value: "claude" }, { name: "OpenAI", value: "openai" }, { name: "全体の既定を継承", value: "inherit" }))),
+  new SlashCommandBuilder().setName("operator").setDescription("運営メニューを開きます"),
 ].map((c) => c.toJSON());
 
 const settingsOf = (s) => (s.operatorSettings || []).find((x) => x.id === "global") || { id: "global", layerChannels: {} };
@@ -118,6 +95,104 @@ function hasRoles(i, ids) {
 }
 export function isOperator(i, s, envIds = []) {
   return hasRoles(i, [settingsOf(s).operatorRoleId, ...envIds].filter(Boolean));
+}
+function operatorSessionKey(i) { return (i.guildId || "dm") + ":" + i.user.id; }
+function operatorMenuRow() {
+  const menu = new StringSelectMenuBuilder().setCustomId("er:operator:action")
+    .setPlaceholder("運営操作を選択してください")
+    .addOptions(operatorActions.map((x) => ({ label: x.label, value: x.value, description: x.description })));
+  return new ActionRowBuilder().addComponents(menu);
+}
+function operatorTextModal(action, title, fields) {
+  const modal = new ModalBuilder().setCustomId("er:operator:modal:" + action).setTitle(title);
+  for (const field of fields) {
+    const input = new TextInputBuilder().setCustomId(field.id).setLabel(field.label)
+      .setStyle(field.paragraph ? TextInputStyle.Paragraph : TextInputStyle.Short)
+      .setRequired(Boolean(field.required)).setMaxLength(field.maxLength || 1000);
+    if (field.placeholder) input.setPlaceholder(field.placeholder);
+    modal.addComponents(new ActionRowBuilder().addComponents(input));
+  }
+  return modal;
+}
+function operatorStringMenu(customId, placeholder, choices) {
+  const menu = new StringSelectMenuBuilder().setCustomId(customId).setPlaceholder(placeholder)
+    .addOptions(choices.map((x) => ({ label: x.label, value: x.value, ...(x.description ? { description: x.description } : {}) })));
+  return new ActionRowBuilder().addComponents(menu);
+}
+async function executeOperatorUi(i, action, values, stateClient, config) {
+  if (!operatorActions.some((item) => item.value === action)) return i.reply({ content: "運営メニューの選択が無効です。/operatorを開き直してください。", ...ephemeral });
+  const fakeOptions = {
+    getSubcommand: () => action,
+    getString: (name) => values[name] ?? null,
+    getInteger: (name) => values[name] == null ? null : Number(values[name]),
+    getBoolean: (name) => values[name] ?? null,
+    getChannel: (name) => values[name] ? { id: values[name] } : null,
+    getRole: (name) => values[name] ? { id: values[name] } : null,
+  };
+  const proxy = new Proxy(i, { get(target, prop) {
+    if (prop === "commandName") return "operator";
+    if (prop === "operatorAction") return true;
+    if (prop === "options") return fakeOptions;
+    const value = Reflect.get(target, prop, target);
+    return typeof value === "function" ? value.bind(target) : value;
+  } });
+  operatorSessions.delete(operatorSessionKey(i));
+  return handleCommand(proxy, stateClient, config);
+}
+async function beginOperatorAction(i, action, stateClient, config) {
+  const state = await stateClient.read();
+  if (!isOperator(i, state, config.operatorRoleIds)) return i.reply({ content: "運営ロール専用です。", ...ephemeral });
+  if (!operatorActions.some((item) => item.value === action)) return i.reply({ content: "運営メニューの選択が無効です。/operatorを開き直してください。", ...ephemeral });
+  const key = operatorSessionKey(i);
+  if (["room-inspect", "room-link", "rebuild-room", "keeper-repair", "resolve", "item-propose", "item-review", "layer-channel", "pause"].includes(action)) {
+    const fields = {
+      "room-inspect": [{ id: "room_id", label: "部屋識別コード（空欄なら現在の部屋）", required: false, maxLength: 100 }],
+      "room-link": [{ id: "room_id", label: "部屋識別コード", required: true, maxLength: 100 }],
+      "rebuild-room": [{ id: "room_id", label: "部屋識別コード", required: true, maxLength: 100 }],
+      "keeper-repair": [
+        { id: "room_id", label: "部屋識別コード（空欄なら現在の部屋）", required: false, maxLength: 100 },
+        { id: "keeper_id", label: "既存店員ID（移動時のみ。通常は空欄）", required: false, maxLength: 100 },
+      ],
+      resolve: [
+        { id: "handoff_id", label: "受付番号", required: true, maxLength: 100 },
+        { id: "ruling", label: "今回の運営判断", required: true, paragraph: true, maxLength: 700 },
+        { id: "rationale", label: "AIが参考にする判断理由", required: true, paragraph: true, maxLength: 1000 },
+      ],
+      "item-propose": [{ id: "situation", label: "用途や雰囲気", required: true, paragraph: true, maxLength: 600 }],
+      "item-review": [
+        { id: "proposal_id", label: "アイテム案の番号", required: true, maxLength: 100 },
+        { id: "reason", label: "判断理由（任意）", required: false, paragraph: true, maxLength: 700 },
+      ],
+      "layer-channel": [{ id: "layer", label: "深度名（入口 または 第1層）", required: true, maxLength: 40 }],
+      pause: [{ id: "reason", label: "停止理由（任意）", required: false, maxLength: 500 }],
+    }[action];
+    return i.showModal(operatorTextModal(action, operatorActions.find((x) => x.value === action)?.label || "運営操作", fields));
+  }
+  if (["ops-channel", "explorer-category", "layer-category", "graveyard-category"].includes(action)) {
+    const categories = ["explorer-category", "layer-category", "graveyard-category"].includes(action);
+    const menu = new ChannelSelectMenuBuilder().setCustomId("er:operator:channel:" + action)
+      .setPlaceholder(categories ? "カテゴリを選択" : "通知チャンネルを選択")
+      .setMinValues(1).setMaxValues(1)
+      .setChannelTypes(...(categories ? [ChannelType.GuildCategory] : [ChannelType.GuildText]));
+    return i.reply({ content: "設定するDiscord項目を選択してください。", components: [new ActionRowBuilder().addComponents(menu)], ...ephemeral });
+  }
+  if (["ops-role", "explorer-role"].includes(action)) {
+    const menu = new RoleSelectMenuBuilder().setCustomId("er:operator:role:" + action)
+      .setPlaceholder("ロールを選択").setMinValues(1).setMaxValues(1);
+    return i.reply({ content: "設定するロールを選択してください。", components: [new ActionRowBuilder().addComponents(menu)], ...ephemeral });
+  }
+  if (action === "ai-provider") {
+    return i.reply({ content: "設定する処理を選択してください。", components: [operatorStringMenu("er:operator:ai-task", "処理を選択", [
+      { label: "全体の既定", value: "default" }, { label: "進行・部屋生成", value: "progress" },
+      { label: "店員", value: "keeper" }, { label: "アイテム案", value: "item" }, { label: "雑務", value: "chores" },
+    ])], ...ephemeral });
+  }
+  if (action === "rebuild-all") {
+    return i.reply({ content: "全ての現役部屋を点検します。処理中はゲームを一時停止し、問題があれば停止状態を維持します。続行しますか？", components: [new ActionRowBuilder().addComponents(
+      new ButtonBuilder().setCustomId("er:operator:confirm:rebuild-all").setLabel("一括再構成を開始").setStyle(ButtonStyle.Danger),
+    )], ...ephemeral });
+  }
+  return executeOperatorUi(i, action, {}, stateClient, config);
 }
 function writeAudit(s, action, type, label, details, actor) {
   s.audit = Array.isArray(s.audit) ? s.audit : [];
@@ -402,6 +477,11 @@ async function proposeItem(i, stateClient, config, request) {
 }
 
 export async function handleCommand(i, stateClient, config) {
+  if (i.commandName === "operator" && !i.operatorAction) {
+    const state = await stateClient.read();
+    if (!isOperator(i, state, config.operatorRoleIds)) return i.reply({ content: "運営ロール専用です。", ...ephemeral });
+    return i.reply({ content: "## 運営メニュー\n操作を選ぶと、必要な入力欄やDiscordの選択肢が表示されます。プレイヤー用のコマンドはこのメニューには含まれません。", components: [operatorMenuRow()], ...ephemeral });
+  }
   if (i.commandName === "explorer") {
     const state = await stateClient.read();
     if (i.options.getSubcommand() === "list") {
@@ -1067,6 +1147,49 @@ export async function handleCommand(i, stateClient, config) {
 }
 
 export async function handleComponent(i, stateClient, config) {
+  if (i.isStringSelectMenu?.() && i.customId === "er:operator:action") {
+    return beginOperatorAction(i, i.values[0], stateClient, config);
+  }
+  if (i.isStringSelectMenu?.() && i.customId === "er:operator:ai-task") {
+    const session = operatorSessions.get(operatorSessionKey(i)) || {};
+    session.aiTask = i.values[0]; operatorSessions.set(operatorSessionKey(i), session);
+    return i.reply({ content: "この処理で使用するAIを選択してください。", components: [operatorStringMenu("er:operator:ai-provider", "AIを選択", [
+      { label: "ローカルAI", value: "local" }, { label: "Gemini", value: "gemini" },
+      { label: "Claude", value: "claude" }, { label: "OpenAI", value: "openai" },
+      { label: "全体の既定を継承", value: "inherit" },
+    ])], ...ephemeral });
+  }
+  if (i.isStringSelectMenu?.() && i.customId === "er:operator:ai-provider") {
+    const session = operatorSessions.get(operatorSessionKey(i)) || {};
+    if (!session.aiTask) return i.reply({ content: "設定手順が見つかりません。/operatorを開き直してください。", ...ephemeral });
+    return executeOperatorUi(i, "ai-provider", { task: session.aiTask, provider: i.values[0] }, stateClient, config);
+  }
+  if (i.isStringSelectMenu?.() && i.customId === "er:operator:item-decision") {
+    const session = operatorSessions.get(operatorSessionKey(i)) || {};
+    if (!session.itemReview) return i.reply({ content: "審査情報が見つかりません。/operatorを開き直してください。", ...ephemeral });
+    return executeOperatorUi(i, "item-review", { proposal_id: session.itemReview.proposal_id, decision: i.values[0], reason: session.itemReview.reason }, stateClient, config);
+  }
+  if (i.isStringSelectMenu?.() && i.customId === "er:operator:resolve-reusable") {
+    const session = operatorSessions.get(operatorSessionKey(i)) || {};
+    if (!session.resolve) return i.reply({ content: "判断内容が見つかりません。/operatorを開き直してください。", ...ephemeral });
+    return executeOperatorUi(i, "resolve", { ...session.resolve, reusable: i.values[0] === "yes" }, stateClient, config);
+  }
+  if (i.isChannelSelectMenu?.() && i.customId.startsWith("er:operator:channel:")) {
+    const action = i.customId.slice("er:operator:channel:".length);
+    const selected = i.values[0];
+    const session = operatorSessions.get(operatorSessionKey(i)) || {};
+    const values = action === "ops-channel" ? { channel: selected } : action === "layer-channel"
+      ? { layer: session.layer, channel: selected } : { category: selected };
+    if (action === "layer-channel" && !values.layer) return i.reply({ content: "深度名が見つかりません。/operatorを開き直してください。", ...ephemeral });
+    return executeOperatorUi(i, action, values, stateClient, config);
+  }
+  if (i.isRoleSelectMenu?.() && i.customId.startsWith("er:operator:role:")) {
+    const action = i.customId.slice("er:operator:role:".length);
+    return executeOperatorUi(i, action, { role: i.values[0] }, stateClient, config);
+  }
+  if (i.isButton() && i.customId === "er:operator:confirm:rebuild-all") {
+    return executeOperatorUi(i, "rebuild-all", {}, stateClient, config);
+  }
   const shopHandled = await handleShopComponent(i, stateClient, config);
   if (shopHandled !== false) return shopHandled;
   if (i.isUserSelectMenu() && i.customId.startsWith("er:target:")) {
@@ -1089,6 +1212,41 @@ export async function handleComponent(i, stateClient, config) {
 }
 
 export async function handleModal(i, stateClient, config) {
+  if (i.isModalSubmit() && i.customId.startsWith("er:operator:modal:")) {
+    const state = await stateClient.read();
+    if (!isOperator(i, state, config.operatorRoleIds)) return i.reply({ content: "運営ロール専用です。", ...ephemeral });
+    const action = i.customId.slice("er:operator:modal:".length);
+    const read = (name) => { try { return i.fields.getTextInputValue(name).trim(); } catch { return ""; } };
+    const values = {};
+    if (["room-inspect", "room-link", "rebuild-room", "keeper-repair"].includes(action)) values.room_id = read("room_id");
+    if (action === "keeper-repair") values.keeper_id = read("keeper_id");
+    if (action === "resolve") {
+      values.handoff_id = read("handoff_id"); values.ruling = read("ruling"); values.rationale = read("rationale");
+      operatorSessions.set(operatorSessionKey(i), { resolve: values });
+      return i.reply({ content: "この判断を類似事例の参考としてAIに使いますか？", components: [operatorStringMenu("er:operator:resolve-reusable", "適用方法を選択", [
+        { label: "参考にする", value: "yes" }, { label: "今回だけ記録", value: "no" },
+      ])], ...ephemeral });
+    }
+    if (action === "item-propose") values.situation = read("situation");
+    if (action === "item-review") {
+      const review = { proposal_id: read("proposal_id"), reason: read("reason") };
+      operatorSessions.set(operatorSessionKey(i), { itemReview: review });
+      return i.reply({ content: "このアイテム案を採用しますか？", components: [operatorStringMenu("er:operator:item-decision", "採否を選択", [
+        { label: "採用", value: "採用" }, { label: "却下", value: "却下" },
+      ])], ...ephemeral });
+    }
+    if (action === "layer-channel") {
+      const layer = read("layer");
+      if (layer !== "入口" && !/^第[1-9]\d*層$/u.test(layer)) return i.reply({ content: "層名は深度と一致させてください。「入口」または「第1層」の形式です。", ...ephemeral });
+      operatorSessions.set(operatorSessionKey(i), { layer });
+      const menu = new ChannelSelectMenuBuilder().setCustomId("er:operator:channel:layer-channel")
+        .setPlaceholder("この深度に使うテキストチャンネルを選択").setMinValues(1).setMaxValues(1)
+        .setChannelTypes(ChannelType.GuildText);
+      return i.reply({ content: "「" + layer + "」に割り当てるチャンネルを選択してください。", components: [new ActionRowBuilder().addComponents(menu)], ...ephemeral });
+    }
+    if (action === "pause") values.reason = read("reason");
+    return executeOperatorUi(i, action, values, stateClient, config);
+  }
   const shopHandled = await handleShopModal(i, stateClient, config);
   if (shopHandled !== false) return shopHandled;
   if (!i.isModalSubmit() || !i.customId.startsWith("er:submit:")) return false;
@@ -1107,5 +1265,4 @@ export function findRoomForThread(state, id) {
 export function findExplorerAtRoom(state, userId, roomId) {
   return (state.explorers || []).find((x) => x.discordUserId === userId && x.locationId === roomId && living(x));
 }
-
 
