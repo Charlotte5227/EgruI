@@ -53,14 +53,30 @@ async function setLayerChannel(stateClient, layer, channelId, actionId) {
 
 async function layerChannel(guild, room, state, stateClient, config) {
   const values = settings(state);
-  const layer = String(room.layer || room.layerName || (room.isInitial ? "入口" : "")).trim();
+  const depth = Number(room.depth);
+  // AI-generated labels can vary from room to room. Use the actual depth as
+  // the shared channel key so every room in a layer gets a thread under one
+  // channel. The starting room stays in the entrance channel.
+  const layer = room.isInitial || !(depth > 0)
+    ? "入口"
+    : "第" + Math.floor(depth) + "層";
   if (!layer) throw new Error("部屋の層名が未設定です。運営サイトに層名を記録してください。");
   const map = values.layerChannels || {};
-  const mappedId = map[layer];
+  let mappedId = map[layer];
+  // Adopt an existing per-room channel mapping from before canonical depth
+  // keys were introduced. This avoids creating yet another channel and
+  // converges future rooms on the same depth to one shared parent channel.
+  if (!mappedId) {
+    const sameDepthRoom = (state.rooms || []).find((candidate) =>
+      candidate.id !== room.id && !candidate.voided && !candidate.archived &&
+      Number(candidate.depth) === depth && candidate.discordParentChannelId);
+    if (sameDepthRoom) mappedId = sameDepthRoom.discordParentChannelId;
+  }
   if (mappedId) {
     const existing = await guild.channels.fetch(mappedId).catch(() => null);
     if (existing?.type === ChannelType.GuildText) {
       if (existing.parentId) await existing.lockPermissions();
+      if (!map[layer]) await setLayerChannel(stateClient, layer, existing.id, "layer-channel-migrate:" + guild.id + ":" + layer);
       return { channel: existing, layer };
     }
   }
@@ -71,6 +87,17 @@ async function layerChannel(guild, room, state, stateClient, config) {
       const channel = await guild.channels.fetch(existingId).catch(() => null);
       if (channel?.type === ChannelType.GuildText) {
         if (channel.parentId) await channel.lockPermissions();
+        return { channel, layer };
+      }
+    }
+    const sameDepthRoom = (latest.rooms || []).find((candidate) =>
+      candidate.id !== room.id && !candidate.voided && !candidate.archived &&
+      Number(candidate.depth) === depth && candidate.discordParentChannelId);
+    if (sameDepthRoom?.discordParentChannelId) {
+      const channel = await guild.channels.fetch(sameDepthRoom.discordParentChannelId).catch(() => null);
+      if (channel?.type === ChannelType.GuildText) {
+        if (channel.parentId) await channel.lockPermissions();
+        await setLayerChannel(stateClient, layer, channel.id, "layer-channel-migrate:" + guild.id + ":" + layer);
         return { channel, layer };
       }
     }
