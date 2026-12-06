@@ -79,32 +79,86 @@ function mostUsedRoomParent(state, depth) {
   return [...counts.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] || "";
 }
 
-export async function normalizeLayerChannels({ guild, state, config }) {
+function canonicalLayer(room) {
+  const depth = Number(room.depth);
+  return room.isInitial || !(depth > 0) ? "入口" : "第" + Math.floor(depth) + "層";
+}
+
+export async function normalizeLayerChannels({ guild, state, stateClient, config, actionId = randomUUID() }) {
   const categoryId = settings(state).layerCategoryId || config.layerCategoryId;
   if (!categoryId) throw new Error("層カテゴリが未設定です。先に /operator layer-category を設定してください。");
-  const channelIds = new Set([
-    ...Object.values(settings(state).layerChannels || {}),
-    ...(state.rooms || []).map((room) => room.discordParentChannelId).filter(Boolean),
-  ]);
-  let checked = 0, moved = 0;
+  const activeRooms = (state.rooms || []).filter((room) => !room.voided && !room.archived);
+  const layers = new Set(["入口", ...activeRooms.map(canonicalLayer)]);
+  const layerMap = settings(state).layerChannels || {};
+  const candidates = new Map([...layers].map((layer) => [layer, new Map()]));
+  for (const [layer, channelId] of Object.entries(layerMap)) {
+    if (candidates.has(layer) && channelId) candidates.get(layer).set(channelId, (candidates.get(layer).get(channelId) || 0) + 0.25);
+  }
+  for (const room of activeRooms) {
+    if (!room.discordParentChannelId) continue;
+    const layer = canonicalLayer(room);
+    candidates.get(layer).set(room.discordParentChannelId, (candidates.get(layer).get(room.discordParentChannelId) || 0) + 1);
+  }
+
+  // Give a reused Discord channel to the depth with the strongest existing
+  // claim, then allocate a distinct channel to every other depth.
+  const orderedLayers = [...layers].sort((a, b) => {
+    const best = (layer) => Math.max(0, ...candidates.get(layer).values());
+    return best(b) - best(a) || (a === "入口" ? -1 : b === "入口" ? 1 : Number(a.match(/\d+/)?.[0] || 0) - Number(b.match(/\d+/)?.[0] || 0));
+  });
+  const assigned = new Map();
+  const claimed = new Set();
   const failures = [], missing = [];
-  for (const id of channelIds) {
-    const channel = await guild.channels.fetch(id).catch((error) => {
-      if (Number(error.code) === 10003) missing.push(id);
-      else failures.push(id + ": " + error.message);
-      return null;
-    });
-    if (!channel) continue;
-    if (channel?.type !== ChannelType.GuildText) {
-      failures.push(id + ": テキストチャンネルではありません");
-      continue;
+  let checked = 0, moved = 0, created = 0, renamed = 0;
+  for (const layer of orderedLayers) {
+    const choices = [...candidates.get(layer).entries()].sort((a, b) => b[1] - a[1]);
+    let channel = null;
+    for (const [id] of choices) {
+      if (claimed.has(id)) continue;
+      const candidate = await guild.channels.fetch(id).catch((error) => {
+        if (Number(error.code) === 10003) missing.push(id);
+        else failures.push(id + ": " + error.message);
+        return null;
+      });
+      if (candidate?.type === ChannelType.GuildText) { channel = candidate; break; }
+      if (candidate) failures.push(id + ": テキストチャンネルではありません");
     }
+    if (!channel) {
+      try {
+        channel = await guild.channels.create({
+          name: cleanName(layer), type: ChannelType.GuildText, parent: categoryId,
+          reason: "深度ごとの共有チャンネルを重複なく再構成",
+        });
+        try {
+          await channel.lockPermissions();
+          await channel.send("このチャンネル内の各部屋はプライベートスレッドで作成されます。部屋を訪問していない人にはスレッドの内容を見せません。");
+        } catch (error) {
+          await channel.delete("深度チャンネルの初期設定に失敗").catch(() => {});
+          throw error;
+        }
+        created++;
+      } catch (error) {
+        failures.push(layer + ": チャンネルを作成できません: " + error.message);
+        continue;
+      }
+    }
+    claimed.add(channel.id);
+    assigned.set(layer, channel.id);
     try {
       if (await putChannelInLayerCategory(channel, categoryId)) moved++;
-      else if (channel.parentId === categoryId) checked++;
-    } catch (error) { failures.push(id + ": " + error.message); }
+      else checked++;
+      if (await setCanonicalLayerName(channel, layer)) renamed++;
+    } catch (error) { failures.push(layer + " / " + channel.id + ": " + error.message); }
   }
-  return { checked, moved, failures, missing };
+  await stateClient.transact("layer-channel-normalize:" + actionId, (draft) => {
+    draft.operatorSettings ||= [];
+    let row = draft.operatorSettings.find((item) => item.id === "global");
+    if (!row) { row = { id: "global", gameMode: "running" }; draft.operatorSettings.push(row); }
+    row.layerChannels = Object.fromEntries(assigned);
+    row.updatedAt = new Date().toISOString();
+    return { changed: true, value: { layers: assigned.size } };
+  });
+  return { checked, moved, created, renamed, failures, missing, assigned };
 }
 
 async function layerChannel(guild, room, state, stateClient, config) {
@@ -116,12 +170,18 @@ async function layerChannel(guild, room, state, stateClient, config) {
     ? "入口"
     : "第" + Math.floor(depth) + "層";
   const map = values.layerChannels || {};
+  const mappedForAnotherLayer = (source, channelId) => Object.entries(settings(source).layerChannels || {})
+    .some(([otherLayer, id]) => id === channelId && otherLayer !== layer);
+  const usedByAnotherDepth = (source, channelId) => (source.rooms || []).some((other) =>
+    !other.voided && !other.archived && other.discordParentChannelId === channelId && canonicalLayer(other) !== layer);
   let mappedId = map[layer];
+  if (mappedId && mappedForAnotherLayer(state, mappedId)) mappedId = "";
   // Adopt an existing per-room channel mapping from before canonical depth
   // keys were introduced. This avoids creating yet another channel and
   // converges future rooms on the same depth to one shared parent channel.
   if (!mappedId) {
     mappedId = mostUsedRoomParent(state, depth);
+    if (mappedId && (mappedForAnotherLayer(state, mappedId) || usedByAnotherDepth(state, mappedId))) mappedId = "";
   }
   if (mappedId) {
     const existing = await guild.channels.fetch(mappedId).catch(() => null);
@@ -135,7 +195,7 @@ async function layerChannel(guild, room, state, stateClient, config) {
   return locked("layer:" + guild.id + ":" + layer, async () => {
     const latest = await stateClient.read();
     const existingId = settings(latest).layerChannels?.[layer];
-    if (existingId) {
+    if (existingId && !mappedForAnotherLayer(latest, existingId)) {
       const channel = await guild.channels.fetch(existingId).catch(() => null);
       if (channel?.type === ChannelType.GuildText) {
         await putChannelInLayerCategory(channel, settings(latest).layerCategoryId || config.layerCategoryId);
@@ -144,7 +204,7 @@ async function layerChannel(guild, room, state, stateClient, config) {
       }
     }
     const existingDepthChannelId = mostUsedRoomParent(latest, depth);
-    if (existingDepthChannelId) {
+    if (existingDepthChannelId && !mappedForAnotherLayer(latest, existingDepthChannelId) && !usedByAnotherDepth(latest, existingDepthChannelId)) {
       const channel = await guild.channels.fetch(existingDepthChannelId).catch(() => null);
       if (channel?.type === ChannelType.GuildText) {
         await putChannelInLayerCategory(channel, settings(latest).layerCategoryId || config.layerCategoryId);
