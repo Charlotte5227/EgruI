@@ -239,6 +239,7 @@ client.on(Events.InteractionCreate, async (interaction) => {
   try {
     if (interaction.isChatInputCommand()) await handleCommand(interaction, stateClient, config);
     else if (interaction.isButton()) await handleComponent(interaction, stateClient, config);
+    else if (interaction.isChannelSelectMenu?.() || interaction.isRoleSelectMenu?.()) await handleComponent(interaction, stateClient, config);
     else if (interaction.isUserSelectMenu()) await handleComponent(interaction, stateClient, config);
     else if (interaction.isStringSelectMenu()) await handleComponent(interaction, stateClient, config);
     else if (interaction.isModalSubmit()) await handleModal(interaction, stateClient, config);
