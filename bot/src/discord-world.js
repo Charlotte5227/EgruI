@@ -80,11 +80,16 @@ export async function normalizeLayerChannels({ guild, state, config }) {
     ...(state.rooms || []).map((room) => room.discordParentChannelId).filter(Boolean),
   ]);
   let checked = 0, moved = 0;
-  const failures = [];
+  const failures = [], missing = [];
   for (const id of channelIds) {
-    const channel = await guild.channels.fetch(id).catch((error) => { failures.push(id + ": " + error.message); return null; });
+    const channel = await guild.channels.fetch(id).catch((error) => {
+      if (Number(error.code) === 10003) missing.push(id);
+      else failures.push(id + ": " + error.message);
+      return null;
+    });
+    if (!channel) continue;
     if (channel?.type !== ChannelType.GuildText) {
-      if (channel) failures.push(id + ": テキストチャンネルではありません");
+      failures.push(id + ": テキストチャンネルではありません");
       continue;
     }
     try {
@@ -92,7 +97,7 @@ export async function normalizeLayerChannels({ guild, state, config }) {
       else if (channel.parentId === categoryId) checked++;
     } catch (error) { failures.push(id + ": " + error.message); }
   }
-  return { checked, moved, failures };
+  return { checked, moved, failures, missing };
 }
 
 async function layerChannel(guild, room, state, stateClient, config) {
@@ -118,7 +123,7 @@ async function layerChannel(guild, room, state, stateClient, config) {
     if (existing?.type === ChannelType.GuildText) {
       await putChannelInLayerCategory(existing, values.layerCategoryId || config.layerCategoryId);
       if (!map[layer]) await setLayerChannel(stateClient, layer, existing.id, "layer-channel-migrate:" + guild.id + ":" + layer);
-      return { channel: existing, layer };
+      return { channel: existing, layer, created: false };
     }
   }
   return locked("layer:" + guild.id + ":" + layer, async () => {
@@ -128,7 +133,7 @@ async function layerChannel(guild, room, state, stateClient, config) {
       const channel = await guild.channels.fetch(existingId).catch(() => null);
       if (channel?.type === ChannelType.GuildText) {
         await putChannelInLayerCategory(channel, settings(latest).layerCategoryId || config.layerCategoryId);
-        return { channel, layer };
+        return { channel, layer, created: false };
       }
     }
     const existingDepthChannelId = mostUsedRoomParent(latest, depth);
@@ -137,7 +142,7 @@ async function layerChannel(guild, room, state, stateClient, config) {
       if (channel?.type === ChannelType.GuildText) {
         await putChannelInLayerCategory(channel, settings(latest).layerCategoryId || config.layerCategoryId);
         await setLayerChannel(stateClient, layer, channel.id, "layer-channel-migrate:" + guild.id + ":" + layer);
-        return { channel, layer };
+        return { channel, layer, created: false };
       }
     }
     const categoryId = settings(latest).layerCategoryId || config.layerCategoryId;
@@ -156,7 +161,7 @@ async function layerChannel(guild, room, state, stateClient, config) {
       throw error;
     }
     await channel.send("このチャンネル内の各部屋はプライベートスレッドで作成されます。部屋を訪問していない人にはスレッドの内容を見せません。");
-    return { channel, layer };
+    return { channel, layer, created: true };
   });
 }
 
@@ -308,7 +313,7 @@ export async function rebuildRoomThread({ guild, roomId, stateClient, config }) 
     }
     await inviteCurrentOperators(guild, oldThread, state, config);
     await ensureRoomPanel(oldThread, room, state, stateClient);
-    return { thread: oldThread, rebuilt: false, warning: warnings.join(" / ") };
+    return { thread: oldThread, rebuilt: false, channelCreated: parent.created === true, warning: warnings.join(" / ") };
   }
 
   const archiveDuration = [60, 1440, 4320, 10080].includes(oldThread?.autoArchiveDuration) ? oldThread.autoArchiveDuration : 1440;
@@ -349,7 +354,7 @@ export async function rebuildRoomThread({ guild, roomId, stateClient, config }) 
     await oldThread.setLocked(true, "部屋スレッド再配置。旧ログを閲覧用に保管。").catch((error) => warnings.push("旧スレッドをロックできません: " + error.message));
     await oldThread.setArchived(true, "部屋スレッド再配置。旧ログを閲覧用に保管。").catch((error) => warnings.push("旧スレッドをアーカイブできません: " + error.message));
   }
-  return { thread, rebuilt: true, warning: warnings.join(" / ") };
+  return { thread, rebuilt: true, channelCreated: parent.created === true, warning: warnings.join(" / ") };
 }
 
 export async function inviteExplorerToRoom({ guild, room, explorer, stateClient }) {
