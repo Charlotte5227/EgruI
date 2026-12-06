@@ -151,6 +151,7 @@ function roomPanel(room, state) {
   const description = String(room.description || "").slice(0, 950);
   const text = [
     "部屋: **" + (room.name || "名称未設定") + "** · 深度 " + (room.depth ?? "未設定"),
+    "部屋識別コード（運営用）: `" + room.id + "`",
     description,
     "下の扉ボタンから進めます。ボタンは部屋の参加者に表示され、操作結果もこのスレッドに共有されます。",
     keeper ? "売買所 — 店員: **" + (keeper.name || "店員") + "**。商品購入・身体部位売却は下のボタンから行えます。価格交渉を希望するときは店員に話しかけてください。" : "",
