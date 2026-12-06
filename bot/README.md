@@ -57,8 +57,10 @@ npm start
 | 店員修復 | `/operator keeper-repair`で部屋IDを指定。必要な場合だけ既存店員IDも入力 |
 | アイテム提案・審査 | `/operator item-propose`は用途や雰囲気、`/operator item-review`は提案番号と採否を入力 |
 | Discord設定 | `/operator ops-channel`、`ops-role`、`explorer-role`、`explorer-category`、`layer-category`、`graveyard-category`で対象を候補から選択 |
-| 層チャンネル設定 | `/operator layer-channel`で階層名と既存チャンネルを選択 |
+| 層チャンネル設定 | `/operator layer-channel`で`入口`または`第N層`と既存チャンネルを選択。チャンネル名も深度と同じ表記に統一 |
 | AI利用先 | `/operator ai-provider`で対象処理と利用先を選択 |
+
+層チャンネル名は深度に合わせて`入口`、`第1層`、`第2層`の形式にします。「浅層」などの別名は使いません。`rebuild-all`は対応するチャンネルがなければ設定カテゴリ内に作成し、既存チャンネルもこの表記へ揃え、既存部屋の層名記録も深度に合わせて修正します。
 
 `rebuild-all`で参加者・位置・部屋データに問題が見つかった場合、ゲームは安全のため一時停止のままになります。`/operator logs`とコマンド結果を確認してから再実行または個別修復し、問題が解消した後に`/operator resume`で再開してください。移動前のスレッドは会話履歴を閲覧できるようロック・アーカイブし、過去メッセージと重複チャンネルは削除しません。Discordの仕様上、過去メッセージは新スレッドへ移動しません。
 
