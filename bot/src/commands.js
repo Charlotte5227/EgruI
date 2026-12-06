@@ -796,7 +796,7 @@ export async function handleCommand(i, stateClient, config) {
     }
     let succeeded = false;
     const failures = [], warnings = [];
-    let createdCodes = 0, movedChannels = 0, checkedChannels = 0, rebuilt = 0, alreadyCorrect = 0;
+    let createdCodes = 0, movedChannels = 0, checkedChannels = 0, createdChannels = 0, rebuilt = 0, alreadyCorrect = 0;
     const roomSnapshots = new Map();
     const membershipExpectations = new Map();
     const canonical = (room, snapshotState) => JSON.stringify({
@@ -841,6 +841,7 @@ export async function handleCommand(i, stateClient, config) {
         try {
           const result = await runRoomSerial(room.id, () => rebuildRoomThread({ guild: i.guild, roomId: room.id, stateClient, config }));
           if (result.rebuilt) rebuilt++; else alreadyCorrect++;
+          if (result.channelCreated) createdChannels++;
           if (result.warning) warnings.push(room.name + " (" + room.code + "): " + result.warning);
           const thread = result.thread;
           if (thread.type !== ChannelType.PrivateThread) failures.push(room.name + " (" + room.code + "): プライベートスレッドではありません");
@@ -889,6 +890,10 @@ export async function handleCommand(i, stateClient, config) {
       }
       if (unresolvedDoors.length) warnings.push("接続先の部屋記録がない扉: " + unresolvedDoors.slice(0, 8).join(" / ") + (unresolvedDoors.length > 8 ? " ほか" : ""));
       if (channelResult.failures.length) warnings.push("一部の階層チャンネルは位置・権限を確認できませんでした。");
+      const finalSettings = settingsOf(latest);
+      const staleChannels = (channelResult.missing || []).filter((id) =>
+        Object.values(finalSettings.layerChannels || {}).includes(id) || (latest.rooms || []).some((room) => !room.voided && !room.archived && room.discordParentChannelId === id));
+      if (staleChannels.length) warnings.push("削除済みチャンネルの参照が残っています: " + staleChannels.slice(0, 6).join("、"));
       const shopProblems = activeRooms.filter((room) => {
         const current = (latest.rooms || []).find((entry) => entry.id === room.id);
         const keeper = (latest.keepers || []).find((entry) => !entry.voided && entry.id === current?.keeperId && entry.roomId === current.id);
@@ -912,7 +917,7 @@ export async function handleCommand(i, stateClient, config) {
         (wasPaused ? "\n実行前からの一時停止状態を維持しています。" : "\n全項目を確認し、ゲームを再開しました。");
       const report = "一括再構成 " + (succeeded ? "完了" : "要確認") +
         "\n対象部屋: " + activeRooms.length + " / スレッド再配置: " + rebuilt + " / 位置確認: " + alreadyCorrect +
-        "\n階層チャンネル: " + checkedChannels + "確認・" + movedChannels + "移動 / 新規部屋コード: " + createdCodes +
+        "\n階層チャンネル: " + checkedChannels + "確認・" + movedChannels + "移動・" + createdChannels + "新規作成 / 新規部屋コード: " + createdCodes +
         "\n店員・商品・扉・部屋設定: " + (failures.length ? "差異あり" : "変更なしを照合") +
         "\n参加者: " + (warnings.some((x) => x.includes("参加者")) ? "未確認あり" : "既存メンバーと探索者を照合") +
         (failures.length ? "\n問題: " + failures.slice(0, 6).join(" / ") : "") +
