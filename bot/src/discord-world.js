@@ -62,6 +62,13 @@ async function putChannelInLayerCategory(channel, categoryId) {
   return false;
 }
 
+async function setCanonicalLayerName(channel, layer) {
+  const expectedName = cleanName(layer);
+  if (channel.name === expectedName) return false;
+  await channel.setName(expectedName, "深度に対応する固定の層名へ統一");
+  return true;
+}
+
 function mostUsedRoomParent(state, depth) {
   const counts = new Map();
   for (const candidate of state.rooms || []) {
@@ -103,13 +110,11 @@ export async function normalizeLayerChannels({ guild, state, config }) {
 async function layerChannel(guild, room, state, stateClient, config) {
   const values = settings(state);
   const depth = Number(room.depth);
-  // AI-generated labels can vary from room to room. Use the actual depth as
-  // the shared channel key so every room in a layer gets a thread under one
-  // channel. The starting room stays in the entrance channel.
+  // Depth is the sole layer key. Every room at one depth shares one channel;
+  // the starting room uses the entrance channel.
   const layer = room.isInitial || !(depth > 0)
     ? "入口"
     : "第" + Math.floor(depth) + "層";
-  if (!layer) throw new Error("部屋の層名が未設定です。運営サイトに層名を記録してください。");
   const map = values.layerChannels || {};
   let mappedId = map[layer];
   // Adopt an existing per-room channel mapping from before canonical depth
@@ -122,8 +127,9 @@ async function layerChannel(guild, room, state, stateClient, config) {
     const existing = await guild.channels.fetch(mappedId).catch(() => null);
     if (existing?.type === ChannelType.GuildText) {
       await putChannelInLayerCategory(existing, values.layerCategoryId || config.layerCategoryId);
+      const renamed = await setCanonicalLayerName(existing, layer);
       if (!map[layer]) await setLayerChannel(stateClient, layer, existing.id, "layer-channel-migrate:" + guild.id + ":" + layer);
-      return { channel: existing, layer, created: false };
+      return { channel: existing, layer, created: false, renamed };
     }
   }
   return locked("layer:" + guild.id + ":" + layer, async () => {
@@ -133,7 +139,8 @@ async function layerChannel(guild, room, state, stateClient, config) {
       const channel = await guild.channels.fetch(existingId).catch(() => null);
       if (channel?.type === ChannelType.GuildText) {
         await putChannelInLayerCategory(channel, settings(latest).layerCategoryId || config.layerCategoryId);
-        return { channel, layer, created: false };
+        const renamed = await setCanonicalLayerName(channel, layer);
+        return { channel, layer, created: false, renamed };
       }
     }
     const existingDepthChannelId = mostUsedRoomParent(latest, depth);
@@ -141,14 +148,15 @@ async function layerChannel(guild, room, state, stateClient, config) {
       const channel = await guild.channels.fetch(existingDepthChannelId).catch(() => null);
       if (channel?.type === ChannelType.GuildText) {
         await putChannelInLayerCategory(channel, settings(latest).layerCategoryId || config.layerCategoryId);
+        const renamed = await setCanonicalLayerName(channel, layer);
         await setLayerChannel(stateClient, layer, channel.id, "layer-channel-migrate:" + guild.id + ":" + layer);
-        return { channel, layer, created: false };
+        return { channel, layer, created: false, renamed };
       }
     }
     const categoryId = settings(latest).layerCategoryId || config.layerCategoryId;
     if (!categoryId) throw new Error("層チャンネルの作成カテゴリが未設定です。運営が /operator の『層カテゴリを設定』から設定してください。");
     const channel = await guild.channels.create({
-      name: ("層-" + cleanName(layer)).slice(0, 95),
+      name: cleanName(layer).slice(0, 95),
       type: ChannelType.GuildText,
       parent: categoryId,
       reason: "エグルアイの層用チャンネル",
@@ -161,7 +169,7 @@ async function layerChannel(guild, room, state, stateClient, config) {
       throw error;
     }
     await channel.send("このチャンネル内の各部屋はプライベートスレッドで作成されます。部屋を訪問していない人にはスレッドの内容を見せません。");
-    return { channel, layer, created: true };
+    return { channel, layer, created: true, renamed: false };
   });
 }
 
@@ -313,7 +321,7 @@ export async function rebuildRoomThread({ guild, roomId, stateClient, config }) 
     }
     await inviteCurrentOperators(guild, oldThread, state, config);
     await ensureRoomPanel(oldThread, room, state, stateClient);
-    return { thread: oldThread, rebuilt: false, channelCreated: parent.created === true, warning: warnings.join(" / ") };
+    return { thread: oldThread, rebuilt: false, channelCreated: parent.created === true, channelRenamed: parent.renamed === true, warning: warnings.join(" / ") };
   }
 
   const archiveDuration = [60, 1440, 4320, 10080].includes(oldThread?.autoArchiveDuration) ? oldThread.autoArchiveDuration : 1440;
@@ -354,7 +362,7 @@ export async function rebuildRoomThread({ guild, roomId, stateClient, config }) 
     await oldThread.setLocked(true, "部屋スレッド再配置。旧ログを閲覧用に保管。").catch((error) => warnings.push("旧スレッドをロックできません: " + error.message));
     await oldThread.setArchived(true, "部屋スレッド再配置。旧ログを閲覧用に保管。").catch((error) => warnings.push("旧スレッドをアーカイブできません: " + error.message));
   }
-  return { thread, rebuilt: true, channelCreated: parent.created === true, warning: warnings.join(" / ") };
+  return { thread, rebuilt: true, channelCreated: parent.created === true, channelRenamed: parent.renamed === true, warning: warnings.join(" / ") };
 }
 
 export async function inviteExplorerToRoom({ guild, room, explorer, stateClient }) {
