@@ -260,7 +260,9 @@ export async function rebuildRoomThread({ guild, roomId, stateClient, config }) 
   const visitIds = new Set(room.visitorIds || []);
   if (oldThread?.members) {
     await oldThread.members.fetch().catch(() => null);
-    for (const member of oldThread.members.cache.values()) invitedUsers.add(member.id);
+    for (const member of oldThread.members.cache.values()) {
+      if (member.id !== guild.members.me?.id) invitedUsers.add(member.id);
+    }
   }
   for (const explorer of state.explorers || []) {
     if (visitIds.has(explorer.id) || explorer.locationId === room.id) invitedUsers.add(explorer.discordUserId);
