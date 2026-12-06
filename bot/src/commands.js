@@ -767,7 +767,7 @@ export async function handleCommand(i, stateClient, config) {
   }
   if (sub === "room-inspect") {
     const room = (state.rooms || []).find((x) => x.id === target || (!target && x.discordThreadId === i.channel?.id));
-    if (!room) return i.editReply("部屋が見つかりません。target に部屋IDを指定してください。");
+    if (!room) return i.editReply("部屋が見つかりません。room_id に部屋識別コードを指定してください。");
     const keeper = (state.keepers || []).find((x) => !x.voided && (x.id === room.keeperId || x.roomId === room.id));
     const stock = keeper ? (state.items || []).filter((x) => !x.voided && x.shopKeeperId === keeper.id && x.roomId === room.id && x.location === "shop") : [];
     const doors = (room.doors || []).map((d, n) => "扉" + (n + 1) + ": " + (d.destinationId ? ((state.rooms || []).some((x) => x.id === d.destinationId && !x.voided && !x.archived) ? "接続済み" : "接続先記録なし") : "未接続")).join(" / ") || "扉なし";
