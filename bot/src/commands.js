@@ -4,7 +4,7 @@ import {
 } from "discord.js";
 import { randomUUID } from "node:crypto";
 import { askAI, buildKnowledgeContext, parseAgentResult } from "./ai.js";
-import { ensureRoomThread, moveExplorerChannelToGraveyard } from "./discord-world.js";
+import { ensureRoomThread, moveExplorerChannelToGraveyard, rebuildRoomThread } from "./discord-world.js";
 import { runRoomSerial } from "./room-queue.js";
 import { handleShopComponent, handleShopModal } from "./shop.js";
 import { readRuntimeErrors, recordRuntimeError } from "./runtime-log.js";
@@ -51,22 +51,55 @@ export const commands = [
       .addIntegerOption((o) => o.setName("door").setDescription("開ける扉番号（1〜3）").setRequired(true).setMinValue(1).setMaxValue(3))),
   new SlashCommandBuilder().setName("handoff").setDescription("運営へ相談を送ります")
     .addStringOption((o) => o.setName("reason").setDescription("相談したい行動や状況").setRequired(true).setMaxLength(800)),
-  new SlashCommandBuilder().setName("operator").setDescription("運営用操作を1つのコマンドから行います")
-    .addStringOption((o) => o.setName("action").setDescription("実行する運営操作").setRequired(true)
-      .addChoices(
-        { name: "状態確認", value: "status" }, { name: "直近エラー", value: "logs" }, { name: "ゲーム停止", value: "pause" },
-        { name: "ゲーム再開", value: "resume" }, { name: "引き継ぎ一覧", value: "handoffs" },
-        { name: "部屋記録を確認", value: "room-inspect" }, { name: "部屋スレッド再接続", value: "room-link" }, { name: "店員を修復・再配置", value: "keeper-repair" }, { name: "運営判断を記録", value: "resolve" },
-        { name: "アイテム案を作成", value: "item-propose" }, { name: "アイテム案を審査", value: "item-review" },
-        { name: "現在の設定を表示", value: "config-show" }, { name: "運営通知先を設定", value: "ops-channel" },
-        { name: "運営ロールを設定", value: "ops-role" }, { name: "探索者ロールを設定", value: "explorer-role" }, { name: "探索者カテゴリを設定", value: "explorer-category" },
-        { name: "層カテゴリを設定", value: "layer-category" }, { name: "墓地カテゴリを設定", value: "graveyard-category" },
-        { name: "層チャンネルを対応づけ", value: "layer-channel" }, { name: "AI利用先を設定", value: "ai-provider" },
-      ))
-    .addStringOption((o) => o.setName("target").setDescription("部屋ID、引き継ぎ番号、層名、チャンネル/ロールID").setMaxLength(100))
-    .addStringOption((o) => o.setName("value").setDescription("判断・設定値・店員ID・アイテム案の要望など").setMaxLength(1000))
-    .addStringOption((o) => o.setName("reason").setDescription("停止理由・判断理由など").setMaxLength(1000))
-    .addBooleanOption((o) => o.setName("reusable").setDescription("判断を類似事例でAIに再利用させますか")),
+  new SlashCommandBuilder().setName("operator").setDescription("運営用の確認・修復・設定を行います")
+    .addSubcommand((s) => s.setName("status").setDescription("Botの接続、ゲーム停止状態、未対応件数を確認します"))
+    .addSubcommand((s) => s.setName("logs").setDescription("Botが記録した直近のエラーを表示します"))
+    .addSubcommand((s) => s.setName("pause").setDescription("ゲームの操作受付を一時停止します")
+      .addStringOption((o) => o.setName("reason").setDescription("停止理由（任意）").setMaxLength(500)))
+    .addSubcommand((s) => s.setName("resume").setDescription("一時停止中のゲームを再開します"))
+    .addSubcommand((s) => s.setName("handoffs").setDescription("運営の判断待ちになっている案件を確認します"))
+    .addSubcommand((s) => s.setName("room-inspect").setDescription("部屋と店員・扉の記録を確認します")
+      .addStringOption((o) => o.setName("room_id").setDescription("確認する部屋の識別コード。省略時は現在の部屋").setMaxLength(100)))
+    .addSubcommand((s) => s.setName("room-link").setDescription("部屋のプライベートスレッドを作成・再接続します")
+      .addStringOption((o) => o.setName("room_id").setDescription("部屋パネルに表示された部屋識別コード").setRequired(true).setMaxLength(100)))
+    .addSubcommand((s) => s.setName("rebuild-room").setDescription("部屋を正しい階層チャンネルへ再配置します")
+      .addStringOption((o) => o.setName("room_id").setDescription("部屋パネルに表示された部屋識別コード").setRequired(true).setMaxLength(100)))
+    .addSubcommand((s) => s.setName("keeper-repair").setDescription("部屋の店員と商品記録を修復・再配置します")
+      .addStringOption((o) => o.setName("room_id").setDescription("修復する部屋の識別コード。省略時は現在の部屋").setMaxLength(100))
+      .addStringOption((o) => o.setName("keeper_id").setDescription("既存店員を移す場合だけ、その店員IDを入力").setMaxLength(100)))
+    .addSubcommand((s) => s.setName("resolve").setDescription("運営判断と、その判断理由を記録します")
+      .addStringOption((o) => o.setName("handoff_id").setDescription("引き継ぎ一覧に表示された受付番号").setRequired(true).setMaxLength(100))
+      .addStringOption((o) => o.setName("ruling").setDescription("今回のケースに対する運営の判断").setRequired(true).setMaxLength(700))
+      .addStringOption((o) => o.setName("rationale").setDescription("AIが類似ケースで参考にする判断理由").setRequired(true).setMaxLength(1000))
+      .addBooleanOption((o) => o.setName("reusable").setDescription("この判断基準を類似ケースにも適用する")))
+    .addSubcommand((s) => s.setName("item-propose").setDescription("運営の要望をもとにアイテム案を作成します")
+      .addStringOption((o) => o.setName("situation").setDescription("欲しいアイテムの用途や雰囲気").setRequired(true).setMaxLength(600)))
+    .addSubcommand((s) => s.setName("item-review").setDescription("提案されたアイテムを採用または却下します")
+      .addStringOption((o) => o.setName("proposal_id").setDescription("アイテム案の番号").setRequired(true).setMaxLength(100))
+      .addStringOption((o) => o.setName("decision").setDescription("採用するか却下するか").setRequired(true)
+        .addChoices({ name: "採用", value: "approved" }, { name: "却下", value: "rejected" }))
+      .addStringOption((o) => o.setName("reason").setDescription("判断理由（任意）").setMaxLength(700)))
+    .addSubcommand((s) => s.setName("config-show").setDescription("現在の運営通知先やDiscord設定を確認します"))
+    .addSubcommand((s) => s.setName("ops-channel").setDescription("運営への通知を送るテキストチャンネルを設定します")
+      .addChannelOption((o) => o.setName("channel").setDescription("運営通知用チャンネル").addChannelTypes(ChannelType.GuildText).setRequired(true)))
+    .addSubcommand((s) => s.setName("ops-role").setDescription("運営操作を許可するロールを設定します")
+      .addRoleOption((o) => o.setName("role").setDescription("運営ロール").setRequired(true)))
+    .addSubcommand((s) => s.setName("explorer-role").setDescription("探索者登録時に自動付与するロールを設定します")
+      .addRoleOption((o) => o.setName("role").setDescription("探索者ロール").setRequired(true)))
+    .addSubcommand((s) => s.setName("explorer-category").setDescription("探索者の個人チャンネルを作るカテゴリを設定します")
+      .addChannelOption((o) => o.setName("category").setDescription("探索者チャンネル用カテゴリ").addChannelTypes(ChannelType.GuildCategory).setRequired(true)))
+    .addSubcommand((s) => s.setName("layer-category").setDescription("階層チャンネルを作るカテゴリを設定します")
+      .addChannelOption((o) => o.setName("category").setDescription("ダンジョン階層用カテゴリ").addChannelTypes(ChannelType.GuildCategory).setRequired(true)))
+    .addSubcommand((s) => s.setName("graveyard-category").setDescription("死亡した探索者のチャンネルを移すカテゴリを設定します")
+      .addChannelOption((o) => o.setName("category").setDescription("墓地カテゴリ").addChannelTypes(ChannelType.GuildCategory).setRequired(true)))
+    .addSubcommand((s) => s.setName("layer-channel").setDescription("階層名に既存のテキストチャンネルを割り当てます")
+      .addStringOption((o) => o.setName("layer").setDescription("階層名（例: 第1層）").setRequired(true).setMaxLength(40))
+      .addChannelOption((o) => o.setName("channel").setDescription("その階層に使うテキストチャンネル").addChannelTypes(ChannelType.GuildText).setRequired(true)))
+    .addSubcommand((s) => s.setName("ai-provider").setDescription("処理別に使用するAIを設定します")
+      .addStringOption((o) => o.setName("task").setDescription("AIを切り替える処理").setRequired(true)
+        .addChoices({ name: "全体の既定", value: "default" }, { name: "進行・部屋生成", value: "progress" }, { name: "店員", value: "keeper" }, { name: "アイテム案", value: "item" }, { name: "雑務", value: "chores" }))
+      .addStringOption((o) => o.setName("provider").setDescription("使用するAI。継承は全体の既定を使います").setRequired(true)
+        .addChoices({ name: "ローカルAI", value: "local" }, { name: "Gemini", value: "gemini" }, { name: "Claude", value: "claude" }, { name: "OpenAI", value: "openai" }, { name: "全体の既定を継承", value: "inherit" }))),
 ].map((c) => c.toJSON());
 
 const settingsOf = (s) => (s.operatorSettings || []).find((x) => x.id === "global") || { id: "global", layerChannels: {} };
@@ -603,10 +636,43 @@ export async function handleCommand(i, stateClient, config) {
   const state = await stateClient.read();
   if (!isOperator(i, state, config.operatorRoleIds)) return i.reply({ content: "運営ロール専用です。", ...ephemeral });
   await i.deferReply(ephemeral);
-  const action = i.options.getString("action", true);
-  const target = (i.options.getString("target") || "").trim();
-  const value = (i.options.getString("value") || "").trim();
-  const reason = (i.options.getString("reason") || "").trim();
+  const action = i.options.getSubcommand();
+  let target = "", value = "", reason = "";
+  switch (action) {
+    case "room-inspect":
+    case "room-link":
+    case "rebuild-room": target = i.options.getString("room_id", true); break;
+    case "keeper-repair":
+      target = i.options.getString("room_id") || "";
+      value = i.options.getString("keeper_id") || "";
+      break;
+    case "resolve":
+      target = i.options.getString("handoff_id", true);
+      value = i.options.getString("ruling", true);
+      reason = i.options.getString("rationale", true);
+      break;
+    case "item-propose": value = i.options.getString("situation", true); break;
+    case "item-review":
+      target = i.options.getString("proposal_id", true);
+      value = i.options.getString("decision", true);
+      reason = i.options.getString("reason") || "";
+      break;
+    case "pause": reason = i.options.getString("reason") || ""; break;
+    case "ops-channel": target = i.options.getChannel("channel", true).id; break;
+    case "ops-role":
+    case "explorer-role": target = i.options.getRole("role", true).id; break;
+    case "explorer-category":
+    case "layer-category":
+    case "graveyard-category": target = i.options.getChannel("category", true).id; break;
+    case "layer-channel":
+      target = i.options.getString("layer", true);
+      value = i.options.getChannel("channel", true).id;
+      break;
+    case "ai-provider":
+      target = i.options.getString("task", true);
+      value = i.options.getString("provider", true);
+      break;
+  }
   const group = ["config-show", "ops-channel", "ops-role", "explorer-role", "explorer-category", "layer-category", "graveyard-category", "layer-channel", "ai-provider"].includes(action) ? "config" : null;
   const sub = action === "config-show" ? "show" : action;
   if (group === "config") {
@@ -684,6 +750,20 @@ export async function handleCommand(i, stateClient, config) {
       return i.editReply("スレッドを作成できませんでした: " + error.message);
     }
     return i.editReply("部屋のプライベートスレッドを接続しました: " + thread.toString());
+  }
+  if (sub === "rebuild-room") {
+    if (!i.guild) return i.editReply("サーバー内で実行してください。");
+    const room = (state.rooms || []).find((x) => x.id === target && !x.voided && !x.archived);
+    if (!room) return i.editReply("有効な部屋IDが見つかりません。");
+    try {
+      const result = await runRoomSerial(room.id, () => rebuildRoomThread({ guild: i.guild, roomId: room.id, stateClient, config }));
+      return i.editReply((result.rebuilt ? "部屋スレッドを正しい階層チャンネルに再配置しました。" : "部屋スレッドはすでに正しい階層チャンネルにあります。設定を同期しました。") +
+        "\n部屋ID: " + room.id + "\n新しい場所: " + result.thread.toString() + (result.warning ? "\n注意: " + result.warning : ""));
+    } catch (error) {
+      console.error("Room rebuild failed", { roomId: room.id, error });
+      await recordRuntimeError("Room rebuild failed", error, { roomId: room.id });
+      return i.editReply("部屋を再配置できませんでした: " + error.message);
+    }
   }
   if (sub === "room-inspect") {
     const room = (state.rooms || []).find((x) => x.id === target || (!target && x.discordThreadId === i.channel?.id));
