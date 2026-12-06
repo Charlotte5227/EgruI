@@ -53,7 +53,7 @@ npm start
 | 引き継ぎを見る・回答 | `/operator handoffs`で一覧。`/operator resolve`で受付番号・判断・判断理由を入力 |
 | 部屋確認・スレッド再接続 | `/operator room-inspect`は任意で部屋ID。`/operator room-link`は部屋パネルの識別コードを入力 |
 | チャンネル・スレッド再配置 | `/operator rebuild-room`に部屋識別コードを指定。階層チャンネルを設定カテゴリへ移し、訪問者・部屋設定を保って正しい親チャンネルに再接続 |
-| 全部屋を一括再配置 | `/operator rebuild-all`。ゲームを一時停止して全ての現役部屋コード、深度別チャンネル、プライベートスレッド、参加者を点検・修正し、店員・商品・扉の記録が変化していないか照合 |
+| 全部屋を一括再配置 | `/operator rebuild-all`。ゲームを一時停止して全ての現役部屋コード、深度別チャンネル、プライベートスレッド、参加者を点検・修正し、必要な階層チャンネルがなければ作成。店員・商品・扉の記録も照合 |
 | 店員修復 | `/operator keeper-repair`で部屋IDを指定。必要な場合だけ既存店員IDも入力 |
 | アイテム提案・審査 | `/operator item-propose`は用途や雰囲気、`/operator item-review`は提案番号と採否を入力 |
 | Discord設定 | `/operator ops-channel`、`ops-role`、`explorer-role`、`explorer-category`、`layer-category`、`graveyard-category`で対象を候補から選択 |
