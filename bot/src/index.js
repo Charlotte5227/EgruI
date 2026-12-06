@@ -2,6 +2,7 @@ import { Client, Events, GatewayIntentBits, MessageFlags } from "discord.js";
 import { loadConfig } from "./config.js";
 import { handleCommand, handleComponent, handleModal, createAiHandoff, findRoomForThread, findExplorerAtRoom, BASE_ITEMS } from "./commands.js";
 import { StateClient } from "./state-client.js";
+import { backfillRoomCodes } from "./room-codes.js";
 import { askAI, buildKnowledgeContext, parseAgentResult, loadRulebooks, rulebookStatus } from "./ai.js";
 import { runRoomSerial } from "./room-queue.js";
 import { randomUUID } from "node:crypto";
@@ -220,6 +221,12 @@ try {
   }).then((result) => console.info("Base item catalog", result.value));
 } catch (error) {
   console.error("Rulebook load failed; AI actions will be handed to operators", error.message);
+}
+
+try {
+  console.info("Room codes", await backfillRoomCodes(stateClient));
+} catch (error) {
+  console.error("Room code backfill failed", error.message);
 }
 
 client.once(Events.ClientReady, (readyClient) => {
