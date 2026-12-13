@@ -2,6 +2,7 @@ import { ChannelType, PermissionFlagsBits } from "discord.js";
 import { askAI, rulebookStatus } from "./ai.js";
 import { logTurn } from "./conversation-log.js";
 import { recordRuntimeError } from "./runtime-log.js";
+import { runRoomSerial } from "./room-queue.js";
 
 export const active = (x) => x && !x.voided && !x.archived;
 export const settings = (state) => state.operatorSettings?.find((x) => x.id === "global") || {};
@@ -26,9 +27,10 @@ export function roomView(state, room) {
   const savings = (state.savings || []).filter((x) => here(x) && x.status !== "回収済み" && !x.recoveredBy && !x.hidden)
     .map(({ name, kind }) => ({ name, kind }));
   return {
-    base: String(room.narrationTemplate || room.description || "").split("\n発生した出来事:")[0].slice(0, 1800),
-    currentDescription: room.narrationTemplate && room.description !== room.narrationTemplate ? room.description : undefined,
-    depth: room.depth, objects, savings,
+    base: String(room.narrationTemplate || room.description || room.name || (room.isInitial ? "始まりの部屋" : "")).split("\n発生した出来事:")[0].slice(0, 1800),
+    currentDescription: room.narrationTemplate && room.description && room.description !== room.narrationTemplate
+      ? String(room.description).split("\n発生した出来事:")[0].slice(0, 1800) : undefined,
+    depth: room.isInitial ? 0 : room.depth, objects, savings,
     doors: (room.doors || []).map((d, index) => ({ number: index + 1, price: d.price, status: d.status, appearance: d.appearance })),
     keeper: keeper ? { name: keeper.name, goods: items.filter((x) => x.location === "shop" && x.shopKeeperId === keeper.id)
       .map((x) => ({ ...itemInfo(x), price: x.price })) } : null,
@@ -57,44 +59,99 @@ export async function characterChannel(guild, explorer, state, config) {
   return channel;
 }
 
-export async function describeRoom({ guild, user, roomId, explorerId, id, stateClient, config, deliver, scope = "personal", event = "", handoff }) {
+function basicGuide(view) {
+  const price = (value) => value == null || value === "" ? "" : Number(value).toLocaleString("ja-JP") + "万円";
+  const lines = [(view.currentDescription || view.base).slice(0, 480)];
+  for (const door of view.doors) {
+    const detail = ["閉鎖", "closed"].includes(door.status) ? "閉鎖中" : price(door.price) || "価格未提示";
+    lines.push(door.number + "番の扉　" + detail);
+  }
+  if (view.keeper) {
+    const goods = view.keeper.goods.map((x) => x.name + (price(x.price) ? "（" + price(x.price) + "）" : ""));
+    lines.push("売買所に" + (view.keeper.name || "店員") + "がいます。" + (goods.length ? "取扱品は" + goods.join("、") + "です。" : ""));
+  }
+  const objects = [...view.objects, ...view.savings.map((s) => s.kind || s.name), ...view.floor.map((x) => x.name)].filter(Boolean);
+  if (objects.length) lines.push("周囲に" + objects.join("、") + "があります。");
+  return lines.filter(Boolean).join("\n");
+}
+
+export function describeRoom(options) {
+  return runRoomSerial("guide:" + options.explorerId, async () => {
+    try { return await sendGuide(options, Date.now() + options.config.aiTimeoutMs); }
+    catch (error) {
+      const { explorerId, roomId, handoff } = options;
+      await recordRuntimeError("Room description", error, { explorerId, roomId });
+      if (handoff) await handoff(error.message).catch((e) => recordRuntimeError("Narration handoff", e, { roomId }));
+      return false;
+    }
+  });
+}
+
+async function sendGuide(options, deadline, retry = true) {
+  const { guild, user, roomId, explorerId, id, stateClient, config, deliver, scope = "personal", event = "", handoff, automatic } = options;
   const state = await stateClient.read();
   const explorer = state.explorers?.find((x) => active(x) && x.id === explorerId && x.discordUserId === user.id && x.locationId === roomId && x.status === "探索中");
   const room = state.rooms?.find((x) => active(x) && x.id === roomId);
-  if (!explorer || !room) return false;
+  if (!explorer || !room?.discordThreadId) return false;
+  const key = JSON.stringify([roomId, room.discordThreadId, explorer.arrivalId || "legacy"]);
+  if (automatic && explorer.lastRoomGuide === key) return true;
   const info = body(state, explorer);
   const view = roomView(state, room);
   const context = { guild, explorer, room, id, scope };
+  let reply, issue;
   try {
     if (!rulebookStatus().loaded) throw new Error("ルールブック未読込");
-    const raw = await askAI({ config, task: "progress", role: "progress", operatorSettings: settings(state), timeoutMs: config.aiTimeoutMs,
+    const raw = await askAI({ config, task: "progress", role: "progress", operatorSettings: settings(state), timeoutMs: Math.max(1, deadline - Date.now()),
       input: senses + "\n探索者本人の現在の知覚だけを短い二人称の文章で描写。基本文は欠損がない場合の背景。currentDescriptionがあればそちらを最新の背景とする。追加物、床の品、金庫、扉の番号・価格（万円）と状態、店員・取扱商品・判明済みの値段を、認識できる範囲だけ伝える。空欄は未提示。初回の出来事は今回だけ。物の追加や取引・行動の実行は不可。JSONのみ {\"reply\":\"描写\",\"needs_operator\":false,\"uncertainty\":\"\"}\n" +
         JSON.stringify({ body: info, room: perceivedView(view, info), event }) });
     const result = JSON.parse(raw.slice(raw.indexOf("{"), raw.lastIndexOf("}") + 1));
     if (result.needs_operator || typeof result.reply !== "string" || !result.reply.trim()) throw new Error(result.uncertainty || "個別描写を取得できません");
-    const fresh = await stateClient.read();
-    const current = fresh.explorers?.find((x) => x.id === explorer.id);
-    const latest = fresh.rooms?.find((x) => x.id === room.id);
-    if (!active(current) || current.locationId !== room.id || current.status !== "探索中" || current.discordUserId !== user.id ||
-        current.privateChannelId !== explorer.privateChannelId || !active(latest) || latest.discordThreadId !== room.discordThreadId ||
-        JSON.stringify(body(fresh, current)) !== JSON.stringify(info) || JSON.stringify(roomView(fresh, latest)) !== JSON.stringify(view)) {
-      throw new Error("描写の作成中に状態が変わりました。");
-    }
-    const content = "**深度 " + room.depth + "**\n" + result.reply.trim().slice(0, 1650) +
-      (Number(room.depth) > 0 && Number(room.depth) % 5 === 0 ? "\nここからは入口に帰還できます。" : "") +
-      "\n行動は <#" + room.discordThreadId + "> でBotへの返信かメンションで伝えてください。";
-    const payload = { content, allowedMentions: { parse: [] } };
-    if (deliver) await deliver(payload);
-    else {
-      const channel = await characterChannel(guild, current, fresh, config);
-      if (!channel) throw new Error("探索者専用チャンネルの閲覧権限を確認できません。");
-      await channel.send(payload);
-    }
-    await logTurn(context, "Bot", content);
-    return true;
+    reply = result.reply.trim();
   } catch (error) {
-    await recordRuntimeError("Room description", error, { explorerId, roomId });
-    if (handoff) await handoff(error.message).catch((e) => recordRuntimeError("Narration handoff", e, { roomId }));
-    return false;
+    issue = error;
   }
+  const fresh = await stateClient.read();
+  const current = fresh.explorers?.find((x) => x.id === explorer.id);
+  const latest = fresh.rooms?.find((x) => x.id === room.id);
+  if (!active(current) || current.locationId !== room.id || current.status !== "探索中" || current.discordUserId !== user.id ||
+      current.arrivalId !== explorer.arrivalId || current.privateChannelId !== explorer.privateChannelId ||
+      !active(latest) || latest.discordThreadId !== room.discordThreadId) return false;
+  const latestInfo = body(fresh, current);
+  const latestView = roomView(fresh, latest);
+  if (JSON.stringify(latestInfo) !== JSON.stringify(info) || JSON.stringify(latestView) !== JSON.stringify(view)) {
+    // Another arrival can change prices while the AI is writing.
+    if (!issue && retry && deadline - Date.now() > 1000) return sendGuide(options, deadline, false);
+    issue ||= new Error("描写の作成中に状態が変わりました。");
+  }
+  if (issue) {
+    if (latestInfo.missingParts.length || latestInfo.bodyNotes || event) throw issue;
+    const basic = basicGuide(latestView);
+    if (!basic) throw issue;
+    reply = "【簡易案内】\n" + basic;
+  }
+  const content = "**深度 " + latestView.depth + "**\n" + reply.slice(0, 1650) +
+    (Number(latestView.depth) > 0 && Number(latestView.depth) % 5 === 0 ? "\nここからは入口に帰還できます。" : "") +
+    "\n行動は <#" + room.discordThreadId + "> でBotへの返信かメンションで伝えてください。";
+  const payload = { content, allowedMentions: { parse: [] } };
+  if (deliver) await deliver(payload);
+  else {
+    const channel = await characterChannel(guild, current, fresh, config);
+    if (!channel) throw new Error("探索者専用チャンネルの閲覧権限を確認できません。");
+    await channel.send(payload);
+  }
+  await logTurn(context, "Bot", content);
+  if (current.lastRoomGuide !== key) {
+    await stateClient.transact("guide:" + id + ":" + explorerId, (draft) => {
+      const actor = draft.explorers?.find((x) => x.id === explorerId);
+      if (!active(actor) || actor.locationId !== roomId || actor.arrivalId !== explorer.arrivalId ||
+          actor.discordUserId !== user.id || actor.status !== "探索中" || actor.lastRoomGuide === key) return { changed: false };
+      actor.lastRoomGuide = key;
+      return { changed: true, value: { roomId } };
+    }).catch((error) => recordRuntimeError("Room guide receipt", error, { explorerId, roomId }));
+  }
+  if (issue) {
+    await recordRuntimeError("Basic room guide", issue, { explorerId, roomId });
+    if (handoff) await handoff(issue.message, true).catch((e) => recordRuntimeError("Narration handoff", e, { roomId }));
+  }
+  return true;
 }

@@ -1,5 +1,6 @@
 import { ChannelType } from "discord.js";
 import { randomUUID } from "node:crypto";
+import { recordRuntimeError } from "./runtime-log.js";
 
 const locks = new Map();
 const cleanName = (value) => String(value || "").toLocaleLowerCase("ja")
@@ -273,6 +274,24 @@ export async function retireRoomButtons(client, state, config) {
 }
 
 export async function ensureRoomThread({ guild, roomId, explorerId, userId, stateClient, config, quiet = false }) {
+  return locked("thread:" + guild.id + ":" + roomId, () =>
+    connectRoomThread({ guild, roomId, explorerId, userId, stateClient, config, quiet }));
+}
+
+async function syncArrivalPanel(thread, room, state, stateClient) {
+  // A stale panel must not prevent an invited player from receiving their own description.
+  try { await ensureRoomPanel(thread, room, state, stateClient); }
+  catch (error) { await recordRuntimeError("Room panel update", error, { roomId: room.id, threadId: thread.id }); }
+}
+
+async function announceArrival(thread, userId) {
+  await thread.send({
+    content: "<@" + userId + "> さんがこの部屋に到着しました。個別の描写は探索者専用チャンネルか /look で確認できます。",
+    allowedMentions: { users: [userId] },
+  }).catch((error) => recordRuntimeError("Arrival notification", error, { threadId: thread.id }));
+}
+
+async function connectRoomThread({ guild, roomId, explorerId, userId, stateClient, config, quiet }) {
   let state = await stateClient.read();
   let room = (state.rooms || []).find((item) => item.id === roomId && !item.voided && !item.archived);
   if (!room) throw new Error("部屋が見つかりません。");
@@ -283,7 +302,7 @@ export async function ensureRoomThread({ guild, roomId, explorerId, userId, stat
       await oldThread.members.add(userId).catch((error) => { throw new Error("訪問者をプライベートスレッドに招待できません: " + error.message); });
     }
     await inviteCurrentOperators(guild, oldThread, state, config);
-    await ensureRoomPanel(oldThread, room, state, stateClient);
+    await syncArrivalPanel(oldThread, room, state, stateClient);
     if (explorerId && !room.visitorIds?.includes(explorerId)) {
       await stateClient.transact("room-visit:" + room.id + ":" + explorerId, (draft) => {
         const target = (draft.rooms || []).find((item) => item.id === roomId);
@@ -291,7 +310,7 @@ export async function ensureRoomThread({ guild, roomId, explorerId, userId, stat
         target.visitorIds = [...new Set([...(target.visitorIds || []), explorerId])];
         return { changed: true, value: { threadId: oldThread.id } };
       });
-      if (userId && !quiet) await oldThread.send("<@" + userId + "> さんがこの部屋に到着しました。").catch(() => {});
+      if (userId && !quiet) await announceArrival(oldThread, userId);
     }
     return oldThread;
   }
@@ -332,8 +351,8 @@ export async function ensureRoomThread({ guild, roomId, explorerId, userId, stat
   }
   state = await stateClient.read();
   room = (state.rooms || []).find((item) => item.id === roomId && !item.voided && !item.archived) || room;
-  await ensureRoomPanel(thread, room, state, stateClient);
-  if (userId && !quiet) await thread.send({ content: "<@" + userId + "> さんがこの部屋に到着しました。", allowedMentions: { users: [userId] } });
+  await syncArrivalPanel(thread, room, state, stateClient);
+  if (userId && !quiet) await announceArrival(thread, userId);
   return thread;
 }
 

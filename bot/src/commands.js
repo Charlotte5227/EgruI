@@ -304,37 +304,35 @@ export function applyEventDeath(draft, actor, room, reason, actorDiscordId, even
   return { privateChannelId: actor.privateChannelId, keeperName: keeper.name, itemCount: carried.length };
 }
 
-async function ensureInitialRoomKeeper(stateClient, roomId, actionId, actorId) {
+function prepareEntrance(draft, room, actorId, missingOnly = false) {
   const catalog = BASE_ITEMS.filter((x) => x.status === "採用済み");
-  return stateClient.transact(actionId, (draft) => {
-    const room = (draft.rooms || []).find((x) => x.id === roomId && !x.voided && !x.archived);
-    if (!room) return { changed: false, value: { error: "初期部屋が見つかりません。" } };
-    draft.keepers ||= []; draft.items ||= [];
-    let keeper = draft.keepers.find((x) => !x.voided && (x.id === room.keeperId || x.roomId === room.id));
-    if (!keeper) {
-      keeper = { id: randomUUID(), roomId: room.id, name: "店員", inventory: [], createdAt: now() };
-      draft.keepers.unshift(keeper);
-    }
-    keeper.roomId = room.id; room.keeperId = keeper.id; keeper.inventory ||= [];
-    refreshRoomDoorPrices(room);
-    const goods = draft.items.filter((x) => x.shopKeeperId === keeper.id && x.roomId === room.id && x.location === "shop" && !x.voided && !x.archived);
-    const listed = new Set(keeper.inventory.map((x) => typeof x === "string" ? x : x?.id).filter(Boolean));
-    for (const item of goods) if (!listed.has(item.id)) keeper.inventory.push(item.id);
-    if (!goods.length) for (const product of catalog.slice(0, 3)) {
-      const key = product.name.toLocaleLowerCase("ja");
-      const priceRef = draft.items.find((x) => (x.catalogKey || x.name?.toLocaleLowerCase("ja")) === key && x.price !== "" && x.price != null && Number.isFinite(Number(x.price)));
-      const item = { id: randomUUID(), name: product.name, rank: product.rank, effect: product.effect, price: priceRef ? Number(priceRef.price) : "", location: "shop", ownerId: "", roomId: room.id, shopKeeperId: keeper.id, catalogKey: key, createdAt: now() };
-      draft.items.unshift(item); keeper.inventory.push(item.id);
-    }
-    writeAudit(draft, "初期部屋の店員を確認", "売買所", room.name || room.id, "店員 " + keeper.id + " / 商品 " + keeper.inventory.length + "件", actorId);
-    return { changed: true, value: { keeperId: keeper.id } };
-  });
+  draft.keepers ||= []; draft.items ||= [];
+  const available = draft.keepers.filter((x) => !x.voided && !x.archived && (!x.roomId || x.roomId === room.id));
+  let keeper = available.find((x) => x.id && x.id === room.keeperId) || available.find((x) => x.roomId === room.id);
+  if (!keeper) {
+    keeper = { id: randomUUID(), roomId: room.id, name: "店員", inventory: [], createdAt: now() };
+    draft.keepers.unshift(keeper);
+  }
+  keeper.roomId = room.id; room.keeperId = keeper.id;
+  if (!Array.isArray(keeper.inventory)) keeper.inventory = [];
+  refreshRoomDoorPrices(room, missingOnly);
+  const goods = draft.items.filter((x) => x.shopKeeperId === keeper.id && x.roomId === room.id && x.location === "shop" && !x.voided && !x.archived);
+  const listed = new Set(keeper.inventory.map((x) => typeof x === "string" ? x : x?.id).filter(Boolean));
+  for (const item of goods) if (!listed.has(item.id)) keeper.inventory.push(item.id);
+  if (!goods.length) for (const product of catalog.slice(0, 3)) {
+    const key = product.name.toLocaleLowerCase("ja");
+    const priceRef = draft.items.find((x) => (x.catalogKey || x.name?.toLocaleLowerCase("ja")) === key && x.price !== "" && x.price != null && Number.isFinite(Number(x.price)));
+    const item = { id: randomUUID(), name: product.name, rank: product.rank, effect: product.effect, price: priceRef ? Number(priceRef.price) : "", location: "shop", ownerId: "", roomId: room.id, shopKeeperId: keeper.id, catalogKey: key, createdAt: now() };
+    draft.items.unshift(item); keeper.inventory.push(item.id);
+  }
+  writeAudit(draft, "初期部屋の店員を確認", "売買所", room.name || room.id, "店員 " + keeper.id + " / 商品 " + keeper.inventory.length + "件", actorId);
 }
 
 export async function introduce(i, stateClient, config, explorerId, roomId, user, options = {}) {
   return describeRoom({ guild: i.guild, user, roomId, explorerId, id: i.id, stateClient, config, ...options,
-    handoff: (error) => addHandoff({ id: i.id, user, client: i.client, scope: options.scope === "dm" ? "dm" : "personal" },
-      stateClient, config, { kind: "narration", explorerId, roomId, caseSummary: "個別の部屋案内を届けられませんでした。", uncertainPoint: error }) });
+    handoff: (error, basic) => addHandoff({ id: i.id, user, client: i.client, scope: options.scope === "dm" ? "dm" : "personal" },
+      stateClient, config, { kind: "narration", explorerId, roomId,
+        caseSummary: basic ? "AIの個別描写を作成できず、記録に基づく簡易案内を送りました。" : "個別の部屋案内を届けられませんでした。", uncertainPoint: error }) });
 }
 
 function registrationModal(targetId, actorId) {
@@ -347,26 +345,25 @@ function registrationModal(targetId, actorId) {
 
 async function registerExplorer(i, stateClient, config) {
   const targetId = i.customId.split(":")[2];
+  if (i.user.id !== i.customId.split(":")[3]) return i.reply({ content: "登録を開始した人だけが続けられます。", ...ephemeral });
+  await i.deferReply();
   return runRoomSerial("registration:" + targetId, () => registerExplorerLocked(i, stateClient, config));
 }
 
 async function registerExplorerLocked(i, stateClient, config) {
-  const parts = i.customId.split(":");
-  const targetId = parts[2], actorId = parts[3];
-  if (i.user.id !== actorId) return i.reply({ content: "登録を開始した人だけが続けられます。", ...ephemeral });
+  const targetId = i.customId.split(":")[2];
   const member = await i.guild?.members.fetch(targetId).catch(() => null);
-  if (!member) return i.reply({ content: "指定ユーザーがこのサーバーに見つかりません。", ...ephemeral });
+  if (!member) return i.editReply("指定ユーザーがこのサーバーに見つかりません。");
   const name = i.fields.getTextInputValue("name").trim();
   const personality = i.fields.getTextInputValue("personality").trim();
   const state = await stateClient.read();
   const settings = settingsOf(state);
   const active = owned(state, targetId).find(living);
-  if (active) return i.reply({ content: "このユーザーには探索中の人物「" + active.name + "」がいます。生還後はその人物で再挑戦してください。", ...ephemeral });
+  if (active) return i.editReply("すでに登録済みです。探索者本人が /status で現在地、/look で部屋の描写を確認できます。");
   const startRoom = (state.rooms || []).find((r) => r.isInitial && !r.voided && !r.archived);
-  if (!startRoom) return i.reply({ content: "運営サイトで最初の部屋を設定してから登録してください。", ...ephemeral });
+  if (!startRoom) return i.editReply("運営サイトで最初の部屋を設定してから登録してください。");
   const categoryId = settings.explorerCategoryId || config.explorerCategoryId;
-  if (!categoryId) return i.reply({ content: "探索者カテゴリが未設定です。運営が /operator の『探索者カテゴリを設定』から設定してください。", ...ephemeral });
-  await i.deferReply();
+  if (!categoryId) return i.editReply("探索者カテゴリが未設定です。運営が /operator の『探索者カテゴリを設定』から設定してください。");
   let channel, registered = false;
   try {
     const slug = name.toLocaleLowerCase("ja").replace(/[^\p{L}\p{N}-]+/gu, "-").replace(/^-|-$/g, "").slice(0, 45) || "explorer";
@@ -383,13 +380,15 @@ async function registerExplorerLocked(i, stateClient, config) {
     });
     const result = await stateClient.transact(i.id, (draft) => {
       if (owned(draft, targetId).some(living)) return { changed: false, value: { error: "別の登録が先に完了しました。" } };
-      const room = (draft.rooms || []).find((r) => r.id === startRoom.id && !r.voided);
+      const room = (draft.rooms || []).find((r) => r.id === startRoom.id && r.isInitial && !r.voided && !r.archived);
       if (!room) return { changed: false, value: { error: "登録中に入口の設定が変わりました。" } };
+      prepareEntrance(draft, room, i.user.id);
       const explorer = {
         id: randomUUID(), discordUserId: targetId, name, personality, status: "探索中",
-        locationId: room.id, money: 10, passedDoors: 0, passedDoorIds: [], missingParts: [],
+        locationId: room.id, arrivalId: i.id, money: 10, passedDoors: 0, passedDoorIds: [], missingParts: [],
         bodyNotes: "", routeNotes: "", privateChannelId: channel.id, createdAt: now(), updatedAt: now(),
       };
+      draft.explorers ||= [];
       draft.explorers.unshift(explorer);
       writeAudit(draft, "探索者を登録", "探索者", name, "別個の新しい人物として登録。初期資金10万円。", i.user.id);
       return { changed: true, value: { explorerId: explorer.id, roomName: room.name || "入口" } };
@@ -400,30 +399,31 @@ async function registerExplorerLocked(i, stateClient, config) {
     }
     registered = true;
     const created = result.state?.explorers?.find((x) => x.id === result.value?.explorerId);
+    if (!created) throw new Error("登録した探索者の保存結果を確認できません。");
     let roleNotice = "";
-    if (created && settings.explorerRoleId) {
+    if (settings.explorerRoleId) {
       try { await member.roles.add(settings.explorerRoleId, "探索者登録時の自動ロール付与"); }
       catch (error) {
         console.error("Explorer role assignment failed", { userId: targetId, roleId: settings.explorerRoleId, error });
         const id = await addHandoff(i, stateClient, config, { kind: "explorer-role", explorerId: created.id, roomId: startRoom.id, caseSummary: "探索者「" + name + "」の登録は完了しましたが、探索者ロールを付与できませんでした。", uncertainPoint: error.message });
         roleNotice = "\n探索者ロールの付与に失敗したため運営へ送りました（" + id + "）。Botのロール順位と権限を確認してください。";
       }
-    } else if (created) roleNotice = "\n探索者ロールは未設定です。運営が /operator の『探索者ロールを設定』で指定すると、以降の登録時に自動付与されます。";
+    } else roleNotice = "\n探索者ロールは未設定です。運営が /operator の『探索者ロールを設定』で指定すると、以降の登録時に自動付与されます。";
     let roomThread = null;
     let roomNotice = "";
+    await channel.send("ここに個別の部屋案内が届きます。行動は部屋スレッドでBotに返信かメンションをしてください。秘密の行動はBot宛てのDMで送れます。Botとのやり取りはDMも含め運営が確認できます。")
+      .catch((error) => recordRuntimeError("Explorer welcome", error, { explorerId: created.id }));
     try {
-      if (created) {
-        await ensureInitialRoomKeeper(stateClient, startRoom.id, i.id + ":initial-keeper", i.user.id);
-        roomThread = await ensureRoomThread({ guild: i.guild, roomId: startRoom.id, explorerId: created.id, userId: targetId, stateClient, config });
-        const sent = await introduce(i, stateClient, config, created.id, startRoom.id, member.user);
-        if (!sent) roomNotice = "\n個別案内は /look で再取得できます。";
-      }
+      roomThread = await ensureRoomThread({ guild: i.guild, roomId: startRoom.id, explorerId: created.id, userId: targetId, stateClient, config });
     } catch (error) {
-      roomNotice = "\n部屋スレッドを作れませんでした。運営にカテゴリ設定を確認してください。";
-      console.error("Initial room thread failed", error);
+      roomNotice = "\n入口に接続できませんでした。/status で再接続できます。解決しない場合は運営にお知らせください。";
+      await recordRuntimeError("Initial room thread failed", error, { roomId: startRoom.id, explorerId: created.id });
     }
-    await channel.send("ここに個別の部屋案内が届きます。行動は部屋スレッドでBotに返信かメンションをしてください。秘密の行動はBot宛てのDMで送れます。Botとのやり取りはDMも含め運営が確認できます。");
-    return i.editReply("探索者 **" + name + "** を登録しました。初期資金は10万円です。\n設定チャンネル: " + channel.toString() +
+    if (roomThread) {
+      const sent = await introduce(i, stateClient, config, created.id, startRoom.id, member.user);
+      if (!sent) roomNotice = "\n個別案内は /look で再取得できます。";
+    }
+    return i.editReply("探索者 **" + name + "** を登録しました。初期資金は10万円です。\n個別の部屋案内・設定: " + channel.toString() +
       (roomThread ? "\n入口の部屋: " + roomThread.toString() : "") + roleNotice + roomNotice);
   } catch (error) {
     if (channel && !registered) await channel.delete("登録失敗のためチャンネルを削除").catch(() => {});
@@ -530,8 +530,8 @@ export async function moveByText(i, plan) {
       const start = (draft.rooms || []).find((x) => x.isInitial && !x.voided && !x.archived);
       if (!current || !currentRoom || current.locationId !== currentRoom.id || !start) return { changed: false, value: { error: "現在の記録が更新されました。/statusで確認してください。" } };
       if (!(Number(currentRoom.depth) > 0 && Number(currentRoom.depth) % 5 === 0)) return { changed: false, value: { error: "帰還条件を満たさなくなりました。" } };
-      refreshRoomDoorPrices(start);
-      current.locationId = start.id; current.updatedAt = now();
+      prepareEntrance(draft, start, i.user.id);
+      current.locationId = start.id; current.arrivalId = i.id; current.updatedAt = now();
       current.routeNotes = [current.routeNotes, "深度 " + currentRoom.depth + " から入口へ帰還"].filter(Boolean).join("\n");
       draft.events ||= []; draft.events.unshift({ id: "return-" + i.id, kind: "帰還", title: "入口へ帰還", description: current.name + " が深度 " + currentRoom.depth + " から入口へ戻った", explorerId: current.id, roomId: start.id, at: now() });
       writeAudit(draft, "帰還", "探索進行", current.name, "深度 " + currentRoom.depth + " → 入口。所持金・身体・所持品はそのまま。", i.user.id);
@@ -676,6 +676,7 @@ export async function moveByText(i, plan) {
           actor.missingParts = [...parts];
         }
         actor.locationId = destination.id;
+        actor.arrivalId = i.id;
         const key = source.id + ":" + doorNumber;
         const passed = new Set(actor.passedDoorIds || []); passed.add(key);
         actor.passedDoorIds = [...passed]; actor.passedDoors = actor.passedDoorIds.length;
@@ -754,19 +755,35 @@ export async function handleCommand(i, stateClient, config) {
   }
   if (["explore", "return"].includes(i.commandName)) return i.reply({ content: "部屋でBotに返信するかメンションして、行動を文章で伝えてください。", ...ephemeral });
   if (i.commandName === "status") {
+    await i.deferReply(ephemeral);
     const state = await stateClient.read();
     const x = owned(state, i.user.id).find((e) => living(e));
-    if (!x) return i.reply({ content: "活動中の探索者はいません。新しい探索者は死亡した探索者とは別人として登録できます。", ...ephemeral });
+    if (!x) return i.editReply("活動中の探索者はいません。新しい探索者は死亡した探索者とは別人として登録できます。");
     const room = (state.rooms || []).find((r) => r.id === x.locationId);
-    await i.deferReply(ephemeral);
     let roomThread = null;
     if (room && i.guild) {
       try { roomThread = await ensureRoomThread({ guild: i.guild, roomId: room.id, explorerId: x.id, userId: i.user.id, stateClient, config }); }
-      catch (error) { console.error("Room thread sync failed", error); }
+      catch (error) { await recordRuntimeError("Room thread sync failed", error, { explorerId: x.id, roomId: room.id }); }
     }
-    return i.editReply("**" + x.name + "** · " + x.status + "\n場所: " + (room?.name || "不明") + " · 深度 " + (room?.depth ?? "—") +
+    await i.editReply("**" + x.name + "** · " + x.status + "\n場所: " + (room?.name || "不明") + " · 深度 " + (room?.depth ?? "—") +
       "\n所持金: " + Number(x.money || 0).toLocaleString("ja-JP") + "万円\n通過扉: " + Number(x.passedDoors || 0) + "枚\n身体: " + ((x.missingParts || []).join("、") || "記録なし") +
-      (roomThread ? "\n部屋の会話: " + roomThread.toString() : ""));
+      (roomThread ? "\n部屋の会話: " + roomThread.toString() + "　個別の描写は /look" : "\n部屋に接続できません。運営にお知らせください。"));
+    if (roomThread && x.status === "探索中" && settingsOf(state).gameMode !== "paused") {
+      if (room.isInitial && !x.lastRoomGuide && !x.arrivalId) {
+        await stateClient.transact("repair-entrance:" + i.id, (draft) => {
+          const start = draft.rooms?.find((r) => r.id === room.id && r.isInitial && !r.archived && !r.voided);
+          const actor = draft.explorers?.find((e) => e.id === x.id && e.locationId === room.id && living(e));
+          if (!start || !actor || actor.lastRoomGuide || actor.arrivalId) return { changed: false };
+          prepareEntrance(draft, start, i.user.id, true);
+          return { changed: true, value: { roomId: room.id } };
+        });
+      }
+      const sent = await introduce(i, stateClient, config, x.id, room.id, i.user, {
+        automatic: true, deliver: (payload) => i.followUp({ ...payload, ...ephemeral }),
+      });
+      if (!sent) await i.followUp({ content: "個別案内を取得できませんでした。現在地を確認し、/look で再表示してください。", ...ephemeral });
+    }
+    return;
   }
   if (i.commandName === "handoff") {
     await i.deferReply(ephemeral);
