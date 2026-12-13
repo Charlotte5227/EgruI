@@ -1,4 +1,4 @@
-import { ActionRowBuilder, ButtonBuilder, ButtonStyle, ChannelType } from "discord.js";
+import { ChannelType } from "discord.js";
 import { randomUUID } from "node:crypto";
 
 const locks = new Map();
@@ -233,50 +233,23 @@ async function layerChannel(guild, room, state, stateClient, config) {
   });
 }
 
-function roomPanel(room, state) {
-  const doors = room.doors || [];
-  const buttons = doors.slice(0, 3).map((door, index) => {
-    const price = door.price === "" || door.price == null ? null : Number(door.price);
-    const closed = ["閉鎖", "closed"].includes(door.status);
-    const priceLabel = Number.isFinite(price) ? " · " + price + "万円" : " · 値段未設定";
-    return new ButtonBuilder()
-      .setCustomId("er:door:" + (index + 1))
-      .setLabel((index + 1) + "番の扉" + priceLabel)
-      .setStyle(ButtonStyle.Primary)
-      .setDisabled(closed);
-  });
-  const depth = Number(room.depth);
-  buttons.push(new ButtonBuilder().setCustomId("er:return").setLabel("入口へ帰還")
-    .setStyle(ButtonStyle.Secondary).setDisabled(!(depth > 0 && depth % 5 === 0)));
-  const components = [
-    new ActionRowBuilder().addComponents(buttons),
-    new ActionRowBuilder().addComponents(
-      new ButtonBuilder().setCustomId("er:shop:buy").setLabel("商品を買う").setStyle(ButtonStyle.Success),
-      new ButtonBuilder().setCustomId("er:shop:sell").setLabel("身体を売る").setStyle(ButtonStyle.Danger),
-    ),
-    new ActionRowBuilder().addComponents(
-      new ButtonBuilder().setCustomId("er:room:take").setLabel("部屋の品を拾う").setStyle(ButtonStyle.Secondary)
-        .setDisabled(!(state.items || []).some((item) => item.roomId === room.id && item.location === "room" && !item.voided && !item.archived)),
-    ),
-  ];
-  const keeper = (state.keepers || []).find((item) => item.roomId === room.id && !item.voided);
-  const description = String(room.description || "").slice(0, 950);
+function roomPanel(room) {
   const text = [
-    "部屋: **" + (room.name || "名称未設定") + "** · 深度 " + (room.depth ?? "未設定"),
     "部屋識別コード（運営用）: `" + (room.code || room.id) + "`",
-    description,
-    "下の扉ボタンから進めます。ボタンは部屋の参加者に表示され、操作結果もこのスレッドに共有されます。",
-    keeper ? "売買所 — 店員: **" + (keeper.name || "店員") + "**。商品購入・身体部位売却は下のボタンから行えます。価格交渉を希望するときは店員に話しかけてください。" : "",
-  ].filter(Boolean).join("\n").slice(0, 1950);
-  return { content: text, components, allowedMentions: { parse: [] } };
+    "ゲームの操作は文章で行います。Botにメンションするか、Botの案内に返信して行動を入力してください。",
+    "案内は探索者専用チャンネルに届きます。/look で自分だけに再表示できます。通常の返答はこの部屋で共有します。秘密の行動はBotに直接DMしてください。Botとの会話はDMも含め運営が確認できます。",
+  ].join("\n").slice(0, 1950);
+  return { content: text, components: [], allowedMentions: { parse: [] } };
 }
 
 async function ensureRoomPanel(thread, room, state, stateClient) {
-  const payload = roomPanel(room, state);
+  const payload = roomPanel(room);
   let panel = room.discordControlMessageId
     ? await thread.messages.fetch(room.discordControlMessageId).catch(() => null)
     : null;
-  if (panel) await panel.edit(payload);
+  if (panel && panel.author.id !== thread.client.user.id) panel = null;
+  if (panel && (panel.content !== payload.content || panel.components.length)) await panel.edit(payload);
+  else if (panel) return;
   else panel = await thread.send(payload);
   await stateClient.transact("room-control-panel:" + room.id + ":" + panel.id, (draft) => {
     const target = (draft.rooms || []).find((item) => item.id === room.id && !item.voided);
@@ -286,12 +259,25 @@ async function ensureRoomPanel(thread, room, state, stateClient) {
   });
 }
 
-export async function ensureRoomThread({ guild, roomId, explorerId, userId, stateClient, config }) {
+// Replace existing interactive room panels without creating threads or pinging visitors.
+export async function retireRoomButtons(client, state, config) {
+  for (const room of state.rooms || []) {
+    if (room.archived || room.voided || !room.discordThreadId || !room.discordControlMessageId) continue;
+    try {
+      const thread = await client.channels.fetch(room.discordThreadId);
+      if (thread?.type !== ChannelType.PrivateThread || thread.archived || (config.guildId && thread.guildId !== config.guildId)) continue;
+      const panel = await thread.messages.fetch(room.discordControlMessageId);
+      if (panel.author.id === client.user.id && panel.components.length) await panel.edit(roomPanel(room));
+    } catch (error) { console.warn("Room panel migration skipped", room.id, error.message); }
+  }
+}
+
+export async function ensureRoomThread({ guild, roomId, explorerId, userId, stateClient, config, quiet = false }) {
   let state = await stateClient.read();
   let room = (state.rooms || []).find((item) => item.id === roomId && !item.voided && !item.archived);
   if (!room) throw new Error("部屋が見つかりません。");
   const oldThread = room.discordThreadId ? await guild.channels.fetch(room.discordThreadId).catch(() => null) : null;
-  if (oldThread?.isThread()) {
+  if (oldThread?.type === ChannelType.PrivateThread) {
     if (oldThread.archived) await oldThread.setArchived(false).catch(() => {});
     if (userId) {
       await oldThread.members.add(userId).catch((error) => { throw new Error("訪問者をプライベートスレッドに招待できません: " + error.message); });
@@ -305,7 +291,7 @@ export async function ensureRoomThread({ guild, roomId, explorerId, userId, stat
         target.visitorIds = [...new Set([...(target.visitorIds || []), explorerId])];
         return { changed: true, value: { threadId: oldThread.id } };
       });
-      if (userId) await oldThread.send("<@" + userId + "> さんがこの部屋に到着しました。").catch(() => {});
+      if (userId && !quiet) await oldThread.send("<@" + userId + "> さんがこの部屋に到着しました。").catch(() => {});
     }
     return oldThread;
   }
@@ -347,7 +333,7 @@ export async function ensureRoomThread({ guild, roomId, explorerId, userId, stat
   state = await stateClient.read();
   room = (state.rooms || []).find((item) => item.id === roomId && !item.voided && !item.archived) || room;
   await ensureRoomPanel(thread, room, state, stateClient);
-  if (userId) await thread.send({ content: "<@" + userId + "> さんがこの部屋に到着しました。", allowedMentions: { users: [userId] } });
+  if (userId && !quiet) await thread.send({ content: "<@" + userId + "> さんがこの部屋に到着しました。", allowedMentions: { users: [userId] } });
   return thread;
 }
 
@@ -438,4 +424,3 @@ export async function inviteExplorerToRoom({ guild, room, explorer, stateClient 
   });
   return thread;
 }
-

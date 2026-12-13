@@ -1,6 +1,6 @@
 import { appendFile, mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 const logPath = join(process.env.EGRUI_LOG_DIR || join(homedir(), ".local", "state", "egrui-bot"), "runtime-errors.log");
 const maxBytes = 512 * 1024;
@@ -36,4 +36,3 @@ export async function readRuntimeErrors(limit = 12) {
     }
   });
 }
-
