@@ -9,7 +9,7 @@ import { ensureRoomThread, moveExplorerChannelToGraveyard, normalizeLayerChannel
 import { runRoomSerial } from "./room-queue.js";
 import { backfillRoomCodes, ensureUniqueRoomCode, generateRoomCode } from "./room-codes.js";
 import { describeRoom, characterChannel } from "./perception.js";
-import { exportConversation, logTurn } from "./conversation-log.js";
+import { exportConversation, logScopes, logTurn, selectConversation } from "./conversation-log.js";
 import { readRuntimeErrors, recordRuntimeError } from "./runtime-log.js";
 
 const ephemeral = { flags: MessageFlags.Ephemeral };
@@ -34,7 +34,7 @@ const operatorActions = [
   { value: "item-review", label: "アイテム案を審査", description: "提案を採用または却下" },
   { value: "event-propose", label: "イベントを提案", description: "AIにイベント候補を作らせる" },
   { value: "event-review", label: "イベント案を審査", description: "イベント案を候補に採用" },
-  { value: "conversation-log", label: "会話ログを取得", description: "日時を指定してJSONを受け取る" },
+  { value: "conversation-log", label: "会話ログを取得", description: "探索者や対象グループ、日時を指定してJSONを受け取る" },
   { value: "config-show", label: "設定を確認", description: "通知先・カテゴリ・AIの設定を見る" },
   { value: "ops-channel", label: "運営通知先", description: "通知を送るチャンネルを選ぶ" },
   { value: "ops-role", label: "運営ロール", description: "運営操作を許可するロールを選ぶ" },
@@ -138,8 +138,12 @@ async function beginOperatorAction(i, action, stateClient, config) {
   const state = await stateClient.read();
   if (!isOperator(i, state, config.operatorRoleIds)) return i.reply({ content: "運営ロール専用です。", ...ephemeral });
   if (!operatorActions.some((item) => item.value === action)) return i.reply({ content: "運営メニューの選択が無効です。/operatorを開き直してください。", ...ephemeral });
+  if (action === "conversation-log") {
+    return i.reply({ content: "どの探索者の会話を取得しますか？\n対象を選ぶと、期間を日本時間で指定できます。",
+      components: [operatorStringMenu("er:logs:scope", "取得対象を選択", logScopes)], ...ephemeral });
+  }
   const key = operatorSessionKey(i);
-  if (["room-inspect", "room-link", "rebuild-room", "keeper-repair", "resolve", "item-propose", "item-review", "event-propose", "event-review", "conversation-log", "layer-channel", "pause"].includes(action)) {
+  if (["room-inspect", "room-link", "rebuild-room", "keeper-repair", "resolve", "item-propose", "item-review", "event-propose", "event-review", "layer-channel", "pause"].includes(action)) {
     const fields = {
       "room-inspect": [{ id: "room_id", label: "部屋識別コード（空欄なら現在の部屋）", required: false, maxLength: 100 }],
       "room-link": [{ id: "room_id", label: "部屋識別コード", required: true, maxLength: 100 }],
@@ -162,10 +166,6 @@ async function beginOperatorAction(i, action, stateClient, config) {
       "event-review": [
         { id: "proposal_id", label: "イベント案の番号", required: true, maxLength: 100 },
         { id: "reason", label: "判断理由（任意）", required: false, paragraph: true, maxLength: 700 },
-      ],
-      "conversation-log": [
-        { id: "start_date", label: "開始（日本時間）YYYY-MM-DD HH:mm", placeholder: "2026-12-13 09:00 または 2026-12-13", required: true, maxLength: 16 },
-        { id: "end_date", label: "終了（日本時間、終了分を含む）", placeholder: "2026-12-13 18:30 または 2026-12-13", required: true, maxLength: 16 },
       ],
       "layer-channel": [{ id: "layer", label: "深度名（入口 または 第1層）", required: true, maxLength: 40 }],
       pause: [{ id: "reason", label: "停止理由（任意）", required: false, maxLength: 500 }],
@@ -802,10 +802,6 @@ export async function handleCommand(i, stateClient, config) {
       value = i.options.getString("decision", true);
       reason = i.options.getString("reason") || "";
       break;
-    case "conversation-log":
-      target = i.options.getString("start_date", true);
-      value = i.options.getString("end_date", true);
-      break;
     case "pause": reason = i.options.getString("reason") || ""; break;
     case "ops-channel": target = i.options.getChannel("channel", true).id; break;
     case "ops-role":
@@ -1243,7 +1239,6 @@ export async function handleCommand(i, stateClient, config) {
     });
     return i.editReply(result.value?.error || (decision === "approved" ? "イベント候補に追加しました。発生は必須ではなく、AIが状況に応じて選びます。" : "イベント案を却下しました。"));
   }
-  if (sub === "conversation-log") return exportConversation(i, target, value);
   if (sub === "item-review") {
     const id = target, decision = value === "採用" ? "approved" : value === "却下" ? "rejected" : "", reviewReason = reason;
     if (!id || !decision) return i.editReply("target に提案番号、value に『採用』または『却下』を入力してください。");
@@ -1263,6 +1258,23 @@ export async function handleCommand(i, stateClient, config) {
 }
 
 export async function handleComponent(i, stateClient, config) {
+  if (i.isStringSelectMenu?.() && i.customId === "er:logs:scope") {
+    const selected = logScopes.find((x) => x.value === i.values[0]);
+    if (!selected) return i.reply({ content: "取得対象を選び直してください。", ...ephemeral });
+    const fields = [
+      { id: "start_date", label: "開始（日本時間）YYYY-MM-DD HH:mm", placeholder: "2026-12-13 または 2026-12-13 09:00", required: true, maxLength: 16 },
+      { id: "end_date", label: "終了（空欄なら開始日の終わりまで）", placeholder: "2026-12-13 18:30（終了分を含む）", maxLength: 16 },
+    ];
+    if (selected.value === "individual") fields.unshift({ id: "explorer", label: "探索者名・探索者ID・DiscordユーザーID", placeholder: "名前の一部、または空欄で一覧から選択", maxLength: 100 });
+    return i.showModal(operatorTextModal("log-range:" + selected.value, selected.label + "の会話ログ", fields));
+  }
+  if (i.customId.startsWith("er:logs:pick:") || i.customId.startsWith("er:logs:page:")) {
+    if (i.isButton()) await i.deferUpdate();
+    else await i.deferReply(ephemeral);
+    const state = await stateClient.read();
+    if (!isOperator(i, state, config.operatorRoleIds)) return i.editReply({ content: "運営ロール専用です。", components: [] });
+    return selectConversation(i, state);
+  }
   if (i.isStringSelectMenu?.() && i.customId === "er:operator:action") {
     return beginOperatorAction(i, i.values[0], stateClient, config);
   }
@@ -1331,6 +1343,15 @@ export async function handleComponent(i, stateClient, config) {
 }
 
 export async function handleModal(i, stateClient, config) {
+  const logPrefix = "er:operator:modal:log-range:";
+  if (i.isModalSubmit() && i.customId.startsWith(logPrefix)) {
+    await i.deferReply(ephemeral);
+    const state = await stateClient.read();
+    if (!isOperator(i, state, config.operatorRoleIds)) return i.editReply("運営ロール専用です。");
+    const scope = i.customId.slice(logPrefix.length);
+    const read = (name) => i.fields.getTextInputValue(name).trim();
+    return exportConversation(i, state, scope, read("start_date"), read("end_date"), scope === "individual" ? read("explorer") : "");
+  }
   if (i.isModalSubmit() && i.customId.startsWith("er:operator:modal:")) {
     const state = await stateClient.read();
     if (!isOperator(i, state, config.operatorRoleIds)) return i.reply({ content: "運営ロール専用です。", ...ephemeral });
@@ -1358,7 +1379,6 @@ export async function handleModal(i, stateClient, config) {
         { label: "採用", value: "採用" }, { label: "却下", value: "却下" },
       ])], ...ephemeral });
     }
-    if (action === "conversation-log") { values.start_date = read("start_date"); values.end_date = read("end_date"); }
     if (action === "layer-channel") {
       const layer = read("layer");
       if (layer !== "入口" && !/^第[1-9]\d*層$/u.test(layer)) return i.reply({ content: "層名は深度と一致させてください。「入口」または「第1層」の形式です。", ...ephemeral });
