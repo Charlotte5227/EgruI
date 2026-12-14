@@ -13,6 +13,7 @@ import { exportConversation, logScopes, logTurn, selectConversation } from "./co
 import { readRuntimeErrors, recordRuntimeError } from "./runtime-log.js";
 import { memoCommand, recall } from "./memory.js";
 import { initKeeper, passage, remember } from "./story.js";
+import { publicField, setBase, trackLook } from "./appearance.js";
 import { passageCost, payAndFollow } from "./cooperation.js";
 
 const ephemeral = { flags: MessageFlags.Ephemeral };
@@ -304,6 +305,8 @@ export function applyEventDeath(draft, actor, room, reason, actorDiscordId, even
     item.ownerId = ""; item.roomId = room.id; item.location = "shop"; item.shopKeeperId = keeper.id; item.recoveredBy = keeper.id; item.droppedAt = now();
     if (!keeper.inventory.includes(item.id)) keeper.inventory.push(item.id);
   }
+  for(const item of carried)delete item.wornBy;
+  trackLook(actor,draft.items,"死亡・携帯品の回収");
   actor.status = "死亡"; actor.deathReason = String(reason || "イベントによる死亡").slice(0, 800); actor.diedAt = now(); actor.money = 0; actor.updatedAt = actor.diedAt;
   draft.events ||= [];
   draft.events.unshift({ id: "death-" + eventRowId, kind: "死亡", title: "探索者死亡", description: actor.name + " は「" + actor.deathReason + "」により死亡。所持品 " + carried.length + "点はこの部屋の店員が回収。", explorerId: actor.id, roomId: room.id, at: actor.diedAt });
@@ -347,7 +350,7 @@ function registrationModal(targetId, actorId) {
   return new ModalBuilder().setCustomId("er:submit:" + targetId + ":" + actorId).setTitle("探索者を登録")
     .addComponents(
       new ActionRowBuilder().addComponents(new TextInputBuilder().setCustomId("name").setLabel("探索者の名前").setStyle(TextInputStyle.Short).setMaxLength(40).setRequired(true)),
-      new ActionRowBuilder().addComponents(new TextInputBuilder().setCustomId("personality").setLabel("人物設定・性格（任意）").setStyle(TextInputStyle.Paragraph).setMaxLength(500).setRequired(false)),
+      new ActionRowBuilder().addComponents(new TextInputBuilder().setCustomId("personality").setLabel("人物設定・外見（任意）").setStyle(TextInputStyle.Paragraph).setPlaceholder("公開する姿は「外見：赤い外套、黒髪」のように1行で指定できます").setMaxLength(500).setRequired(false)),
     );
 }
 
@@ -396,6 +399,8 @@ async function registerExplorerLocked(i, stateClient, config) {
         locationId: room.id, arrivalId: i.id, money: 10, passedDoors: 0, passedDoorIds: [], missingParts: [],
         bodyNotes: "", routeNotes: "", privateChannelId: channel.id, createdAt: now(), updatedAt: now(),
       };
+      const base=publicField(personality);
+      if(base){setBase(explorer,base,"人物設定");trackLook(explorer,draft.items,"登録時の外見");}
       draft.explorers ||= [];
       draft.explorers.unshift(explorer);
       writeAudit(draft, "探索者を登録", "探索者", name, "別個の新しい人物として登録。初期資金10万円。", i.user.id);
@@ -419,7 +424,7 @@ async function registerExplorerLocked(i, stateClient, config) {
     } else roleNotice = "\n探索者ロールは未設定です。運営が /operator の『探索者ロールを設定』で指定すると、以降の登録時に自動付与されます。";
     let roomThread = null;
     let roomNotice = "";
-    await channel.send("ここに個別の部屋案内が届きます。行動は部屋スレッドでBotに返信かメンションをしてください。秘密の行動はBot宛てのDMで送れます。Botとのやり取りはDMも含め運営が確認できます。\n部屋でBotに「外見：青い外套」「カラスと名乗る」のように伝えられます。協力する時は「@相手 1番 手を引く」などとBotに伝えてください。")
+    await channel.send("ここに個別の部屋案内が届きます。登録時に外見を指定していなければ、次の行動や /look の前に、このチャンネルに「外見：赤い外套」のように1行で書けます。本人の外見欄だけを一度確認し、公開する姿に使います。行動は部屋スレッドでBotに返信かメンションをしてください。秘密の行動はBot宛てのDMで送れます。Botとのやり取りはDMも含め運営が確認できます。\n部屋でBotに「外見：青い外套」「カラスと名乗る」のように伝えられます。協力する時は「@相手 1番 手を引く」などとBotに伝えてください。")
       .catch((error) => recordRuntimeError("Explorer welcome", error, { explorerId: created.id }));
     try {
       roomThread = await ensureRoomThread({ guild: i.guild, roomId: startRoom.id, explorerId: created.id, userId: targetId, stateClient, config });
@@ -430,7 +435,7 @@ async function registerExplorerLocked(i, stateClient, config) {
     if (roomThread) {
       const entered = result.state;
       await passage({guild:i.guild,explorer:created,config,id:i.id},entered,startRoom,true);
-      const sent = await introduce(i, stateClient, config, created.id, startRoom.id, member.user);
+      const sent = await introduce(i, stateClient, config, created.id, startRoom.id, member.user, {registration:true});
       if (!sent) roomNotice = "\n個別案内は /look で再取得できます。";
     }
     return i.editReply("探索者 **" + name + "** を登録しました。初期資金は10万円です。\n個別の部屋案内・設定: " + channel.toString() +
@@ -693,6 +698,7 @@ export async function moveByText(i, plan) {
           for (const part of eventEffects.addMissingParts) parts.add(part);
           for (const part of eventEffects.restoreParts) parts.delete(part);
           actor.missingParts = [...parts];
+          trackLook(actor,draft.items,"イベントによる身体変化");
         }
         actor.locationId = destination.id;
         actor.arrivalId = i.id;

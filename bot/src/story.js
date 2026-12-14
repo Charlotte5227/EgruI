@@ -2,6 +2,8 @@ import { createHash, randomUUID } from "node:crypto";
 import { recordRuntimeError } from "./runtime-log.js";
 import { logTurn } from "./conversation-log.js";
 import { characterChannel } from "./perception.js";
+import { currentLook } from "./appearance.js";
+import { applyEffects } from "./effects.js";
 
 export const short = (s, n = 120) => typeof s === "string" ? s.replace(/[\u0000-\u001f<>@]/gu, " ").trim().slice(0,n) : "";
 const live = x => x && !x.voided && !x.archived;
@@ -58,11 +60,11 @@ export function sensesOf(state, x) {
     sound: !both("耳") || /聴力を回復|聴覚を代替/u.test(aid),
     smell: !lost.has("鼻"), touch:true };
 }
-const visible = /^(?:両|左|右)?(?:眼|目|耳|腕|足|手|脚|髪|鼻|口|指|手の.{1,4}指|足の.{1,4}指)$/u;
-export function appearance(x, observer) {
+
+export function appearance(x, observer, items=[]) {
   const alias = observer.contacts?.find(c=>c.person===x.id)?.text;
-  const missing = (x.missingParts||[]).filter(p=>visible.test(p)).join("・");
-  return [short(alias,32)||"名を知らない探索者",short(x.appearance,80),missing && missing+"を欠く"].filter(Boolean).join("、");
+
+  return [short(alias,32)||"名を知らない探索者",currentLook(x,items)].filter(Boolean).join("、");
 }
 const shoppers = new Map();
 export function shopActivity(ctx,started) {
@@ -78,12 +80,12 @@ export function scene(state,room,actor) {
   const observers = (state.explorers||[]).filter(x=>present(x,room)&&x.id!==actor.id);
   const others = can.sight ? observers.map(x=>{
     const visit=shoppers.get(x.id);
-    return appearance(x,actor)+(visit?.room===room.id && visit.arrival===x.arrivalId?"（売買所で店員とやりとりしている）":"");
+    return appearance(x,actor,state.items)+(visit?.room===room.id && visit.arrival===x.arrivalId?"（売買所で店員とやりとりしている）":"");
   }) : [];
   const marks = (room.traces || []).filter(t=>can[t.sense]===true && t.text);
-  const traces = marks.slice(0,24).map(t=>[t.sense,short(t.text)]);
+  const traces = marks.slice(0,24).map(t=>[t.sense,short(t.text,240)]);
   const last = actor.seenRooms?.find(s=>s.room===room.id);
-  const since = last ? marks.filter(t=>t.at>last.at).map(t=>short(t.text)).slice(0,5) : [];
+  const since = last ? marks.filter(t=>t.at>last.at).map(t=>short(t.text,240)).slice(0,5) : [];
   return {others,traces,since};
 }
 export function rememberScene(actor,room) {
@@ -126,7 +128,7 @@ export const keeperRules = [
   "buy時のみ、過去に深い信頼と未返礼の恩義が揃い、性格的に規則を破ってまで自発的に報いたい時だけwhisper:{discount:1〜5の整数,line:'DM限定の呼びかけ。価格は書かない'}。通常は省略。秘密取引はBotが別処理する。replyやsummaryに絶対に含めない。"
 ].join("\n");
 
-export function recordScene(ctx,plan,draft,actor,room) {
+export function recordScene(ctx,plan,draft,actor,room,proof={}) {
   const keeper = localKeeper(draft,room);
   const m = plan.memory;
   let changed = false;
@@ -139,8 +141,10 @@ export function recordScene(ctx,plan,draft,actor,room) {
       changed = true;
     }
   }
-  const t = plan.trace;
-  if(plan.move_dresser && (!plan.performed || !/タンス|箪笥|たんす/u.test(ctx.text) ||
+  const outcome=applyEffects(ctx,plan,draft,actor,room,proof);
+  if(outcome.value.error)return outcome;
+  changed ||= outcome.changed;
+  if(plan.move_dresser && (plan.performed!==true || !/タンス|箪笥|たんす/u.test(ctx.text) ||
       !/動か|ずら|移動|移す|押す/u.test(ctx.text) || /隠|鍵|中身|金庫|預|もし|仮に|[?？]/u.test(ctx.text)))
     return {changed:false,value:{error:"タンスを動かす意図と方法を確認してください。"}};
   if (plan.move_dresser) {
@@ -149,21 +153,8 @@ export function recordScene(ctx,plan,draft,actor,room) {
     if(choices.length!==1 || !short(plan.move_dresser))return {changed:false,value:{error:"タンスの移動先・対象を確認してください。"}};
     choices[0].placement=short(plan.move_dresser);
     choices[0].updatedAt=now();
+    proof.dresser={id:choices[0].id,placement:choices[0].placement};
     changed=true;
-  }
-  if (plan.performed===true && t && ["sight","sound","smell","touch"].includes(t.sense) &&
-      /壁|床|文字|落書|書き|書く|跡|動か|家具|消す|拭|削|刻|汚|掃除|壊|片付|倒す|ずら/u.test(ctx.text) &&
-      !/暗証|金庫|貯金箱|預け|引き出|隠し|隠す|もし|仮に|[?？]/u.test(ctx.text)) {
-    const text = short(t.text);
-    const rows = room.traces ||= [];
-    const index = rows.findIndex(r=>r.text===t.replace && r.sense===t.sense);
-    if (t.replace && (index<0 || !sensesOf(draft,actor)[t.sense])) return {changed:false,value:{error:"対象の痕跡を再確認してください。"}};
-    if (index>=0) rows.splice(index,1);
-    if (text && !rows.some(r=>r.text===text)) {
-      if (rows.length>=48) return {changed:false,value:{error:"残留物が多いため整理が必要です。"}};
-      rows.unshift({id:randomUUID(),at:now(),sense:t.sense,text});
-    }
-    changed ||= !!text || index>=0;
   }
   return {changed, value:{}};
 }

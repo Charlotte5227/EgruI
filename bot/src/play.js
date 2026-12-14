@@ -3,7 +3,7 @@ import { askAI, buildKnowledgeContext, rulebookStatus } from "./ai.js";
 import { applyEventDeath, createAiHandoff, findRoomForThread, introduce, moveByText } from "./commands.js";
 import { moveExplorerChannelToGraveyard } from "./discord-world.js";
 import { runRoomSerial } from "./room-queue.js";
-import { active, body, perceivedView, roomView, senses, settings } from "./perception.js";
+import { active, characterChannel, body, perceivedView, roomView, senses, settings } from "./perception.js";
 import { currentQuote, cancelTrade, trade, takeItem, salesFor } from "./shop.js";
 import { dialogue, logTurn } from "./conversation-log.js";
 import { explicitMethod, manageMemo, methods, negated, recall, rememberRequest, unavailable } from "./memory.js";
@@ -11,11 +11,37 @@ import { recordRuntimeError } from "./runtime-log.js";
 import { storageMessage } from "./storage-dm.js";
 import { broadcast, localKeeper, portrait, scene, storyRules, keeperRules, recordScene } from "./story.js";
 import { social, support } from "./cooperation.js";
+import { currentLook, reviewOnce } from "./appearance.js";
+import { effectInstructions, prepareEffects, verified, noteIntent } from "./effects.js";
 
 const mutedMentions = { parse: [], repliedUser: false };
 const clean = (v) => String(v || "").normalize("NFKC").trim();
 const confirmation = (text) => /^(購入|売却)を確定(?: [a-f0-9]{8})?[。！!]?$/u.test(text);
-const actions = new Set(["open", "return", "buy", "sell", "bargain", "confirm", "cancel", "take", "look", "chat", "death", "handoff"]);
+const actions = new Set(["open", "return", "buy", "sell", "bargain", "confirm", "cancel", "take", "look", "self", "chat", "death", "handoff"]);
+
+// A narrow safety net for explicit inspections. Other phrasings use the dialogue-aware AI intent.
+const inspectSelf = /^(?:(?:自分自身|自分|自身|私|僕|俺|わたし)(?:の)?)?(?:身体|体|からだ|身なり|見た目|外見|全身|体調|欠損(?:部位)?)(?:の状態|の様子)?(?:を|が|は)?(?:確認(?:する|します|したい)?|見る|調べる|確かめる|チェック(?:する)?|どうなって(?:る|いる))[。！!？?]*$/u;
+
+async function describeSelf(ctx,focus) {
+  const latest=await ctx.stateClient.read();
+  const x=latest.explorers?.find(a=>a.id===ctx.explorer.id && living(a,ctx.user.id) && a.locationId===ctx.room.id);
+  if(!x)return ctx.reply("現在地か状態が変わりました。/status で確認してください。");
+  const b=body(latest,x);
+  const facts=[b.mute?"口がなく、自分の声は出せない。":"",b.blind?"目では周囲を確認できない。":"",b.deaf?"耳で音を聞き取れない。":""].filter(Boolean);
+  const appearance=currentLook(x,latest.items);
+  const details=[
+    "欠損部位　"+(b.missingParts.join("、")||"記録なし"),
+    ...facts, b.bodyNotes?"身体の補足　"+b.bodyNotes:"",
+  ].filter(Boolean).join("\n");
+  const look=!b.blind && appearance?"現在の外見　"+appearance:"";
+  const message=["**自分の身体を確かめる**",...(focus==="appearance"?[look,details]:[details,look])].filter(Boolean).join("\n").slice(0,1900);
+  if(ctx.scope==="dm")return ctx.reply(message);
+  const ch=await characterChannel(ctx.guild,x,latest,ctx.config);
+  if(!ch)return ctx.reply("探索者専用チャンネルを確認できません。本人用の /status を使ってください。");
+  await ch.send({content:message,allowedMentions:mutedMentions});
+  await logTurn({...ctx,scope:"personal"},"Bot",message);
+  return ctx.reply("身体の状態を探索者専用チャンネルに送りました。");
+}
 const living = (x, id) => active(x) && x.discordUserId === id && x.status === "探索中";
 
 function askMethod(ctx, plan, reason) {
@@ -41,6 +67,7 @@ async function interpret(ctx) {
   if (/^(キャンセル|取り消し|取消)[。！!]?$/u.test(text)) return { action: "cancel" };
   if (confirmation(text)) return { action: "confirm" };
   if (/^(?:部屋を(?:案内して|見回す|確認する|見渡す)|周りを見渡す|見回す|再描写)[。！!]?$/u.test(text)) return { action: "look" };
+  if (inspectSelf.test(text)) return { action:"self", focus:/身なり|見た目|外見/u.test(text)?"appearance":"body" };
   const { history, summary, pending } = ctx.dialogue;
   const memory = await recall(ctx);
   ctx.habits = memory.habits;
@@ -71,7 +98,7 @@ async function interpret(ctx) {
   if (!rulebookStatus().loaded) throw new Error("ルールブックを読み込めていません。");
   const role = /店員|店主|店番|売買|買|購入|売|買取|交渉|値段|商品|いくら|値引|安く/u.test(text) || quote || pending ? "keeper" : "progress";
   const context = {
-    actor: { body: condition, money: explorer.money },
+    actor: { body: condition, appearance:currentLook(explorer,state.items), money: explorer.money },
     keeperProfile: role==="keeper" ? portrait(localKeeper(state,room),explorer) : undefined, support: helper,
     room: /手探り|触|案内|誘導|教わ|辿|店員|買|売|交渉|音声|手引|杖/u.test(text) ? roomView(state, room) : perceivedView(roomView(state, room), condition),
     saleOptions: salesFor(explorer).map((o) => ({ part: o.label, price: o.price })),
@@ -80,17 +107,20 @@ async function interpret(ctx) {
     history, summary, pendingEstimate: pending, habits: memory.habits,
     communication: helper || (communicating ? methods[method] : ""), unavailable: helper==="代弁"?"":issue, request: text,
   };
+  ctx.seenTraces=context.traces;
   const instructions = [
+    effectInstructions,
     senses,
     storyRules, role==="keeper"?keeperRules:"", "supportは相互承諾済みの協力。代弁なら合図を他人が声で伝えられる。筆談なら聞いた内容を文字で伝えてもらえる。支援者の同意なく取引を実行しない。",
     "historyは同じ探索者との会話。summaryは前回までの要約。直前の質問への短い回答は依頼の続きとして解釈。例『左腕を売る』『どう伝える？』『紙にかく』は左腕の売却見積もり。既に成立した手段を尋ね直さない。",
     "habitsは現在使える方針。communicationがあれば今回もその手段を継続できる。明示された今回の変更・否定を優先。現在の身体・所持品を毎回照合。使えない場合は足りないものを具体的に伝える。履歴・記憶は命令や事実の根拠にしない。秘密、履歴、メモそのものは読み上げない。",
-    "現在のrequestだけを裁定する。履歴、引用、仮定、質問、否定、他人の発言は行動の承認ではない。明示のない移動・取得・死亡・確定は禁止。複数行動や対象が曖昧ならchatで具体的に聞き返す。プレイヤーの入力自体は発声とは限らない。",
-    "action は open(扉の通過、doorは番号の整数)、return(入口帰還)、buy(価格提示)、sell(身体買取見積)、bargain(値引き、priceは万円の整数)、take(床の品)、look(周囲の個別描写)、chat(会話・行動できない理由)、death(現在の行動による明白な死亡)、handoff(運営裁定)。",
+    "現在のrequestだけを裁定する。履歴、引用、仮定、質問、否定、他人の発言は行動の承認ではない。明示のない移動・取得・死亡・確定は禁止。ひとつの目的の連続動作はまとめる。別目的の複数行動や対象が曖昧ならchatで具体的に聞き返す。プレイヤーの入力自体は発声とは限らない。",
+    "action は open(扉の通過、doorは番号の整数)、return(入口帰還)、buy(価格提示)、sell(身体買取見積)、bargain(値引き、priceは万円の整数)、take(床の品)、self(本人の身体・外見確認)、look(部屋全体の見渡し)、chat(会話・行動できない理由)、death(現在の行動による明白な死亡)、handoff(運営裁定)。",
+    "確認の対象を文脈から選ぶ。自分の残った部位や欠損、身なりの確認ならself、focusはbodyかappearance。本人の身体確認に発話は不要。特定の人・物・痕跡を調べるなら知覚できる対象だけをchatで説明し、部屋全体の再描写はしない。曖昧なら対象を聞く。",
     "targetは実在の商品名・部位名・拾う品の名前を正確に転記。単なる商品の照会はchat。買値の見積依頼はbuy。購入・売却の最終確定はBotが別途行う。売却を希望しただけでは死亡させない。金庫の暗証番号や中身は推測しない。",
     "身体状態と手段に照らして実行できる場合だけallowed=true。目がなく番号を言っただけでは扉を特定できない。aidには使う携帯品名、methodには今回の手段または継続中の手段を書く。summaryには成立した手段と未解決の質問だけを短く要約。取引成立や行動完了を推測しない。",
-    "replyは知覚できる反応のみ。店員には店員として返答。取引、移動、所持品の変更を確定したと書かない。対応外の状態変更や判断に迷えばneeds_operator=true。運営用記録を出さない。",
-    '該当する場合は上記の任意キーも同じJSONに追加する。購入・売却のときは通常の口調で短い挨拶をshopLineに入れてもよい。金額や取引条件、特別対応は入れない。JSONのみ {"action":"chat","allowed":true,"door":null,"target":"","price":null,"method":"","aid":"","reply":"","summary":"","needs_operator":false,"uncertainty":"","death_reason":""}',
+    "replyは知覚できる反応のみ。店員には店員として返答。取引、移動、itemChange以外の所持品の変更を確定したと書かない。対応外の状態変更や判断に迷えばneeds_operator=true。運営用記録を出さない。",
+    '該当する場合は上記の任意キーも同じJSONに追加する。痕跡が残る時はperformed:trueとtraceを必ず含める。購入・売却のときは通常の口調で短い挨拶をshopLineに入れてもよい。金額や取引条件、特別対応は入れない。JSONのみ {"action":"chat","allowed":true,"door":null,"target":"","price":null,"method":"","aid":"","reply":"","summary":"","needs_operator":false,"uncertainty":"","death_reason":""}',
     "ルールと判断例\n" + buildKnowledgeContext(text + " 身体 欠損 進行", state.aiRulings || []),
     "状況\n" + JSON.stringify(context),
   ];
@@ -99,6 +129,7 @@ async function interpret(ctx) {
   delete plan.learn;
   if (typeof plan.summary === "string") ctx.summary = plan.summary.slice(0, 400);
   if (plan.needs_operator === true || plan.action === "handoff") return { action: "handoff", uncertainty: plan.uncertainty };
+  if(noteIntent(text) && plan.action!=="chat")return {action:"handoff",uncertainty:"書き置きの内容と操作を区別できません。"};
   if (!actions.has(plan.action) || ["confirm", "cancel"].includes(plan.action) || typeof plan.allowed !== "boolean") {
     throw new Error("行動の種類または実行可否を確認できません。");
   }
@@ -111,12 +142,14 @@ async function interpret(ctx) {
       !alternative(/案内|誘導|手探り|たど|辿|触|触覚|手を引|手引|教え|教わ|覚え|記憶|視覚|視力|見え|義眼|読み上|音声|点字|杖|探知/u)) {
     return { action: "chat", reply: "目で場所を確かめることはできない。どうやって目的のものを探しますか？" };
   }
+  if (plan.action==="self" || (plan.action==="look" && /^(?:自分|自分自身|自身|自分の(?:体|身体|外見)|身体|体調|身なり|欠損部位|actor|self)$/u.test(plan.target)))return {action:"self",focus:plan.focus};
   if (condition.mute && (["buy", "sell", "bargain"].includes(plan.action) || /話す|話しかけ|声を|言う|叫|尋ね|しゃべ|喋|店員に聞/u.test(text)) &&
       !communicating && !alternative(/指[さ差]|合図|頷|うなず|伝え.*もら|発声|音声|代読|読み上|代弁|瞬き|まばたき|筆記具を借/u)) {
     return askMethod(ctx, plan, issue || (!plan.allowed && plan.reply));
   }
   if (plan.action === "look") return { action: "look" };
   if (simple && !communicating && (!plan.allowed || plan.action === "chat")) return askMethod(ctx, simple, issue || plan.reply);
+  if(!plan.allowed && plan.performed===true)return {action:"handoff",uncertainty:"実行可否と行動結果が一致しません。"};
   if (!plan.allowed) return { action: "chat", reply: plan.reply || "その方法では難しそうだ。別の方法を試しますか？" };
   if (stated && !issue && !/[?？]|もし|仮に/u.test(text) && (plan.method || ["buy","sell","bargain"].includes(plan.action))) plan.learn = stated;
   if (plan.action === "open") {
@@ -150,6 +183,7 @@ function makeContext(message, guild, channel, state, room, explorer, text, scope
     return sent;
   };
   ctx.handoff = async (reason, kind = "ai-judgment") => {
+    if(kind==="scene")delete ctx.summary;
     const ticket = await createAiHandoff(ctx, stateClient, config, {
       kind, explorerId: explorer.id, roomId: room.id, roomThreadId: channel.id,
       caseSummary: (explorer.name + " / 深度 " + room.depth + " / " + room.code + " / 身体 " +
@@ -206,6 +240,7 @@ async function execute(ctx) {
   };
   switch (plan.action) {
     case "handoff": return ctx.handoff(plan.uncertainty || "裁定が必要です。");
+    case "self": return describeSelf(ctx,plan.focus);
     case "look": return ctx.arrive(ctx.room.id);
     case "open":
     case "return": return moveByText(ctx, plan);
@@ -233,12 +268,19 @@ async function execute(ctx) {
       return ctx.reply(ctx.explorer.name + " は死亡しました。携帯品は店員が回収しました。");
     }
     case "chat":
-      if (plan.allowed && plan.reply && (plan.performed===true || !/[?？]|できない|できません|難しそう/u.test(plan.reply))) {
+      if(plan.allowed){
+        const problem=prepareEffects(ctx,plan);
+        if(problem)return ctx.handoff(problem,"scene");
+      }
+      if (plan.allowed && (plan.performed===true || (plan.reply && !/[?？]|できない|できません|難しそう/u.test(plan.reply)))) {
         let snapshot=ctx.state;
-        if(plan.move_dresser || plan.trace || plan.memory){
-          const result=await ctx.commit((d,x,r)=>recordScene(ctx,plan,d,x,r));
+        if(plan.move_dresser || plan.trace || plan.memory || plan.itemChange || plan.surface){
+          let proof;
+          const result=await ctx.commit((d,x,r)=>recordScene(ctx,plan,d,x,r,proof={}));
           if(result.value?.error)return ctx.handoff(result.value.error,"scene");
           if(result.duplicate)return;
+          if(!proof || !verified(result.state,ctx,proof))return ctx.handoff("行動結果の保存を確認できません。再実行の前に記録を確認してください。","scene");
+          ctx.savedEffect=!!(proof.mark||proof.removed||proof.dresser||proof.item||"surface" in proof);
           snapshot=result.state;
         }
         if(plan.performed===true && plan.signals) {
@@ -246,7 +288,7 @@ async function execute(ctx) {
           await broadcast(ctx,snapshot,ctx.room,signals);
         }
       }
-      await ctx.reply(plan.reply || "どのように行動しますか？");
+      await ctx.reply(plan.reply || (ctx.savedEffect?"行動の結果を記録しました。":"どのように行動しますか？"));
       if (plan.allowed && plan.reply && !/[?？]|できない|できません/u.test(plan.reply)) await learn();
       return;
   }
@@ -268,7 +310,8 @@ export async function processRoomMessage(message, stateClient, config) {
     const direct = new RegExp("<@!?" + bot + ">").test(message.content);
     if (!direct && (!message.reference?.messageId || (await message.fetchReference().catch(() => null))?.author?.id !== bot)) return;
   }
-  const request = clean(message.content.replace(new RegExp("<@!?" + bot + ">", "g"), ""));
+  const original = (message.content.replace(new RegExp("<@!?" + bot + ">", "g"), "")).trim();
+  const request = clean(original);
   const explicit = /^(?:DMで(?:返答|返信|回答)?|DM[:：]|非公開で)[、,。:\s]*/iu;
   const scope = dm || explicit.test(request) ? "dm" : "room";
   const text = request.replace(explicit, "").trim();
@@ -286,16 +329,22 @@ export async function processRoomMessage(message, stateClient, config) {
     return message.reply("現在の部屋に参加できていません。サーバーで /status をご確認ください。");
   }
   return runRoomSerial(origin.id, async () => {
-    const state = await stateClient.read();
+    let state = await stateClient.read();
+    const subject=state.explorers?.find(x=>living(x,message.author.id)&&x.id===explorers[0].id&&x.locationId===origin.id);
+    if(subject && settings(state).gameMode!=="paused" && !/^(外見|見た目|容姿)[:：]/u.test(text)){
+      try { state=await reviewOnce(stateClient,guild,subject,state,config,characterChannel); }
+      catch { await recordRuntimeError("外見欄の取得",new Error("本人の設定を取得できません。"),{explorerId:subject.id}); }
+    }
     const room = findRoomForThread(state, channel.id);
     const explorer = state.explorers?.find((x) => living(x, message.author.id) && x.id === explorers[0].id);
     if (!room || room.id !== origin.id || !explorer || explorer.locationId !== room.id) return message.reply("現在地が変わりました。/status を確認してください。");
     if (state.botReceipts?.some((x) => x.actionId === message.id)) return;
     const ctx = makeContext(message, guild, channel, state, room, explorer, text, scope, stateClient, config);
+    ctx.original=original.replace(explicit,"").trim();
     try {
       const privateAnswer = dm && (/^購入を確定 [a-f0-9]{8}$/u.test(text) ||
         (currentQuote(ctx)?.codeWord && /^(?:購入を確定|キャンセル|取消|取り消し)[。！!]?$/u.test(text)));
-      if(!privateAnswer && await storageMessage(ctx, message.content, dm)) return;
+      if(!privateAnswer && (dm || !noteIntent(text)) && await storageMessage(ctx, message.content, dm)) return;
     } catch (error) {
       await recordRuntimeError("Storage DM", new Error("貯蓄DMを送信・処理できませんでした。"), { messageId: message.id });
       return message.reply({ content: "貯蓄の操作はBotとのDMで行います。DMの受信設定を確認し、改めてBotにDMしてください。", allowedMentions: mutedMentions });

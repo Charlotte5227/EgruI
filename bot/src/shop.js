@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { trackLook } from "./appearance.js";
 import { askAI } from "./ai.js";
 import { active, body, settings } from "./perception.js";
 import { applyEventDeath } from "./commands.js";
@@ -242,6 +243,7 @@ async function confirm(ctx, quote) {
       const offer = salesFor(actor).find((x) => x.code === quote.code && x.price === quote.price);
       if (!offer) return { changed: false, value: { error: "身体の状態か買取額が変わりました。もう一度見積もりを取ってください。" } };
       actor.missingParts = [...new Set([...(actor.missingParts || []), ...offer.parts])];
+      trackLook(actor,draft.items,"身体の売却");
       actor.money = Number(actor.money || 0) + offer.price;
       actor.updatedAt = now();
       remember(keeper,actor,"取引",offer.label+"を買い取った。");

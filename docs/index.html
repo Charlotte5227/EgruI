@@ -283,6 +283,25 @@ const loreTabs={keepers:['店員','memories','人格・記憶','persona'],rooms:
 const sensesLabels={sight:'視覚',sound:'聴覚',smell:'嗅覚',touch:'振動・触覚'};
 const memoryTypes=['面識','印象','出来事','約束','恩義','信頼','不信','取引','返礼'];
 const loreName=x=>[x.name||'未設定',x.code||x.id.slice(-7)].join(' ・ ');
+function displayLook(x){
+  const missing=(x.missingParts||[]).filter(p=>/^(?:両|左|右)?(?:眼|目|耳|腕|足|手|脚|髪|鼻|口|指|手の.{1,4}指|足の.{1,4}指)$/u.test(p));
+  const worn=data.items.filter(i=>i.ownerId===x.id&&i.wornBy===x.id&&(!i.location||i.location==='explorer')&&!i.archived&&!i.voided);
+  return [x.appearance,x.visibleChange,...worn.map(i=>i.name+'を着用'),missing.length?missing.join('・')+'を欠く':''].filter(Boolean).join('、');
+}
+function rememberLook(x,reason){
+  const text=displayLook(x),history=x.appearanceHistory||[];
+  if(history[0]?.text!==text&&(text||history.length))x.appearanceHistory=[{at:time(),text,reason},...history].slice(0,16);
+}
+function appearancePanel(x){
+  const history=x.appearanceHistory||[];
+  const source=x.appearanceOrigin||(x.appearance?'以前の設定':x.appearanceReviewedAt?'設定確認済み':'設定未確認');
+  return '<section style="margin:16px 0"><span class="badge green">現在の外見</span><p>'+esc(displayLook(x)||'未設定')+'</p><div class="muted">基本外見の出典　'+esc(source)+'</div>'+
+    '<details style="margin-top:12px"><summary style="cursor:pointer">外見の変化履歴　'+history.length+'件</summary>'+
+    history.map(h=>'<p><small>'+esc(new Date(h.at).toLocaleString('ja-JP',{timeZone:'Asia/Tokyo'}))+'　'+esc(h.reason)+'</small><br>'+esc(h.text||'特徴なし')+'</p>').join('')+'</details></section>';
+}
+function loreJump(kind,x,label){
+  return '<button type="button" class="btn small" style="margin-top:6px" data-lore-jump="'+kind+'" data-id="'+esc(x.id)+'">'+esc(label)+'</button>';
+}
 function lorePage(){
   const [title,prop,caption,profile]=loreTabs[loreKind];
   const list=data[loreKind].filter(x=>!x.voided&&!x.archived);
@@ -296,7 +315,9 @@ function lorePage(){
   const intro=loreKind==='keepers'?'恩義と信頼は特別な値引きの判断に使われます。返礼済みの恩義は再利用できません。':'外見や痕跡は探索者に伝わります。秘密や運営用の情報は書かないでください。';
   return top+'<div class="card lore"><label><span class="field-label">'+title+'を選択</span><select id="lorePick">'+options+'</select></label>'+
     '<p class="footnote">'+intro+'</p>'+
-    (profile?'<form data-lore-form="profile">'+area(profile==='persona'?'性格・口調・接客姿勢':'公開する外見','text',owner[profile]||'',true,profile==='persona'?'未記入ならBotが補います':'例　古びた赤い外套を着ている')+
+    (profile==='appearance'?appearancePanel(owner):'')+
+    (profile?'<form data-lore-form="profile">'+area(profile==='persona'?'性格・口調・接客姿勢':'基本外見（公開・160字まで）','text',owner[profile]||'',true,profile==='persona'?'未記入ならBotが補います':'例　古びた赤い外套を着ている')+
+    (profile==='appearance'?area('現在の変化（公開・120字まで）','visibleChange',owner.visibleChange||'',true,'例　袖に泥が付いている。着用品と欠損は自動で反映します。'):'')+
     '<button class="btn small" type="submit">設定を保存</button></form>':'')+
     '<div class="card-head"><h2>'+caption+'　<span class="badge">'+rows.length+'件</span></h2><button data-lore="add" class="btn small primary">＋ 追加</button></div><div id="loreForm"></div>'+
     '<div class="lore-records">'+
@@ -326,7 +347,17 @@ async function saveLore(mode,values){
   const [title,prop,,profile]=loreTabs[loreKind],owner=data[loreKind].find(x=>x.id===loreId);
   const copy=structuredClone(owner),rows=copy[prop]||[];
   const before=data.audit.slice();
-  if(mode==='profile')copy[profile]=values.text.trim().slice(0,profile==='appearance'?80:280);
+  if(mode==='profile'){
+    const text=values.text.trim();
+    if(profile==='appearance'){
+      if(text.length>160||values.visibleChange.trim().length>120)return alert('基本外見は160字、現在の変化は120字までです。');
+      if(text!==(owner.appearance||'')||!owner.appearanceOrigin){
+        copy.appearanceOrigin='運営設定';copy.appearanceReviewedAt=time();
+      }
+      copy.appearance=text;copy.visibleChange=values.visibleChange.trim();
+      rememberLook(copy,'運営による外見の編集');
+    }else copy[profile]=text.slice(0,280);
+  }
   else if(!values){
     if(!window.confirm('この記録を削除しますか？'))return;
     rows.splice(Number(mode),1);
@@ -336,7 +367,7 @@ async function saveLore(mode,values){
     if(prop==='contacts'&&rows.some((r,j)=>j!==i&&r.person===values.person))return alert('既存の呼び名を編集してください。');
     if(old?.spent&&(old.kind!==values.kind||old.person!==values.person))return alert('返礼済みの恩義は相手や種類を変更できません。');
     if(i<0&&rows.length>=({contacts:100,memories:80,traces:48})[prop])return alert('古い記録を整理してください。');
-    const entry={...old,...values,id:old?.id||id(),at:time(),text:values.text.trim().slice(0,prop==='contacts'?32:120)};
+    const entry={...old,...values,id:old?.id||id(),at:time(),text:values.text.trim().slice(0,prop==='contacts'?32:prop==='traces'?240:120)};
     if(i<0)rows.unshift(entry);else rows[i]=entry;
   }
   copy[prop]=rows;
@@ -359,6 +390,8 @@ document.addEventListener('submit',e=>{
 });
 document.addEventListener('change',e=>{if(e.target.id==='lorePick'){loreId=e.target.value;render()}});
 document.addEventListener('click',async e=>{
+  const jump=e.target.closest('[data-lore-jump]');
+  if(jump&&!loreBusy){page='lore';loreKind=jump.dataset.loreJump;loreId=jump.dataset.id;query='';render();return}
   const b=e.target.closest('[data-tab-lore],[data-lore]');if(!b||loreBusy)return;
   const a=b.dataset.lore;
   if(b.dataset.tabLore){loreKind=b.dataset.tabLore;loreId='';render()}
@@ -452,8 +485,8 @@ function render(){
 function dashboard(){let active=data.explorers.filter(x=>!x.archived&&x.status==='探索中'),needs=data.explorers.filter(x=>!x.archived&&(!x.locationId||!x.status)),recent=data.audit.slice(0,6);return heading('ダッシュボード','共有ダンジョンと探索記録の現在地',btn('バックアップ','export-data')+btn('読み込む','import-data')+btn('＋ 探索者を登録','add-explorer','primary')+btn('＋ 部屋を登録','add-room'))+
 usageLink()+'<div class="grid stats"><div class="card"><div class="stat-label">探索中の探索者</div><div class="stat-num">'+active.length+'</div><div class="stat-note">全探索者 '+data.explorers.length+' 名</div></div><div class="card"><div class="stat-label">登録済みの部屋</div><div class="stat-num">'+data.rooms.filter(x=>!x.voided).length+'</div><div class="stat-note">共有ダンジョン</div></div><div class="card"><div class="stat-label">記録中のアイテム</div><div class="stat-num">'+data.items.filter(x=>!x.voided).length+'</div><div class="stat-note">所持・残留を含む</div></div><div class="card"><div class="stat-label">要確認</div><div class="stat-num">'+needs.length+'</div><div class="stat-note">位置または状態が未設定</div></div></div><div class="grid dash-grid"><section class="card"><div class="card-head"><h2>探索中の探索者</h2><button class="link" data-page="explorers">一覧を見る</button></div>'+(active.length?'<div class="table-wrap"><table><thead><tr><th>名前</th><th>現在位置</th><th>所持金</th><th>通過扉</th></tr></thead><tbody>'+active.slice(0,8).map(x=>'<tr><td class="name">'+esc(x.name)+'</td><td>'+esc(getName('room',x.locationId))+'</td><td>'+fmt(x.money)+'</td><td>'+esc(x.passedDoors??0)+' 枚</td></tr>').join('')+'</tbody></table></div>':empty('探索者の記録はまだありません','登録するとここに表示されます。'))+'</section><section class="card"><div class="card-head"><h2>最近の更新</h2><button class="link" data-page="history">履歴を見る</button></div>'+(recent.length?'<div class="quick-list">'+recent.map(x=>'<div class="quick-item"><div><strong>'+esc(x.label)+'</strong><small>'+esc(x.action)+' · '+new Date(x.at).toLocaleString('ja-JP')+'</small></div>'+statusBadge(x.type)+'</div>').join('')+'</div>':empty('更新履歴はありません','記録を保存すると履歴に残ります。'))+'</section></div><p class="footnote">サイトは記録の閲覧・編集を行い、扉の開放やゲーム進行はDiscord Bot側で処理します。</p>'}
 function searchbar(extra){return '<div class="searchbar"><input class="field" data-search placeholder="名前・メモを検索" value="'+esc(query)+'"><span class="toolbar-note">'+extra+'</span></div>'}
-function explorers(){let list=data.explorers.filter(x=>!x.archived&&(!query||JSON.stringify(x).toLowerCase().includes(query.toLowerCase())));return heading('探索者','状態・所持金・身体状態・訪問記録を管理',btn('＋ 探索者を登録','add-explorer','primary'))+searchbar(list.length+' 件')+(list.length?'<div class="table-wrap"><table><thead><tr><th>名前 / 人物設定</th><th>状態</th><th>現在位置</th><th>所持金</th><th>通過扉</th><th>操作</th></tr></thead><tbody>'+list.map(x=>'<tr><td><div class="name">'+esc(x.name)+'</div><div class="muted" title="'+esc(x.personality||'')+'">'+esc(x.personality||'人物設定なし')+'</div></td><td>'+statusBadge(x.status)+'</td><td>'+esc(getName('room',x.locationId))+'</td><td>'+fmt(x.money)+'</td><td>'+esc(x.passedDoors??0)+' 枚</td><td><div class="row-actions"><button class="btn small" data-edit="explorer" data-id="'+x.id+'">編集</button></div></td></tr>').join('')+'</tbody></table></div>':empty('該当する探索者はいません','検索語を変えるか、新しい探索者を登録してください。'))}
-function rooms(){let list=data.rooms.filter(x=>!x.voided&&!x.archived&&(!query||JSON.stringify(x).toLowerCase().includes(query.toLowerCase())));return heading('ダンジョン','生成された部屋と扉の状態を確認',data.rooms.some(r=>r.isInitial&&!r.voided&&!r.archived)?'':btn('＋ 入口を登録','add-room','primary'))+searchbar(list.length+' 部屋')+'<div class="banner">最初の入口部屋は運営が登録します。扉先の部屋はDiscordで探索者が扉を開いた瞬間に生成されます。深度が5の倍数なら帰還を選べます。帰還すると入口へ戻ります。</div>'+(list.length?'<div class="grid cards3">'+list.map(r=>'<article class="card room-card"><div class="card-head"><div><h3>'+esc(r.name||'部屋 '+r.depth+'-'+(r.code||''))+'</h3><div class="room-meta">深度 '+esc(r.depth||'—')+' · '+esc(r.code||'識別情報なし')+'</div></div>'+btn('編集','edit-room:'+r.id,'small')+'</div><div class="room-meta">生成者：'+esc(getName('explorer',r.creatorId))+'　訪問者：'+esc((r.visitorIds||[]).map(id=>getName('explorer',id)).filter(x=>x!=='—').join('、')||'—')+'</div><div class="doors">'+[0,1,2].map(i=>{let d=(r.doors||[])[i]||{};return '<div class="door"><strong>扉 '+(i+1)+' · '+esc(d.status||'未設定')+'</strong><span>'+esc(d.destinationId?getName('room',d.destinationId):d.warpTo?'ワープ先 '+d.warpTo:'未開封')+'</span></div>'}).join('')+'</div></article>').join('')+'</div>':empty('部屋の記録はまだありません','最初の入口部屋を登録すると、扉を開いた時に部屋が作られます。'))}
+function explorers(){let list=data.explorers.filter(x=>!x.archived&&(!query||JSON.stringify(x).toLowerCase().includes(query.toLowerCase())));return heading('探索者','状態・所持金・身体状態・訪問記録を管理',btn('＋ 探索者を登録','add-explorer','primary'))+searchbar(list.length+' 件')+(list.length?'<div class="table-wrap"><table><thead><tr><th>名前 / 人物設定</th><th>状態</th><th>現在位置</th><th>所持金</th><th>通過扉</th><th>操作</th></tr></thead><tbody>'+list.map(x=>'<tr><td><div class="name">'+esc(x.name)+'</div><div class="muted" title="'+esc(x.personality||'')+'">'+esc(x.personality||'人物設定なし')+'</div><div class="muted">'+esc(displayLook(x)||'外見未設定')+'</div>'+loreJump('explorers',x,'外見・履歴')+'</td><td>'+statusBadge(x.status)+'</td><td>'+esc(getName('room',x.locationId))+'</td><td>'+fmt(x.money)+'</td><td>'+esc(x.passedDoors??0)+' 枚</td><td><div class="row-actions"><button class="btn small" data-edit="explorer" data-id="'+x.id+'">編集</button></div></td></tr>').join('')+'</tbody></table></div>':empty('該当する探索者はいません','検索語を変えるか、新しい探索者を登録してください。'))}
+function rooms(){let list=data.rooms.filter(x=>!x.voided&&!x.archived&&(!query||JSON.stringify(x).toLowerCase().includes(query.toLowerCase())));return heading('ダンジョン','生成された部屋と扉の状態を確認',data.rooms.some(r=>r.isInitial&&!r.voided&&!r.archived)?'':btn('＋ 入口を登録','add-room','primary'))+searchbar(list.length+' 部屋')+'<div class="banner">最初の入口部屋は運営が登録します。扉先の部屋はDiscordで探索者が扉を開いた瞬間に生成されます。深度が5の倍数なら帰還を選べます。帰還すると入口へ戻ります。</div>'+(list.length?'<div class="grid cards3">'+list.map(r=>'<article class="card room-card"><div class="card-head"><div><h3>'+esc(r.name||'部屋 '+r.depth+'-'+(r.code||''))+'</h3><div class="room-meta">深度 '+esc(r.depth||'—')+' · '+esc(r.code||'識別情報なし')+'</div></div>'+btn('編集','edit-room:'+r.id,'small')+'</div><div class="room-meta">生成者：'+esc(getName('explorer',r.creatorId))+'　訪問者：'+esc((r.visitorIds||[]).map(id=>getName('explorer',id)).filter(x=>x!=='—').join('、')||'—')+'</div>'+loreJump('rooms',r,'痕跡 '+(r.traces||[]).length+' 件')+'<div class="doors">'+[0,1,2].map(i=>{let d=(r.doors||[])[i]||{};return '<div class="door"><strong>扉 '+(i+1)+' · '+esc(d.status||'未設定')+'</strong><span>'+esc(d.destinationId?getName('room',d.destinationId):d.warpTo?'ワープ先 '+d.warpTo:'未開封')+'</span></div>'}).join('')+'</div></article>').join('')+'</div>':empty('部屋の記録はまだありません','最初の入口部屋を登録すると、扉を開いた時に部屋が作られます。'))}
 
 let itemRank='',itemPlace='';
 const searchKey = s => String(s??'').normalize('NFKC').toLocaleLowerCase('ja');
@@ -856,7 +889,7 @@ $('#safeForm').addEventListener('submit',async e=>{
 });
 $('#safeDialog').addEventListener('cancel',e=>{if($('#safeForm').querySelector('[data-close]').disabled)e.preventDefault()});
 
-function itemRows(list){return (list.length?'<div class="table-wrap"><table><thead><tr><th>名称</th><th>ランク</th><th>価格</th><th>所在</th><th>所持者</th><th>操作</th></tr></thead><tbody>'+list.map(x=>'<tr><td class="name">'+esc(x.name)+'</td><td>'+statusBadge(x.rank||'未設定')+'</td><td>'+((x.price===''||x.price==null)?'未確定':fmt(x.price))+'</td><td>'+esc(itemLocation(x))+'</td><td>'+esc(getName('explorer',x.ownerId))+'</td><td>'+storageItemAction(x)+'<button class="btn small" data-edit="item" data-id="'+x.id+'">編集</button></td></tr>').join('')+'</tbody></table></div>':empty('該当するアイテムはありません','検索条件を変えるか、条件をクリアしてください。'))}
+function itemRows(list){return (list.length?'<div class="table-wrap"><table><thead><tr><th>名称</th><th>ランク</th><th>価格</th><th>所在</th><th>所持者</th><th>操作</th></tr></thead><tbody>'+list.map(x=>'<tr><td class="name">'+esc(x.name)+(x.wornBy&&x.wornBy===x.ownerId?' <span class="badge green">着用中</span>':'')+(x.conditionNote?'<div class="muted">'+esc(x.conditionNote)+'</div>':'')+'</td><td>'+statusBadge(x.rank||'未設定')+'</td><td>'+((x.price===''||x.price==null)?'未確定':fmt(x.price))+'</td><td>'+esc(itemLocation(x))+'</td><td>'+esc(getName('explorer',x.ownerId))+'</td><td>'+storageItemAction(x)+'<button class="btn small" data-edit="item" data-id="'+x.id+'">編集</button></td></tr>').join('')+'</tbody></table></div>':empty('該当するアイテムはありません','検索条件を変えるか、条件をクリアしてください。'))}
 function items(){const list=filteredItems();return heading('アイテム','スペースで区切ると複数の条件で検索できます。',btn('＋ アイテムを登録','add-item','primary'))+itemSearch(list.length)+'<div class="split"><section id="itemResults">'+itemRows(list)+'</section><section class="card"><div class="card-head"><h2>ランク価格の参照</h2></div><div class="table-wrap"><table class="ref-table"><thead><tr><th>ランク</th><th>参考範囲（万円）</th></tr></thead><tbody>'+RANKS.map(x=>'<tr><td>'+x+'</td><td>'+RANK_RANGE[x]+'</td></tr>').join('')+'</tbody></table></div><p class="footnote">提案段階では名称・レアリティ・効果だけを決めます。初回購入時に店員AIが範囲内の価格を決め、成立時に確定価格を記録します。</p></section></div>'}
 function itemLocation(x){let keeper=data.keepers.find(k=>k.id===x.shopKeeperId);return x.location==='saving'?'設置中：'+getName('room',x.roomId):x.location==='room'?'部屋：'+getName('room',x.roomId):x.location==='explorer'?'探索者の所持':x.location==='shop'?'売買所：'+getName('room',x.roomId)+(keeper?' / '+keeper.name:'') :x.location==='catalog'?'採用済みアイテム':'未設定'}
 function economy(){let savings=data.savings.filter(x=>!x.voided&&!x.archived&&(!query||matchesWords(query,[x.name,x.kind,getName('room',x.roomId),getName('explorer',x.placedBy),x.status,x.notes,x.id]))),keepers=data.keepers.filter(x=>!x.voided&&!x.archived&&(!query||JSON.stringify(x).toLowerCase().includes(query.toLowerCase())));return heading('売買・貯蓄','店員の収支、取引、貯蓄と残留物を管理','<button class="btn primary" data-store="place">＋ 貯蓄を設置</button>'+btn('手動で記録','add-saving')+btn('＋ 店員','add-keeper'))+searchbar((savings.length+keepers.length)+' 件')+'<div class="grid dash-grid"><section class="card"><div class="card-head"><h2>貯蓄・残留物</h2><button class="link" data-store="place">設置</button></div>'+(savings.length?'<div class="quick-list">'+savings.map(x=>'<div class="quick-item saving-row"><div><strong>'+esc(x.name||x.kind)+' · '+esc(x.status||'未設定')+(installed(x)?' <span class="badge green">連携中</span>':'')+'</strong><small>'+esc(getName('room',x.roomId))+' · 設置者 '+esc(getName('explorer',x.placedBy))+' · '+fmt(x.amount)+(installed(x)?' · 品 '+esc(String(x.itemId).slice(-6)):'')+'</small></div><div class="safe-actions">'+storageActions(x)+'<button class="btn small" data-edit="saving" data-id="'+x.id+'">編集</button></div></div>').join('')+'</div>':empty('貯蓄の記録はありません','貯金箱・タンス・金庫・残留物を記録できます。'))+'</section><section class="card"><div class="card-head"><h2>店員</h2><button class="link" data-action="add-keeper">追加</button></div>'+(keepers.length?'<div class="quick-list">'+keepers.map(x=>'<div class="quick-item"><div><strong>'+esc(x.name)+'</strong><small>'+esc(getName('room',x.roomId))+' · 所持金 '+fmt(x.money)+'</small></div><button class="btn small" data-edit="keeper" data-id="'+x.id+'">編集</button></div>').join('')+'</div>':empty('店員の記録はありません','部屋ごとの店員と所持金を記録できます。'))+'</section></div><section class="card" style="margin-top:18px"><div class="card-head"><h2>身体部位の買取価格（参照・万円）</h2></div><div class="table-wrap"><table class="ref-table"><thead><tr><th>部位</th><th>価格</th></tr></thead><tbody>'+BUYBACK.map(x=>'<tr><td>'+x[0]+'</td><td>'+x[1]+'</td></tr>').join('')+'</tbody></table></div><p class="footnote">両目・両耳・両肺の一括価格は同時売却時のみ。腕・足の一括価格は指がすべて揃っている場合のみ。欠損部位は対象外です。店員の所持金は参考表示のみで、取引は自動確定しません。</p></section><section class="card" style="margin-top:18px"><div class="card-head"><h2>取引・イベント履歴</h2><button class="link" data-action="add-event">出来事を記録</button></div>'+eventPreview()+'</section>'}
@@ -928,7 +961,19 @@ document.addEventListener('submit',async e=>{
     if(key)x.id=key;
     checkLinkedEdit(kind,key,x);
     if(kind==='event')x.at=time();
-    if(kind==='explorer')saveHabits(data.explorers.find(a=>a.id===key),x);
+    if(kind==='explorer'){
+      const old=data.explorers.find(a=>a.id===key);
+      saveHabits(old,x);
+      const known=Array.from(f.querySelectorAll('[name=missingParts]'),el=>el.value);
+      x.missingParts=[...(x.missingParts||[]),...(old?.missingParts||[]).filter(p=>!known.includes(p))];
+      if(old){
+        const revised={...old,...x};
+        if(displayLook(old)!==displayLook(revised)){
+          rememberLook(revised,'運営による身体状態の編集');
+          x.appearanceHistory=revised.appearanceHistory;
+        }
+      }
+    }
     if(kind==='saving'){
       const code=x.newSafeCode;
       delete x.newSafeCode;

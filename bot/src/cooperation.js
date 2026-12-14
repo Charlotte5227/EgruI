@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { setBase, trackLook } from "./appearance.js";
 import { present, localKeeper, remember, sensesOf, short } from "./story.js";
 import { body } from "./perception.js";
 
@@ -42,9 +43,9 @@ export async function social(ctx,move) {
   const {state:s,room,explorer:x,text}=ctx;
   if (ctx.scope!=="room") return false;
   const answer=async t=>{await ctx.reply(t);return true};
-  const appearance=text.match(/^外見[：:]\s*(.{1,80})$/u);
+  const appearance=text.match(/^(?:外見|見た目|容姿)[：:]\s*(.{1,160})$/u);
   if(appearance){
-    const r=await ctx.commit((d,a)=>{a.appearance=short(appearance[1],80);return {changed:true,value:{}}});
+    const r=await ctx.commit((d,a)=>{setBase(a,appearance[1],"本人指定");trackLook(a,d.items,"本人が基本外見を変更");return {changed:true,value:{}}});
     return answer(r.value.error||"周囲に見える外見を記録しました。能力や持ち物は変わりません。");
   }
   const alias=text.match(/^(筆談で|声で)?[「『]?([^「」『』\n]{1,32}?)[」』]?と名乗(?:る|ります)[。!]?$/u);

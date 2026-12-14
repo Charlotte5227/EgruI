@@ -387,6 +387,109 @@ test("unsafe personal channel: no public fallback, status recovers via private f
   assert.doesNotMatch(f.rooms.join(" "), /古い石壁/);
 });
 
+const noteAction="2-1-1-2-1-1の順番でこの部屋に到着 サラヴァ と書いた紙をちぎって目につきそうな所に置いておく";
+const performed=fields=>({action:"chat",allowed:true,performed:true,reply:"紙を置いた。",...fields});
+
+test("a torn note retains the route and signature, even if AI summarizes it or forgets trace",async t=>{
+  const f=await writer(t), narrate=f.respond;
+  for(const trace of [undefined,{sense:"sight",text:"案内の紙"}]){
+    f.respond=()=>performed({trace});
+    await f.say(noteAction);
+    const [mark]=f.state.rooms[0].traces;
+    assert.match(mark.text,/2-1-1-2-1-1の順番でこの部屋に到着 サラヴァ/);
+    assert.equal(mark.person,f.actor.id);
+    assert.equal(f.state.rooms[0].traces.length,1);
+    assert.equal(f.state.items.find(i=>i.name==="ノート").ownerId,f.actor.id);
+  }
+  f.respond=narrate;
+  await f.register("22");
+  assert.match(f.prompts.at(-1).room.traces[0][1],/サラヴァ/);
+  f.respond=()=>performed({reply:"紙を片づけた。",trace:{sense:"sight",text:"",replace:f.state.rooms[0].traces[0].text}});
+  await f.say("その紙片を片づける");
+  assert.deepEqual(f.state.rooms[0].traces,[]);
+});
+
+test("a failed write, missing paper or uncertain verdict never gets a success reply",async t=>{
+  const f=await writer(t),transact=f.db.transact;
+  f.respond=()=>performed({});
+  f.db.transact=async(id,fn)=>{
+    const r=await transact(id,fn);
+    delete r.state.rooms[0].traces;
+    return r;
+  };
+  await f.say(noteAction);
+  assert.equal(f.state.botHandoffs[0].kind,"scene");
+  f.db.transact=transact;
+  delete f.state.rooms[0].traces;
+  f.state.items=f.state.items.filter(i=>i.name!=="ノート");
+  await f.say(noteAction);
+  f.respond=()=>performed({performed:false});
+  await f.say(noteAction);
+  assert.equal(f.state.rooms[0].traces,undefined);
+  assert.equal(f.rooms.filter(s=>s==="紙を置いた。").length,0);
+  assert.equal(f.rooms.filter(s=>s.includes("運営に確認")).length,3);
+});
+
+test("a generated look yields once to an owner-authored profile, not other people or private notes",async t=>{
+  const f=fixture(t);
+  f.respond=()=>({reply:"案内",initialAppearance:"灰色の服"});
+  await f.register("21");
+  const x=f.state.explorers[0];
+  assert.equal(x.appearance,"灰色の服");
+  let reads=0;
+  f.channels.get(x.privateChannelId).messages={fetch:async()=>{
+    reads++;
+    return new Map([["1",{author:{id:"23"},content:"外見：別人"}],
+      ["2",{author:{id:"21"},content:"外見：赤い外套\n秘密：赤い鍵"}]]);
+  }};
+  await f.act("21","entry","見回す");
+  await f.act("21","entry","見回す");
+  assert.equal(reads,1);
+  assert.equal(f.state.explorers[0].appearance,"赤い外套");
+  assert.equal(f.state.explorers[0].appearanceHistory.length,2);
+  assert.doesNotMatch(JSON.stringify(f.prompts),/赤い鍵|別人/);
+  await f.act("21","entry","外見：黒髪");
+  await f.act("21","entry","見回す");
+  assert.equal(f.state.explorers[0].appearance,"黒髪");
+  assert.equal(reads,1);
+});
+
+test("wear, appearance and drop update the same actor, item and room",async t=>{
+  const f=await writer(t),narrate=f.respond;
+  f.actor.personality="性格：慎重\n【容姿】黒い髪";
+  f.state.items.push({id:"hat",ownerId:f.actor.id,name:"帽子",location:"explorer"});
+  f.respond=()=>performed({itemChange:{name:"帽子",op:"wear"},reply:"かぶった。"});
+  await f.say("帽子をかぶる");
+  assert.equal(f.state.items.find(x=>x.id==="hat").wornBy,f.actor.id);
+  f.respond=()=>performed({surface:{text:"袖が濡れている"},reply:"袖を濡らした。"});
+  await f.say("袖を濡らす");
+  f.respond=narrate;
+  await f.register("22");
+  assert.match(f.prompts.at(-1).room.others[0],/黒い髪.*袖が濡れている.*帽子.*口/);
+  f.respond=()=>performed({itemChange:{name:"帽子",op:"drop"},reply:"置いた。"});
+  await f.say("帽子を床に置く");
+  const hat=f.state.items.find(x=>x.id==="hat");
+  assert.equal(hat.roomId,"start");
+  assert.equal(hat.wornBy,undefined);
+  assert.doesNotMatch(f.state.explorers.find(x=>x.id===f.actor.id).appearanceHistory[0].text,/帽子/);
+});
+
+test("self inspection uses current body privately and lets AI interpret indirect requests",async t=>{
+  const f=await writer(t);
+  f.actor.bodyNotes="指が曲げにくい";
+  f.respond=()=>({action:"self",allowed:true,reply:"扉がある。",surface:{text:"誤変更"}});
+  const before=f.guides().length, count=f.prompts.length;
+  for(const text of ["自分の身体を確認する","いま俺に何が残ってるんだっけ"]){
+    await f.say(text);
+    assert.match(f.personal.at(-1).payload.content,/欠損部位　口/);
+    assert.match(f.personal.at(-1).payload.content,/指が曲げにくい/);
+    assert.doesNotMatch(f.rooms.at(-1),/扉|口|指が曲げにくい/);
+    assert.equal(f.state.explorers[0].visibleChange,undefined);
+  }
+  assert.equal(f.prompts.length,count+1);
+  assert.equal(f.guides().length,before);
+});
+
 async function writer(t) {
   const f = fixture(t);
   await f.register("21");
