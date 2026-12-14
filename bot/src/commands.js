@@ -11,6 +11,7 @@ import { backfillRoomCodes, ensureUniqueRoomCode, generateRoomCode } from "./roo
 import { describeRoom, characterChannel } from "./perception.js";
 import { exportConversation, logScopes, logTurn, selectConversation } from "./conversation-log.js";
 import { readRuntimeErrors, recordRuntimeError } from "./runtime-log.js";
+import { memoCommand, recall } from "./memory.js";
 
 const ephemeral = { flags: MessageFlags.Ephemeral };
 const now = () => new Date().toISOString();
@@ -71,6 +72,8 @@ export const commands = [
     .addSubcommand((s) => s.setName("list").setDescription("自分に紐づく探索者の記録を確認します")),
   new SlashCommandBuilder().setName("status").setDescription("現在の探索者の状態を確認します"),
   new SlashCommandBuilder().setName("look").setDescription("自分が今いる部屋を、自分だけに描写します"),
+  new SlashCommandBuilder().setName("memo").setDescription("探索者の行動方針を記憶します。空欄で一覧と操作方法を確認")
+    .addStringOption((o) => o.setName("内容").setDescription("例　店員とは筆談する ／ 停止 1 ／ 再開 1 ／ 編集 1 身振りで伝える ／ 削除 1").setMaxLength(200)),
   new SlashCommandBuilder().setName("handoff").setDescription("運営へ相談を送ります")
     .addStringOption((o) => o.setName("reason").setDescription("相談したい行動や状況").setRequired(true).setMaxLength(800)),
   new SlashCommandBuilder().setName("operator").setDescription("運営メニューを開きます"),
@@ -329,7 +332,7 @@ function prepareEntrance(draft, room, actorId, missingOnly = false) {
 }
 
 export async function introduce(i, stateClient, config, explorerId, roomId, user, options = {}) {
-  return describeRoom({ guild: i.guild, user, roomId, explorerId, id: i.id, stateClient, config, ...options,
+  return describeRoom({ guild: i.guild, user, roomId, explorerId, id: i.id, stateClient, config, recall, ...options,
     handoff: (error, basic) => addHandoff({ id: i.id, user, client: i.client, scope: options.scope === "dm" ? "dm" : "personal" },
       stateClient, config, { kind: "narration", explorerId, roomId,
         caseSummary: basic ? "AIの個別描写を作成できず、記録に基づく簡易案内を送りました。" : "個別の部屋案内を届けられませんでした。", uncertainPoint: error }) });
@@ -725,6 +728,10 @@ export async function moveByText(i, plan) {
 }
 
 export async function handleCommand(i, stateClient, config) {
+  if (i.commandName === "memo") {
+    await i.deferReply(ephemeral);
+    return memoCommand(i, stateClient, config);
+  }
   if (i.commandName === "operator" && !i.operatorAction) {
     const state = await stateClient.read();
     if (!isOperator(i, state, config.operatorRoleIds)) return i.reply({ content: "運営ロール専用です。", ...ephemeral });

@@ -13,7 +13,7 @@ export function body(state, explorer) {
     missingParts: [...lost], bodyNotes: explorer.bodyNotes || "",
     blind: lost.has("両目") || lost.has("両眼") || lost.has("目") || (lost.has("左目") && lost.has("右目")),
     mute: lost.has("口"), deaf: lost.has("両耳") || (lost.has("左耳") && lost.has("右耳")),
-    carried: (state.items || []).filter((x) => active(x) && x.ownerId === explorer.id).map(itemInfo),
+    carried: (state.items || []).filter((x) => active(x) && x.ownerId === explorer.id && (!x.location || x.location === "explorer")).map(itemInfo),
   };
 }
 
@@ -98,12 +98,14 @@ async function sendGuide(options, deadline, retry = true) {
   const info = body(state, explorer);
   const view = roomView(state, room);
   const context = { guild, explorer, room, id, scope };
+  const habits = options.recall ? (await options.recall({ ...context, user, state, scope: scope === "dm" ? "dm" : "room" })).habits : [];
   let reply, issue;
   try {
     if (!rulebookStatus().loaded) throw new Error("ルールブック未読込");
     const raw = await askAI({ config, task: "progress", role: "progress", operatorSettings: settings(state), timeoutMs: Math.max(1, deadline - Date.now()),
       input: senses + "\n探索者本人の現在の知覚だけを短い二人称の文章で描写。基本文は欠損がない場合の背景。currentDescriptionがあればそちらを最新の背景とする。追加物、床の品、金庫、扉の番号・価格（万円）と状態、店員・取扱商品・判明済みの値段を、認識できる範囲だけ伝える。空欄は未提示。初回の出来事は今回だけ。物の追加や取引・行動の実行は不可。JSONのみ {\"reply\":\"描写\",\"needs_operator\":false,\"uncertainty\":\"\"}\n" +
-        JSON.stringify({ body: info, room: perceivedView(view, info), event }) });
+        "habitsは現在使える習慣の参考。身体状態や道具の効果を超える知覚は認めない。習慣自体を読み上げない。\n" +
+        JSON.stringify({ body: info, room: perceivedView(view, info), event, habits }) });
     const result = JSON.parse(raw.slice(raw.indexOf("{"), raw.lastIndexOf("}") + 1));
     if (result.needs_operator || typeof result.reply !== "string" || !result.reply.trim()) throw new Error(result.uncertainty || "個別描写を取得できません");
     reply = result.reply.trim();

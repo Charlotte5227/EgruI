@@ -57,7 +57,15 @@ function fixture(t) {
     deferReply: async () => {}, editReply: async () => {}, followUp: async (p) => followups.push(p),
   });
   const f = {
-    state, channels, personal, rooms, followups, prompts, invites, panel,
+    state, channels, personal, rooms, followups, prompts, invites, panel, guild, db, config,
+    memo: async (uid, input) => {
+      const i = interaction(uid, "memo");
+      i.options = { getString: () => input };
+      let reply;
+      i.editReply = async (p) => { reply = p.content || p; };
+      await handleCommand(i, db, config);
+      return reply;
+    },
     register: (uid) => handleModal(interaction(uid), db, config),
     status: (uid) => handleCommand(interaction(uid, "status"), db, config),
     act: (uid, thread, text) => processRoomMessage({
@@ -183,4 +191,129 @@ test("unsafe personal channel: no public fallback, status recovers via private f
   assert.equal(f.followups[0].flags, MessageFlags.Ephemeral);
   assert.match(f.followups[0].content, /古い石壁/);
   assert.doesNotMatch(f.rooms.join(" "), /古い石壁/);
+});
+
+async function writer(t) {
+  const f = fixture(t);
+  await f.register("21");
+  f.actor = f.state.explorers[0];
+  f.actor.missingParts = ["口"];
+  for (const name of ["ノート","鉛筆"]) f.state.items.push({ id: name, name, location: "explorer", ownerId: f.actor.id });
+  f.say = (text) => f.act("21", "entry", text);
+  return f;
+}
+
+test("paper reply resumes a pending left-arm estimate, automatic writing persists without authorizing a sale", async (t) => {
+  const f = await writer(t);
+  await f.say("（左腕を売ることにします）");
+  assert.match(f.rooms.at(-1), /筆談/);
+  await f.say("（紙に　書きます）");
+  assert.match(f.rooms.at(-1), /左腕.*1500万円/);
+  assert.equal(f.actor.money, 10);
+  assert.equal(f.state.explorers[0].actionMemories[0].kind, "writing");
+  await f.say("右腕を売る");
+  assert.match(f.rooms.at(-1), /右腕.*1500万円/);
+  await f.say("売却を確定");
+  assert.equal(f.state.explorers[0].money, 1510);
+  assert.ok(!f.state.explorers[0].missingParts.includes("左腕"));
+});
+
+test("hiragana writing and a follow-up use the same method, and losing the pencil stops it", async (t) => {
+  const f = await writer(t);
+  for (const text of ["（紙に左腕を売る、とかく）","（紙にこうかく。左腕を売ります）"]) {
+    await f.say(text);
+    assert.match(f.rooms.at(-1), /左腕.*1500万円/);
+  }
+  f.respond = () => ({ action: "bargain", allowed: true, price: 10 });
+  await f.say("もう少し高くならない？");
+  assert.equal(f.prompts.at(-1).communication, "紙やノートに書いて筆談する");
+  assert.doesNotMatch(f.rooms.at(-1), /口がなく/);
+  f.state.items = f.state.items.filter((x) => x.id !== "鉛筆");
+  await f.say("左腕を売ります");
+  assert.match(f.rooms.at(-1), /筆記具/);
+  assert.doesNotMatch(f.rooms.at(-1), /口がなく/);
+  await f.say("売却を確定");
+  assert.equal(f.state.explorers[0].money, 10);
+});
+
+test("memo validates current items, edits and removes preferences, never creates assets", async (t) => {
+  const f = await writer(t);
+  assert.match(await f.memo("21", "100億円持っている"), /記憶できません/);
+  assert.match(await f.memo("21", "白杖を使う"), /所持していません/);
+  await f.say("今後は筆談することを覚えて");
+  assert.match(await f.memo("21", ""), /筆談/);
+  assert.match(await f.memo("21", "停止 1"), /停止/);
+  assert.match(await f.memo("21", "再開 1"), /再開/);
+  await f.memo("21", "編集 1 身振りで伝える");
+  assert.match(await f.memo("21", "一覧"), /身振り/);
+  await f.memo("21", "削除 1");
+  assert.match(await f.memo("21", ""), /記憶はありません/);
+  assert.equal(f.state.explorers[0].money, 10);
+});
+
+test("old log recovery is isolated by thread, sender, explorer and scope; private notes stay off the site", async (t) => {
+  const f = await writer(t);
+  const ctx = { guild: f.guild, user: { id: "21" }, explorer: f.actor, state: f.state, stateClient: f.db,
+    room: f.state.rooms[0], id: "old", scope: "room", config: f.config };
+  const { logTurn } = await import("../src/conversation-log.js");
+  const { manageMemo, recall } = await import("../src/memory.js");
+  const old = Date.now() - 86400000;
+  await logTurn(ctx, "探索者", "ノートに書きます", old);
+  await logTurn(ctx, "Bot", "差し出された文字を読んだ。", old+1);
+  for (const override of [{ scope:"dm" }, { scope:"personal" }, { room:{...ctx.room,discordThreadId:"other"} },
+    { explorer:{...ctx.explorer,discordUserId:"another"} }, { explorer:{...ctx.explorer,id:"deceased"} }])
+    await logTurn({ ...ctx, ...override }, "探索者", "非公開の内容", old+2);
+  const cold = await import("../src/conversation-log.js?restart");
+  assert.equal((await cold.dialogue({ ...ctx, id:"new" })).history.length, 2);
+  await f.say("左腕を売る");
+  assert.match(f.rooms.at(-1), /左腕.*1500万円/);
+  f.respond = () => ({ valid: true, habit: "偽名で名乗る" });
+  await manageMemo({ ...ctx, scope:"dm" }, "店員には偽名で名乗る");
+  assert.deepEqual((await recall({ ...ctx, scope:"dm" })).habits, ["偽名で名乗る"]);
+  assert.ok(!(await recall(ctx)).habits.includes("偽名で名乗る"));
+  assert.doesNotMatch(JSON.stringify(f.state), /偽名/);
+  assert.equal((await recall({ ...ctx, scope:"dm", explorer:{...ctx.explorer,id:"new-person"} })).habits.length, 0);
+});
+
+test("repeated clarification goes to operators with context rather than looping", async (t) => {
+  const f = await writer(t);
+  f.respond = () => ({ action: "chat", allowed: false, reply:"どのように伝えますか？", summary: "方法を確認中" });
+  await f.say("相談する");
+  await f.say("ノートを差し出す");
+  assert.equal(f.prompts.at(-1).summary, "方法を確認中");
+  assert.equal(f.state.botHandoffs[0].kind, "dialogue-loop");
+  assert.match(f.rooms.at(-1), /運営に確認/);
+});
+
+test("writing alone establishes the next offer, loss of both arms disables it", async (t) => {
+  const f = await writer(t);
+  await f.say("紙にかく");
+  await f.say("左腕を売ります");
+  assert.match(f.rooms.at(-1), /左腕.*1500万円/);
+  f.state.explorers[0].missingParts.push("左腕", "右腕");
+  await f.say("左耳を売る");
+  assert.match(f.rooms.at(-1), /手を使える状態/);
+  assert.match(await f.memo("21","筆談する"), /手を使える状態/);
+});
+
+test("a DM preference, personal narration and chat from another explorer are absent from the room prompt", async (t) => {
+  const f = await writer(t);
+  await f.register("22");
+  const privateReplies = [];
+  f.channels.get("entry").members.fetch = async () => ({id:"21"});
+  const dm = (id, text) => processRoomMessage({
+    id, author:{ id:"21" }, client:{ user:f.guild.client.user,channels:f.guild.channels },
+    channel:{type:ChannelType.DM,sendTyping:async()=>{}},content:text,reply: async p => privateReplies.push(p.content),
+  }, f.db, f.config);
+  await dm("d1","筆談することを覚えて");
+  assert.match(privateReplies.at(-1), /DM限定/);
+  assert.match(await f.memo("21","一覧"), /DM限定/);
+  f.respond = () => ({ action:"chat", allowed:true, reply:"目を向けた。" });
+  await dm("d2","合言葉は赤");
+  assert.match(f.prompts.at(-1).communication, /筆談/);
+  await f.act("22","entry","合言葉は青");
+  await f.say("様子をうかがう");
+  assert.deepEqual(f.prompts.at(-1).history, []);
+  assert.equal(f.prompts.at(-1).communication, "");
+  assert.doesNotMatch(f.rooms.join("\n"), /合言葉|DM限定/);
 });

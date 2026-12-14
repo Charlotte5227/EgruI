@@ -16,6 +16,53 @@ const fileLimit = 7_500_000;
 const searches = new Map();
 const pageSize = 25;
 
+// One bounded, lazy cache per dialogue. Raw logs remain the source after a restart.
+const dialogues = new Map();
+const dialogueKey = (x) => JSON.stringify([x.guildId, x.explorerId, x.userId, x.roomId, x.threadId, x.scope]);
+const identity = ({ guild, explorer, room, scope }) => ({
+  guildId: guild.id, explorerId: explorer.id, userId: explorer.discordUserId,
+  roomId: room.id, threadId: room.discordThreadId, scope,
+});
+
+export async function dialogue(ctx) {
+  const target = identity(ctx), key = dialogueKey(target);
+  let rows = dialogues.get(key);
+  if (!rows) {
+    rows = [];
+    // Read newest days first, including legacy shared files. Never mix private and thread replies.
+    const files = [];
+    for (const folder of [explorerFolder(target.guildId, target.explorerId), directory]) {
+      for (const f of await list(folder)) {
+        if (f.isFile() && /^\d{4}-\d{2}-\d{2}\.jsonl$/.test(f.name)) files.push({ folder, name: f.name });
+      }
+    }
+    for (const { folder, name } of files.sort((a,b) => b.name.localeCompare(a.name))) {
+      const input = createReadStream(join(folder, name), { encoding: "utf8" });
+      const dayRows = [];
+      try {
+        for await (const line of createInterface({ input, crlfDelay: Infinity })) {
+          let row;
+          try { row = JSON.parse(line); } catch { continue; }
+          if (dialogueKey(row) !== key || typeof row.text !== "string" || !Number.isFinite(row.timestamp)) continue;
+          dayRows.push(row);
+          if (dayRows.length > 64) dayRows.shift();
+        }
+      } finally { input.destroy(); }
+      rows.unshift(...dayRows);
+      if (rows.length >= 64) break;
+    }
+    rows = rows.sort((a,b) => a.timestamp - b.timestamp).slice(-64);
+    if (dialogues.size >= 256) dialogues.delete(dialogues.keys().next().value);
+    dialogues.set(key, rows);
+  }
+  const prior = rows.filter((r) => r.messageId !== ctx.id && !r.memoryCommand);
+  const last = prior.at(-1);
+  const summary = prior.findLast((r) => r.speaker === "Bot" && r.summary)?.summary || "";
+  const history = prior.slice(-20).map(({ speaker, text }) => ({ speaker, text: text.slice(0, 480) }));
+  const pending = last?.speaker === "Bot" && last.arrivalId === ctx.explorer.arrivalId ? last.pending : null;
+  return { history, summary, pending };
+}
+
 export const logScopes = [
   { value: "individual", label: "探索者を指定", description: "名前・探索者ID・DiscordユーザーIDで検索。空欄なら一覧から選択" },
   { value: "living", label: "生存者", description: "現在、探索中または生還している探索者" },
@@ -23,7 +70,8 @@ export const logScopes = [
   { value: "acted", label: "その日に行動したすべての探索者", description: "対象日ごとに本人がBotへ発言した探索者。Botからの案内だけの日は除外" },
 ];
 
-export async function logTurn({ guild, room, explorer, scope, id }, speaker, text, timestamp = Date.now()) {
+export async function logTurn(ctx, speaker, text, timestamp = Date.now()) {
+  const { guild, room, explorer, scope, id } = ctx;
   try {
     const folder = explorerFolder(guild.id, explorer.id);
     await mkdir(folder, { recursive: true, mode: 0o700 });
@@ -31,8 +79,15 @@ export async function logTurn({ guild, room, explorer, scope, id }, speaker, tex
       at: jst(timestamp), timestamp, messageId: id, guildId: guild.id, roomId: room.id,
       roomCode: room.code, threadId: room.discordThreadId, explorerId: explorer.id,
       name: explorer.name, userId: explorer.discordUserId, scope, speaker, text,
+      arrivalId: explorer.arrivalId, memoryCommand: ctx.memoryCommand || undefined,
+      ...(speaker === "Bot" ? { summary: ctx.summary, pending: ctx.pending } : {}),
     };
     await appendFile(join(folder, day(timestamp) + ".jsonl"), JSON.stringify(entry) + "\n", { mode: 0o600 });
+    const rows = dialogues.get(dialogueKey(entry));
+    if (rows) {
+      rows.push(entry);
+      if (rows.length > 64) rows.shift();
+    }
   } catch (error) {
     await recordRuntimeError("Conversation log failed", error, { messageId: id });
   }
