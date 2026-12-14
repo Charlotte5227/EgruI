@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#102822">
+<title>Bot更新室 | エグルアイ</title>
+<link rel="stylesheet" href="/panel.css">
+<script defer src="/panel.js"></script>
+</head>
+<body>
+<header><div><b class="mark">E</b><strong>エグルアイ</strong><span>Bot更新室</span><button id="logout" hidden>ログアウト</button></div></header>
+<main>
+<section id="login" class="box">
+<p class="tag">EGRUI　/　OPERATIONS</p>
+<h1>Bot更新室</h1><p>VMの更新キーを入力してください。</p>
+<form id="auth"><label for="key">更新キー</label><input id="key" type="password" required autocomplete="current-password" placeholder="更新用の専用キー"><button class="primary">ログイン</button></form>
+<p class="hint">DiscordトークンやAIのAPIキーは入力しないでください。</p><p class="error" id="loginError" role="alert"></p>
+</section>
+<div id="panel" hidden>
+<div class="title"><div><p class="tag">EGRUI　/　OPERATIONS</p><h1>Botの手動更新</h1></div><span id="running" class="pill"></span></div>
+<section class="card hero">
+<div class="versions"><div><span>VMの現在の版</span><strong id="now">—</strong></div><b>→</b><div><span id="dest">GitHubの最新版</span><strong id="next">未確認</strong></div></div>
+<p id="title"></p>
+<div class="buttons"><button id="check" class="primary">更新を確認</button><button id="undo">直前の版を確認</button></div>
+</section>
+<div class="metrics"><span id="ram"></span><span id="disk"></span></div>
+<p id="notice" role="status"></p>
+<section id="changes" class="card" hidden>
+<div class="line"><h2 id="count">変更内容</h2><a id="link" target="_blank" rel="noreferrer">GitHubで見る ↗</a></div>
+<div id="files"></div>
+<p class="hint" id="transfer"></p>
+<div class="warn"><strong id="warning">Botを再起動します</strong><p>未確定の売買や貯蓄の相談は終了します。開始後はこの画面を閉じても処理が続きます。</p><p id="local"></p></div>
+<label class="consent"><input type="checkbox" id="agree">変更内容を確認し、今再起動してよい</label>
+<button id="apply" class="primary" disabled>この版に更新</button>
+</section>
+<section id="interrupted" class="card" hidden><h2>前回の更新が中断されました</h2><p>直前の版を復元し、Botを再起動してください。</p><button id="recover">直前の版で復旧する</button></section>
+<section class="card" id="past" hidden><h2>更新履歴</h2><div id="history"></div></section>
+<footer>Charlotte5227/EgruI　·　main　·　bot/src<br>更新時だけGitHubに接続します。設定・説明書・ゲームデータは差し替えません。</footer>
+</div>
+</main>
+</body></html>

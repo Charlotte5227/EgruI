@@ -1,0 +1,47 @@
+[
+  {
+    "sha": "366b716cbb8a04084f30384eb9d6ddf385f1a8cd",
+    "files": {
+      "discord-world.js": "cda90579386b74997948fab51cb9e507a8ee99df47f2da97f463c3a9c1a4d519",
+      "config.js": "bcfe569271eb4330d3aca2b8f65d02da756ddd7e7e0d2c3fadb0b5a6a0398faa",
+      "conversation-log.js": "2b8c8c1752f2ff2937305d1be2fb477e3d9a0427b0a7dd6a79c7aec36a6e2ce6",
+      "ai.js": "73a816290ecb16c69cfa3ab4849d08046fd0f072d91832951fcf313eca913ab2",
+      "commands.js": "214376f2d99d75f4cca4f5b147602a7016189d59a9d5e67579bb692b9e5de9b8",
+      "index.js": "83afb6cbe9d4768046a9ef7287821e3cce2d382f128349b43fc0e0cd54038264",
+      "register-commands.js": "9ab24e8cc8c4f723f0af5980f1e249ad4b38bbef5f02d3c26feafd64b7ef5918",
+      "memory.js": "8edf37ea2e54dd6266c6bc42dfb066afe6f324926ac9b88eca1b18754922dcde",
+      "play.js": "0186c0ed335e8b1c2cc4a0dd6f5dfe7445396ad03279692ca1a44b155a0ee33b",
+      "perception.js": "fc502210534987c59d0636e9582c11c9f81ff131ebf1fdfae89f8ae762868f2a",
+      "room-queue.js": "10b6161c923fd9780fad773f1617698e61e348c03ed02714e61465e4151ab87d",
+      "savings.js": "2fc1c3da216d9421fcda35a1fcf81cc5e73b8ff85690e1eefc791faf472a75bf",
+      "shop.js": "a54160c1ccbe1b1ec2001375b3cabb410e6ec01257b52c8093fadd2fdbaedc07",
+      "room-codes.js": "3e342c099da91ec4964284d2bf6e0040767e420c1c22fb56e79ea5a6797cbb1a",
+      "runtime-log.js": "de265ddbe789691c4d52014ad193214dbbda4cdf5b948e7f4d216b3019196fd2",
+      "state-client.js": "bc3d019a7ccf0757847048e2a30117210d01fb0b06561b35d538976082c631f3",
+      "usage.js": "61dc288f904cc623f9f9e6ea09f3259bed9181782286eec6be10da55e0604dcc",
+      "storage-dm.js": "db5e86edf9e421599116e1e82a4b63e1f7997b3d587c51add5fb13a5d49a06ca"
+    }
+  },
+  {
+    "sha": "30609e62d5bd77440eb5d95433385c0ff9dc1088",
+    "files": {
+      "config.js": "bcfe569271eb4330d3aca2b8f65d02da756ddd7e7e0d2c3fadb0b5a6a0398faa",
+      "conversation-log.js": "2b8c8c1752f2ff2937305d1be2fb477e3d9a0427b0a7dd6a79c7aec36a6e2ce6",
+      "discord-world.js": "cda90579386b74997948fab51cb9e507a8ee99df47f2da97f463c3a9c1a4d519",
+      "ai.js": "afb76f6e726746f9cc39a4b2b5c838fffd3cadc34733d17cc1e390bd03df392e",
+      "commands.js": "270f691344975997e4faa951c48b972443be7bf68a43951e08c6de522a16f724",
+      "play.js": "0186c0ed335e8b1c2cc4a0dd6f5dfe7445396ad03279692ca1a44b155a0ee33b",
+      "register-commands.js": "9ab24e8cc8c4f723f0af5980f1e249ad4b38bbef5f02d3c26feafd64b7ef5918",
+      "perception.js": "29bbba132c2fc6b86a6daae6b4a2771e6f6d9580b94e48608fc837ba0139a807",
+      "index.js": "d83f0ac23d9284968ea2088bbd45866db85af9da3503ac14ab04babdf97d2ee6",
+      "memory.js": "19ca01ce444a7951109fe90f2dda49600372d8a1039deb1827a2123445556764",
+      "room-codes.js": "3e342c099da91ec4964284d2bf6e0040767e420c1c22fb56e79ea5a6797cbb1a",
+      "room-queue.js": "10b6161c923fd9780fad773f1617698e61e348c03ed02714e61465e4151ab87d",
+      "runtime-log.js": "de265ddbe789691c4d52014ad193214dbbda4cdf5b948e7f4d216b3019196fd2",
+      "savings.js": "2fc1c3da216d9421fcda35a1fcf81cc5e73b8ff85690e1eefc791faf472a75bf",
+      "shop.js": "a54160c1ccbe1b1ec2001375b3cabb410e6ec01257b52c8093fadd2fdbaedc07",
+      "state-client.js": "5531f6c7806c007eedc230fa03238cd6bb2c52b0dccaee5e19b3567b0d625398",
+      "storage-dm.js": "230106521fd1584874df498465270641b2ce59d65b5b562695d0f8107839833d"
+    }
+  }
+]
