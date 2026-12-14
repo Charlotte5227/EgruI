@@ -33,6 +33,7 @@
 @media(max-width:680px){.saving-row .btn{min-height:38px}.saving-row .safe-actions{justify-content:start}#itemResults td:last-child .btn{display:block;margin-left:auto}}
 @media(max-height:620px){#storageDialog .dialog-body{max-height:calc(90dvh - 145px)}}
 @media(max-width:680px){.heading .actions .btn[data-store="place"]{flex:1 0 100%}}
+.usage-link{display:flex;align-items:center;width:100%;gap:14px;padding:13px 18px;margin-bottom:18px;border-radius:12px;border:1px solid #cfdfd3;background:#f9fcf9;color:#173a2e;font-size:14px;text-align:left}.usage-link b{margin-left:auto;font-size:13px}.usage-link:hover{background:#eaf5da}.u-numbers,.u-columns{display:grid;gap:18px;grid-template-columns:repeat(2,minmax(0,1fr))}.u-numbers{grid-template-columns:repeat(3,minmax(0,1fr))}.u-summary{background:#142e26;color:#fff;padding:26px}.u-numbers strong{font-size:clamp(21px,2.4vw,34px);display:block;margin:5px 0;overflow-wrap:anywhere}.u-numbers div:first-child strong{color:#d3f477}.u-numbers small,.u-numbers span{color:#c4d7cf;font-size:13px}.u-meter{margin-top:23px;font-size:13px}.u-meter>div:first-child,.u-line,.u-tools{display:flex;justify-content:space-between;align-items:center;gap:12px}.u-track{background:#3c544a;border-radius:8px;height:9px;margin-top:10px;overflow:hidden}.u-track div{height:100%;background:#d3f477}.u-amber .u-track div{background:#ffbf75}.u-amber b{color:#ffcf98}.u-note,.u-empty p,.u-line small{font-size:13px;color:#52675f;line-height:1.7}.u-tools{margin:26px 0 12px}.u-tools h2,.u-columns h3{margin:0;font-size:17px}.u-tabs{display:flex;gap:4px}.u-tabs button{background:white;border:1px solid #d7e3d9;border-radius:9px;padding:9px 17px;font-size:14px}.u-tabs button[aria-pressed=true]{background:#234b3d;color:#fff}.u-line{border-bottom:1px solid #e7ede9;padding:14px 0;font-size:15px;overflow-wrap:anywhere}.u-line small{display:block;margin-top:4px}.u-line>div:last-child{text-align:right;flex-shrink:0}#usageMonth{width:auto;min-height:41px;font-size:16px}.u-columns .card{min-width:0}@media(max-width:900px){.u-columns{grid-template-columns:1fr}.u-summary{padding:18px}}@media(max-width:620px){.u-numbers{grid-template-columns:repeat(2,minmax(0,1fr));gap:14px 8px}.u-numbers div:first-child{grid-column:1/-1}.u-numbers div:first-child strong{font-size:32px}.u-meter>div:first-child{flex-wrap:wrap;gap:5px}.u-line small{font-size:12px}.usage-link{flex-wrap:wrap;gap:6px 10px;padding:12px}.usage-link span{order:3;width:100%}}
 </style></head><body>
 <div class="shell"><aside><div class="brand"><div class="brand-mark">E</div><div><strong>エグルアイ</strong><small>運営室</small></div></div><nav id="sideNav" class="nav"></nav><div class="aside-foot">共有ダンジョン管理<br>運営記録を手動で管理します</div></aside><div class="work"><header class="topbar"><div class="crumb">管理コンソール　/　<span id="crumb">ダッシュボード</span></div><div class="operator"><div class="avatar">運</div><span id="operator">運営者</span></div></header><main id="main" class="content"></main></div></div><nav id="mobileNav" class="mobile-nav"></nav>
 <dialog id="editor" class="dialog"><form id="editForm" class="dialog-inner"><div class="dialog-head"><h2 id="dialogTitle">記録を追加</h2><button type="button" class="x" data-close aria-label="閉じる">×</button></div><div id="dialogBody" class="dialog-body"></div><div class="dialog-foot"><div id="dialogLeft"></div><div class="actions"><button type="button" class="btn" data-close>キャンセル</button><button type="submit" class="btn primary">保存する</button></div></div></form></dialog><dialog id="confirm" class="dialog"><div class="dialog-inner"><div class="dialog-head"><h2>処理内容の確認</h2><button class="x" data-close aria-label="閉じる">×</button></div><div id="confirmBody" class="dialog-body"></div><div class="dialog-foot"><button class="btn" data-close>戻る</button><button id="confirmDo" class="btn danger">確認して実行</button></div></div></dialog><dialog id="references" class="dialog"><div class="dialog-inner"><div class="dialog-head"><h2 id="referencesTitle">利用箇所</h2><button class="x" data-close aria-label="閉じる">×</button></div><div id="referencesBody" class="dialog-body"></div><div class="dialog-foot"><button class="btn" data-close>閉じる</button></div></div></dialog><input id="backupFile" type="file" accept="application/json,.json" hidden>
@@ -62,7 +63,7 @@
 <div class="dialog-foot"><button class="btn primary" type="submit" id="safeSubmit">照合して一致したら回収</button></div>
 </form></dialog>
 <script>
-const NAV=[['dashboard','⌂','ダッシュボード'],['explorers','◉','探索者'],['rooms','▦','ダンジョン'],['items','◇','アイテム'],['economy','￥','売買・貯蓄'],['history','≋','履歴・イベント候補'],['maintenance','⚙','運営保全'],['void','!','void処理']];
+const NAV=[['dashboard','⌂','ダッシュボード'],['explorers','◉','探索者'],['rooms','▦','ダンジョン'],['items','◇','アイテム'],['economy','￥','売買・貯蓄'],['history','≋','履歴・イベント候補'],['usage','◷','AI利用量'],['maintenance','⚙','運営保全'],['void','!','void処理']];
 const RANKS=['リター','ジャンク','コモン','レア','エピック','リリック','スティグマ'];
 const RANK_RANGE={'リター':'0〜5万円','ジャンク':'3〜50万円','コモン':'50〜500万円','レア':'500〜1,000万円','エピック':'1,000〜100,000万円','リリック':'価格未定義','スティグマ':'価格未定義'};
 const BUYBACK=[['片目','1,000'],['両目（同時）','2,500'],['片耳','800'],['両耳（同時）','2,000'],['鼻','500'],['口','700'],['心臓','5,000'],['脳味噌','5,000 + 通過扉数 × 100'],['片肺','1,000'],['両肺（同時）','3,000'],['片腕','600'],['片腕（指が全て揃っている）','1,500'],['片足','600'],['片足（指が全て揃っている）','1,500'],['指1本','100'],['髪','20']];
@@ -71,7 +72,7 @@ let data={explorers:[],rooms:[],items:[],savings:[],keepers:[],events:[],audit:[
 const $=s=>document.querySelector(s), esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])), id=()=>crypto.randomUUID(), time=()=>new Date().toISOString(), fmt=n=>n===''||n==null?'—':Number(n).toLocaleString('ja-JP')+'万円';
 function log(action,type,label,details){data.audit.unshift({id:id(),at:time(),action,type,label,details:details||'',actor:$('#operator').textContent});data.audit=data.audit.slice(0,500)}
 async function load(){let r=await fetch(API_BASE+'/api/state');if(!r.ok)throw Error('保存データを読み込めませんでした');data=await r.json();for(const k of ['explorers','rooms','items','savings','keepers','events','audit'])if(!Array.isArray(data[k]))data[k]=[];if(!Number.isInteger(data._revision))data._revision=0;$('#operator').textContent=document.querySelector('meta[name="operator"]')?.content||'運営者';}
-async function persist(){let r=await fetch(API_BASE+'/api/state',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(data)});if(r.status===409)throw Error('同じ記録が別の操作で先に変更されました。入力内容はこの画面に残っています。内容を控えてから再読み込みし、最新記録を確認してください。');if(!r.ok)throw Error('保存できませんでした。通信を確認してもう一度お試しください');let result=await r.json();data=result.state||data;data._revision=result.revision;}
+async function persist(){let r=await fetch(API_BASE+'/api/state',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({...data,operatorSettings:data.operatorSettings?.filter(x=>!usageRow(x))})});if(r.status===409)throw Error('同じ記録が別の操作で先に変更されました。入力内容はこの画面に残っています。内容を控えてから再読み込みし、最新記録を確認してください。');if(!r.ok)throw Error('保存できませんでした。通信を確認してもう一度お試しください');let result=await r.json();data=result.state||data;data._revision=result.revision;}
 function nav(){let html=NAV.map(n=>'<button data-page="'+n[0]+'" class="'+(page===n[0]?'active':'')+'"><span class="ico">'+n[1]+'</span>'+n[2]+'</button>').join('');$('#sideNav').innerHTML=html;$('#mobileNav').innerHTML=NAV.filter(n=>['dashboard','explorers','rooms','items','economy','maintenance','void'].includes(n[0])).map(n=>'<button data-page="'+n[0]+'" class="'+(page===n[0]?'active':'')+'"><span class="ico">'+n[1]+'</span>'+n[2]+'</button>').join('');$('#crumb').textContent=NAV.find(n=>n[0]===page)?.[2]||''}
 function heading(title,sub,actions){return '<div class="heading"><div><p class="eyebrow">EGRUI · OPERATIONS</p><h1>'+title+'</h1><p class="sub">'+sub+'</p></div><div class="actions">'+(actions||'')+'</div></div>'}
 function btn(label,action,kind){return '<button class="btn '+(kind||'')+'" data-action="'+action+'">'+label+'</button>'}
@@ -79,9 +80,125 @@ function empty(title,sub){return '<div class="empty"><strong>'+title+'</strong>'
 function statusBadge(s){let k=s==='探索中'?'green':(['死亡','void','消滅'].includes(s)?'red':s==='要確認'?'amber':'');return '<span class="badge '+k+'">'+esc(s||'未設定')+'</span>'}
 function getName(kind,key){if(!key)return '—';let list={explorer:data.explorers,room:data.rooms,item:data.items,saving:data.savings,keeper:data.keepers}[kind]||[];return list.find(x=>x.id===key)?.name||'—'}
 function titleFor(x,kind){return x.name||x.title||x.code||kind}
-function render(){nav();let v=({dashboard:dashboard,explorers:explorers,rooms:rooms,items:items,economy:economy,history:history,maintenance:maintenance,void:voidPage})[page]||dashboard;$('#main').innerHTML=v();}
+// AI billing is estimated in the browser using only monthly aggregate rows from the Bot.
+const yenRate=150, monthlyGuide=5000;
+const usageLabels=new Map(Object.entries({progress:'行動判定・会話',keeper:'店員・売買',room:'部屋生成',guide:'部屋の描写',storage:'貯蓄・探索',memory:'記憶の確認',item:'アイテム提案',event:'イベント提案',chores:'その他'}));
+const usageRow=x=>x?.kind==='aiUsageV1';
+const todayJst=()=>new Date(Date.now()+32400000).toISOString().slice(0,10);
+const numberLabel=n=>n.toLocaleString('ja-JP');
+const yen=n=>n==null?'—':n>0&&n<0.01?'0.01円未満':n.toLocaleString('ja-JP',{maximumFractionDigits:n<100?2:0})+'円';
+let usageMonth='',usageToday=false;
+
+// USD per million tokens [regular input, cache read, output including thinking, cache write].
+// https://ai.google.dev/gemini-api/docs/pricing#gemini-3.8-flash
+// https://platform.claude.com/docs/en/about-claude/pricing
+// https://developers.openai.com/api/docs/models/gpt-6.2-astra
+function usagePrices(provider,model,month){
+  if(provider==='local')return [0,0,0,0];
+  if(provider==='gemini'){
+    if(['gemini-3.8-flash','gemini-3.6-flash'].includes(model))return month<'2027-01'?[.75,.075,3.75,0]:[1.5,.15,7.5,0];
+    if(model==='gemini-3.5-flash-lite')return [.3,.03,2.5,0];
+    if(model==='gemini-3.1-flash-lite')return [.25,.025,1.5,0];
+  }
+  if(provider==='claude'&&model==='claude-sonnet-5')return [2,.2,10,2.5];
+  if(provider==='openai'&&model==='gpt-6.2-astra')return [8,.4,40,10];
+  return null;
+}
+function usageSummary(month){
+  const today=todayJst(),current=today.slice(0,7)===month;
+  const length=new Date(Date.UTC(+month.slice(0,4),+month.slice(-2),0)).getUTCDate();
+  const last=current?+today.slice(-2):length;
+  const lines=[];
+  let updated='',first=last;
+  for(const report of (data.operatorSettings||[])){
+    if(!usageRow(report)||report.month!==month||!Array.isArray(report.rows))continue;
+    if(typeof report.updatedAt==='string'&&report.updatedAt>updated&&Number.isFinite(Date.parse(report.updatedAt)))updated=report.updatedAt;
+    for(const r of report.rows){
+      if(!Array.isArray(r)||r.length!==12||!Number.isInteger(r[0])||r[0]<1||r[0]>last||
+         !r.slice(1,4).every(x=>typeof x==='string')||!r.slice(4).every(x=>Number.isSafeInteger(x)&&x>=0))continue;
+      const [day,provider,model,category,calls,input,cached,output,thoughts,missing,failed,written]=r;
+      if(!calls||missing>calls||cached+written>input||thoughts>output)continue;
+      const p=usagePrices(provider,model,month);
+      const cost=p?((input-cached-written)*p[0]+cached*p[1]+output*p[2]+written*p[3])*yenRate/1e6:0;
+      const excluded=provider==='local'?0:p?missing:calls;
+      first=Math.min(day,first);
+      lines.push({day,provider,model,category,calls,input,cached,output,thoughts,missing,failed,cost,excluded});
+    }
+  }
+  const total=list=>{
+    const x={calls:0,input:0,output:0,cached:0,thoughts:0,missing:0,failed:0,excluded:0,cost:0};
+    for(const row of list)for(const key of Object.keys(x))x[key]+=row[key];
+    x.value=x.calls&&x.calls===x.excluded?null:x.cost;
+    return x;
+  };
+  const all=total(lines),daily=lines.filter(x=>x.day===last);
+  if(!lines.length)all.value=null;
+  const day=total(daily);
+  if(!lines.length)day.value=null;
+  const forecast=all.value==null?null:all.cost+all.cost/(last-first+1)*(length-last);
+  return {lines,all,daily,day,total,current,last,first,forecast,updated};
+}
+function usageLink(){
+  const u=usageSummary(todayJst().slice(0,7));
+  return '<button class="usage-link" data-page="usage"><strong>AI利用量</strong><span>'+
+    (!u.all.calls?'集計待ち':'今月 '+yen(u.all.value)+'　'+numberLabel(u.all.calls)+' 回'+(u.all.excluded?'（未計算あり）':''))+
+    '</span><b>詳細を表示　›</b></button>';
+}
+function usage(){
+  const now=todayJst().slice(0,7),month=usageMonth||now,u=usageSummary(month);
+  const months=[...new Set([now,...(data.operatorSettings||[]).filter(usageRow).map(x=>x.month).filter(x=>/^\d{4}-(0[1-9]|1[0-2])$/.test(x)&&x<=now)])].sort().reverse();
+  const options=months.map(m=>'<option value="'+m+'" '+(m===month?'selected':'')+'>'+m.slice(0,4)+'年'+Number(m.slice(-2))+'月</option>').join('');
+  const head=heading('AI利用量','BotのAPI料金の目安です。集計は日本時間です。',
+    '<select class="field" id="usageMonth" aria-label="表示する月">'+options+'</select><button class="btn" id="usageRefresh">最新に更新</button>');
+  const status='<p class="u-note" id="usageStatus" role="status">'+(u.updated?'最終記録　'+new Date(u.updated).toLocaleString('ja-JP',{timeZone:'Asia/Tokyo'}):'')+'</p>';
+  const disclaimer='<p class="footnote">1ドル＝150円、標準の有料単価で換算。無料枠・税・クレジット・VM料金は含みません。ローカルAIのAPI料金は0円です。実際の請求額とは異なります。</p>';
+  if(!u.all.calls)return head+status+'<section class="card u-empty"><h2>この月の記録はまだありません</h2><p>更新したBotがAIを使うと、約30秒後から集計を確認できます。「最新に更新」を押してください。</p><p>導入前の利用分は含まれません。</p></section>'+disclaimer;
+  const period=u.current&&usageToday,rows=period?u.daily:u.lines,totals=period?u.day:u.all;
+  const counted=u.all.value!=null,over=u.all.cost>monthlyGuide,ratio=Math.min(100,u.all.cost/monthlyGuide*100);
+  const pace=u.current&&u.forecast!=null&&u.forecast>monthlyGuide;
+  const stat=(name,value,note)=>'<div><span>'+name+'</span><strong>'+value+'</strong><small>'+note+'</small></div>';
+  const group=(key,label)=>{
+    const map=new Map();
+    for(const r of rows){const k=key(r);if(!map.has(k))map.set(k,[]);map.get(k).push(r)}
+    return [...map.values()].map(v=>({label:label(v[0]),...u.total(v)})).sort((a,b)=>b.cost-a.cost||b.calls-a.calls)
+      .map(x=>'<div class="u-line"><div><strong>'+esc(x.label)+'</strong><small>'+numberLabel(x.calls)+' 回　入力 '+numberLabel(x.input)+' ／ 出力 '+numberLabel(x.output)+'</small></div><div><strong>'+yen(x.value)+'</strong>'+(x.excluded?'<small>'+x.excluded+' 回未計算</small>':'')+'</div></div>').join('')||'<p class="u-note">この期間の利用はありません。</p>';
+  };
+  return head+status+'<section class="card u-summary"><div class="u-numbers">'+
+    stat(u.current?'今月の概算':'月間の概算',yen(u.all.value),numberLabel(u.all.calls)+' 回の呼び出し')+
+    (u.current?stat('今日の概算',yen(u.day.value),numberLabel(u.day.calls)+' 回の呼び出し')+
+    stat('月末の見込み',yen(u.forecast),u.first+'日からの平均で計算'):stat('集計開始',u.first+'日','この月の初回利用日'))+
+    '</div><div class="u-meter'+(over||pace?' u-amber':'')+'"><div><span>月の目安　5,000円</span><b>'+
+    (!counted?'算出できません':over?yen(u.all.cost-monthlyGuide)+' 超過':pace?'月末に目安を超える見込み':'残り '+yen(monthlyGuide-u.all.cost))+
+    '</b></div><div class="u-track"><div style="width:'+ratio+'%"></div></div></div></section>'+
+    '<p class="u-note">記録開始前の分は含みません。目安を超えてもゲームは停止しません。</p>'+
+    (u.all.excluded?'<div class="banner warn">この月は単価未登録または使用量不明の '+u.all.excluded+' 回を金額と見込みから除外しています。</div>':'')+
+    '<div class="u-tools"><h2>利用の内訳</h2>'+(u.current?'<div class="u-tabs"><button data-period="month" aria-pressed="'+!period+'">今月</button><button data-period="day" aria-pressed="'+period+'">今日</button></div>':'')+'</div>'+
+    '<div class="u-columns"><section class="card"><h3>処理別</h3>'+group(r=>r.category,r=>usageLabels.get(r.category)||'その他')+'</section>'+
+    '<section class="card"><h3>モデル別</h3>'+group(r=>r.provider+'/'+r.model,r=>(r.provider==='local'?'ローカル ／ ':'')+r.model)+
+    '<p class="u-note">入力 '+numberLabel(totals.input)+'（うちキャッシュ '+numberLabel(totals.cached)+'）<br>出力 '+numberLabel(totals.output)+'（うち報告された思考分 '+numberLabel(totals.thoughts)+'）</p>'+
+    '<p class="u-note">単位はトークンです。使用量不明 '+totals.missing+' 回 ／ エラー '+totals.failed+' 回</p></section></div>'+disclaimer;
+}
+document.addEventListener('change',e=>{
+  if(e.target.id==='usageMonth'){usageMonth=e.target.value;usageToday=false;render()}
+});
+document.addEventListener('click',async e=>{
+  if(e.target.dataset.period){usageToday=e.target.dataset.period==='day';render();return}
+  if(e.target.id!=='usageRefresh')return;
+  const button=e.target;button.disabled=true;button.textContent='更新中…';
+  try{
+    const res=await fetch(API_BASE+'/api/state',{cache:'no-store'});
+    if(!res.ok)throw Error();
+    const latest=await res.json();
+    if(!Array.isArray(latest.operatorSettings))throw Error();
+    data.operatorSettings=[...(data.operatorSettings||[]).filter(x=>!usageRow(x)),...latest.operatorSettings.filter(usageRow)];
+    if(page==='usage')render();
+  }catch{
+    if(button.isConnected){button.disabled=false;button.textContent='最新に更新';$('#usageStatus').textContent='更新できませんでした。前回の集計を表示しています。'}
+  }
+});
+function render(){nav();let v=({usage:usage,dashboard:dashboard,explorers:explorers,rooms:rooms,items:items,economy:economy,history:history,maintenance:maintenance,void:voidPage})[page]||dashboard;$('#main').innerHTML=v();}
 function dashboard(){let active=data.explorers.filter(x=>!x.archived&&x.status==='探索中'),needs=data.explorers.filter(x=>!x.archived&&(!x.locationId||!x.status)),recent=data.audit.slice(0,6);return heading('ダッシュボード','共有ダンジョンと探索記録の現在地',btn('バックアップ','export-data')+btn('読み込む','import-data')+btn('＋ 探索者を登録','add-explorer','primary')+btn('＋ 部屋を登録','add-room'))+
-'<div class="grid stats"><div class="card"><div class="stat-label">探索中の探索者</div><div class="stat-num">'+active.length+'</div><div class="stat-note">全探索者 '+data.explorers.length+' 名</div></div><div class="card"><div class="stat-label">登録済みの部屋</div><div class="stat-num">'+data.rooms.filter(x=>!x.voided).length+'</div><div class="stat-note">共有ダンジョン</div></div><div class="card"><div class="stat-label">記録中のアイテム</div><div class="stat-num">'+data.items.filter(x=>!x.voided).length+'</div><div class="stat-note">所持・残留を含む</div></div><div class="card"><div class="stat-label">要確認</div><div class="stat-num">'+needs.length+'</div><div class="stat-note">位置または状態が未設定</div></div></div><div class="grid dash-grid"><section class="card"><div class="card-head"><h2>探索中の探索者</h2><button class="link" data-page="explorers">一覧を見る</button></div>'+(active.length?'<div class="table-wrap"><table><thead><tr><th>名前</th><th>現在位置</th><th>所持金</th><th>通過扉</th></tr></thead><tbody>'+active.slice(0,8).map(x=>'<tr><td class="name">'+esc(x.name)+'</td><td>'+esc(getName('room',x.locationId))+'</td><td>'+fmt(x.money)+'</td><td>'+fmt(x.passedDoors)+' 枚</td></tr>').join('')+'</tbody></table></div>':empty('探索者の記録はまだありません','登録するとここに表示されます。'))+'</section><section class="card"><div class="card-head"><h2>最近の更新</h2><button class="link" data-page="history">履歴を見る</button></div>'+(recent.length?'<div class="quick-list">'+recent.map(x=>'<div class="quick-item"><div><strong>'+esc(x.label)+'</strong><small>'+esc(x.action)+' · '+new Date(x.at).toLocaleString('ja-JP')+'</small></div>'+statusBadge(x.type)+'</div>').join('')+'</div>':empty('更新履歴はありません','記録を保存すると履歴に残ります。'))+'</section></div><p class="footnote">サイトは記録の閲覧・編集を行い、扉の開放やゲーム進行はDiscord Bot側で処理します。</p>'}
+usageLink()+'<div class="grid stats"><div class="card"><div class="stat-label">探索中の探索者</div><div class="stat-num">'+active.length+'</div><div class="stat-note">全探索者 '+data.explorers.length+' 名</div></div><div class="card"><div class="stat-label">登録済みの部屋</div><div class="stat-num">'+data.rooms.filter(x=>!x.voided).length+'</div><div class="stat-note">共有ダンジョン</div></div><div class="card"><div class="stat-label">記録中のアイテム</div><div class="stat-num">'+data.items.filter(x=>!x.voided).length+'</div><div class="stat-note">所持・残留を含む</div></div><div class="card"><div class="stat-label">要確認</div><div class="stat-num">'+needs.length+'</div><div class="stat-note">位置または状態が未設定</div></div></div><div class="grid dash-grid"><section class="card"><div class="card-head"><h2>探索中の探索者</h2><button class="link" data-page="explorers">一覧を見る</button></div>'+(active.length?'<div class="table-wrap"><table><thead><tr><th>名前</th><th>現在位置</th><th>所持金</th><th>通過扉</th></tr></thead><tbody>'+active.slice(0,8).map(x=>'<tr><td class="name">'+esc(x.name)+'</td><td>'+esc(getName('room',x.locationId))+'</td><td>'+fmt(x.money)+'</td><td>'+fmt(x.passedDoors)+' 枚</td></tr>').join('')+'</tbody></table></div>':empty('探索者の記録はまだありません','登録するとここに表示されます。'))+'</section><section class="card"><div class="card-head"><h2>最近の更新</h2><button class="link" data-page="history">履歴を見る</button></div>'+(recent.length?'<div class="quick-list">'+recent.map(x=>'<div class="quick-item"><div><strong>'+esc(x.label)+'</strong><small>'+esc(x.action)+' · '+new Date(x.at).toLocaleString('ja-JP')+'</small></div>'+statusBadge(x.type)+'</div>').join('')+'</div>':empty('更新履歴はありません','記録を保存すると履歴に残ります。'))+'</section></div><p class="footnote">サイトは記録の閲覧・編集を行い、扉の開放やゲーム進行はDiscord Bot側で処理します。</p>'}
 function searchbar(extra){return '<div class="searchbar"><input class="field" data-search placeholder="名前・メモを検索" value="'+esc(query)+'"><span class="toolbar-note">'+extra+'</span></div>'}
 function explorers(){let list=data.explorers.filter(x=>!x.archived&&(!query||JSON.stringify(x).toLowerCase().includes(query.toLowerCase())));return heading('探索者','状態・所持金・身体状態・訪問記録を管理',btn('＋ 探索者を登録','add-explorer','primary'))+searchbar(list.length+' 件')+(list.length?'<div class="table-wrap"><table><thead><tr><th>名前 / 人物設定</th><th>状態</th><th>現在位置</th><th>所持金</th><th>通過扉</th><th>操作</th></tr></thead><tbody>'+list.map(x=>'<tr><td><div class="name">'+esc(x.name)+'</div><div class="muted">'+esc(x.personality||'人物設定なし')+'</div></td><td>'+statusBadge(x.status)+'</td><td>'+esc(getName('room',x.locationId))+'</td><td>'+fmt(x.money)+'</td><td>'+fmt(x.passedDoors)+' 枚</td><td><div class="row-actions"><button class="btn small" data-edit="explorer" data-id="'+x.id+'">編集</button></div></td></tr>').join('')+'</tbody></table></div>':empty('該当する探索者はいません','検索語を変えるか、新しい探索者を登録してください。'))}
 function rooms(){let list=data.rooms.filter(x=>!x.voided&&!x.archived&&(!query||JSON.stringify(x).toLowerCase().includes(query.toLowerCase())));return heading('ダンジョン','生成された部屋と扉の状態を確認',data.rooms.some(r=>r.isInitial&&!r.voided&&!r.archived)?'':btn('＋ 入口を登録','add-room','primary'))+searchbar(list.length+' 部屋')+'<div class="banner">最初の入口部屋は運営が登録します。扉先の部屋はDiscordで探索者が扉を開いた瞬間に生成されます。深度が5の倍数なら帰還を選べます。帰還すると入口へ戻ります。</div>'+(list.length?'<div class="grid cards3">'+list.map(r=>'<article class="card room-card"><div class="card-head"><div><h3>'+esc(r.name||'部屋 '+r.depth+'-'+(r.code||''))+'</h3><div class="room-meta">深度 '+esc(r.depth||'—')+' · '+esc(r.code||'識別情報なし')+'</div></div>'+btn('編集','edit-room:'+r.id,'small')+'</div><div class="room-meta">生成者：'+esc(getName('explorer',r.creatorId))+'　訪問者：'+esc((r.visitorIds||[]).map(id=>getName('explorer',id)).filter(x=>x!=='—').join('、')||'—')+'</div><div class="doors">'+[0,1,2].map(i=>{let d=(r.doors||[])[i]||{};return '<div class="door"><strong>扉 '+(i+1)+' · '+esc(d.status||'未設定')+'</strong><span>'+esc(d.destinationId?getName('room',d.destinationId):d.warpTo?'ワープ先 '+d.warpTo:'未開封')+'</span></div>'}).join('')+'</div></article>').join('')+'</div>':empty('部屋の記録はまだありません','最初の入口部屋を登録すると、扉を開いた時に部屋が作られます。'))}
@@ -546,7 +663,7 @@ x.status='void';x.locationId='';x.voidedAt=time();x.routeNotes='';x.bodyNotes=x.
 log('void処理','void',x.name,'消滅部屋 '+roomIds.size+' / アイテム '+removedItems.length+' / 貯蓄・残留物 '+removedSavings.length+' / 店員 '+removedKeepers.length+' / 巻き込まれ '+displaced.length+'。部屋記録は削除。');
 persist().then(render).catch(err=>alert('void処理を保存できませんでした。状態を再読み込みして運営者に確認してください: '+err.message))}
 document.addEventListener('click',async e=>{let p=e.target.closest('[data-page]');if(p){page=p.dataset.page;query='';itemRank='';itemPlace='';render();return}let c=e.target.closest('[data-close]');if(c){c.closest('dialog')?.close();return}let a=e.target.closest('[data-action]');if(a){let op=a.dataset.action;if(op==='add-explorer')openEditor('explorer');else if(op==='add-room')openEditor('room');else if(op==='add-item')openEditor('item');else if(op==='add-saving')openEditor('saving');else if(op==='add-keeper')openEditor('keeper');else if(op==='add-event')openEditor('event');else if(op==='export-data'){let blob=new Blob([JSON.stringify(data,null,2)],{type:'application/json'}),link=document.createElement('a');link.href=URL.createObjectURL(blob);link.download='egrui-backup-'+new Date().toISOString().slice(0,10)+'.json';link.click();URL.revokeObjectURL(link.href)}else if(op==='import-data')$('#backupFile').click();else if(op.startsWith('edit-room:'))openEditor('room',data.rooms.find(x=>x.id===op.split(':')[1]));else if(op.startsWith('void-run')){if(!$('#voidAck')?.checked){alert('対象一覧を確認するチェックを入れてください。');return}$('#confirmBody').innerHTML='<p>探索者「'+esc(data.explorers.find(x=>x.id===$('#voidTarget').value)?.name)+'」に対するvoid処理を記録します。対象一覧を確認済みです。</p>';$('#confirmDo').onclick=()=>{$('#confirm').close();doVoid()};$('#confirm').showModal()}return}let ed=e.target.closest('[data-edit]');if(ed){let map={explorer:'explorers',room:'rooms',item:'items',saving:'savings',keeper:'keepers',event:'events'};openEditor(ed.dataset.edit,data[map[ed.dataset.edit]].find(x=>x.id===ed.dataset.id));return}});
-$('#backupFile').addEventListener('change',async e=>{let file=e.target.files[0];if(!file)return;try{let incoming=JSON.parse(await file.text()),keys=['explorers','rooms','items','savings','keepers','events','audit'];if(!keys.every(k=>Array.isArray(incoming[k])))throw Error('バックアップ形式が異なります');if(!confirm('現在の共有記録をバックアップ内容で置き換えます。事前に現データを書き出しましたか？'))return;for(const k of ['botReceipts','botHandoffs','operatorSettings','aiRulings','itemProposals'])incoming[k]=Array.isArray(incoming[k])?incoming[k]:(data[k]||[]);incoming.hardDelete=[];for(const k of [...keys,'botReceipts','botHandoffs','operatorSettings','aiRulings','itemProposals']){const current=data[k]||[],nextRows=incoming[k]||[],nextIds=new Set(nextRows.map(x=>x.id));for(const old of current){if(!nextIds.has(old.id))incoming.hardDelete.push({collection:k,id:old.id,_version:old._version||0})}for(const row of nextRows){const old=current.find(x=>x.id===row.id);row._version=old?old._version||0:0}}data=incoming;await persist();render()}catch(err){alert('読み込みに失敗しました: '+err.message)}finally{e.target.value=''}});
+$('#backupFile').addEventListener('change',async e=>{let file=e.target.files[0];if(!file)return;try{let incoming=JSON.parse(await file.text()),keys=['explorers','rooms','items','savings','keepers','events','audit'];if(!keys.every(k=>Array.isArray(incoming[k])))throw Error('バックアップ形式が異なります');if(!confirm('現在の共有記録をバックアップ内容で置き換えます。事前に現データを書き出しましたか？'))return;for(const k of ['botReceipts','botHandoffs','operatorSettings','aiRulings','itemProposals'])incoming[k]=Array.isArray(incoming[k])?incoming[k]:(data[k]||[]);incoming.operatorSettings=incoming.operatorSettings.filter(x=>!usageRow(x)).concat((data.operatorSettings||[]).filter(usageRow));incoming.hardDelete=[];for(const k of [...keys,'botReceipts','botHandoffs','operatorSettings','aiRulings','itemProposals']){const current=data[k]||[],nextRows=incoming[k]||[],nextIds=new Set(nextRows.map(x=>x.id));for(const old of current){if(!nextIds.has(old.id))incoming.hardDelete.push({collection:k,id:old.id,_version:old._version||0})}for(const row of nextRows){const old=current.find(x=>x.id===row.id);row._version=old?old._version||0:0}}data=incoming;await persist();render()}catch(err){alert('読み込みに失敗しました: '+err.message)}finally{e.target.value=''}});
 document.addEventListener('submit',async e=>{
   if(e.target.id!=='editForm')return;
   e.preventDefault();

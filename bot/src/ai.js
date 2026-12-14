@@ -98,16 +98,21 @@ async function postJson(url, headers, body, signal, label) {
   return data;
 }
 
-async function requestProvider({ provider, model, baseUrl, apiKey, systemPrompt, input, signal }) {
+async function requestProvider({ provider, model, baseUrl, apiKey, systemPrompt, input, signal, onUsage }) {
+  const send = async (...args) => {
+    const data = await postJson(...args);
+    onUsage(data.usage);
+    return data;
+  };
   if (provider === "local") {
-    const data = await postJson(baseUrl.replace(/\/+$/, "") + "/chat/completions", {}, {
+    const data = await send(baseUrl.replace(/\/+$/, "") + "/chat/completions", {}, {
       model, temperature: 0.3,
       messages: [{ role: "system", content: systemPrompt }, { role: "user", content: input }],
     }, signal, "ローカルAI");
     return data.choices?.[0]?.message?.content?.trim();
   }
   if (provider === "gemini") {
-    const data = await postJson("https://generativelanguage.googleapis.com/v1beta/interactions", { "x-goog-api-key": apiKey }, {
+    const data = await send("https://generativelanguage.googleapis.com/v1beta/interactions", { "x-goog-api-key": apiKey }, {
       model, input, system_instruction: systemPrompt, store: false,
       generation_config: { temperature: 0.3 },
     }, signal, "Gemini");
@@ -120,7 +125,7 @@ async function requestProvider({ provider, model, baseUrl, apiKey, systemPrompt,
     return text.trim();
   }
   if (provider === "claude") {
-    const data = await postJson("https://api.anthropic.com/v1/messages", {
+    const data = await send("https://api.anthropic.com/v1/messages", {
       "x-api-key": apiKey, "anthropic-version": "2023-06-01",
     }, {
       model, max_tokens: 4096, temperature: 0.3, system: systemPrompt,
@@ -128,7 +133,7 @@ async function requestProvider({ provider, model, baseUrl, apiKey, systemPrompt,
     }, signal, "Claude");
     return (data.content || []).filter((part) => part.type === "text").map((part) => part.text || "").join("").trim();
   }
-  const data = await postJson("https://api.openai.com/v1/responses", { authorization: "Bearer " + apiKey }, {
+  const data = await send("https://api.openai.com/v1/responses", { authorization: "Bearer " + apiKey }, {
     model, instructions: systemPrompt, input, temperature: 0.3, store: false,
   }, signal, "OpenAI");
   const text = data.output_text || (data.output || [])
@@ -140,20 +145,28 @@ async function requestProvider({ provider, model, baseUrl, apiKey, systemPrompt,
   return text.trim();
 }
 
-export async function askAI({ config, task, role, operatorSettings, timeoutMs, system, input }) {
+export async function askAI({ config, task, role, operatorSettings, timeoutMs, system, input, category }) {
+  let usage, failed = true;
   const selected = providerSettings(config, task || role || "chores", operatorSettings);
   const persona = AI_ROLES[role] || AI_ROLES.chores;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(new Error("AI timeout")), timeoutMs || config.aiTimeoutMs);
   try {
-    const text = await requestProvider({ ...selected, systemPrompt: persona.prompt + "\n\n" + (system || ""), input, signal: controller.signal });
+    const text = await requestProvider({ ...selected, systemPrompt: persona.prompt + "\n\n" + (system || ""), input, signal: controller.signal,
+      onUsage: value => { usage = value; } });
     if (!text) throw new Error(selected.provider + " の応答が空です");
+    failed = false;
     return text;
   } catch (error) {
     if (controller.signal.aborted) throw new Error(selected.provider + " の処理が時間切れになりました");
     throw error;
   } finally {
     clearTimeout(timer);
+    // Telemetry cannot delay or fail a game action. Never pass prompts, responses or credentials.
+    try {
+      config.usageMeter?.record({ provider: selected.provider, model: selected.model,
+        category: category || task || role || "chores", usage, failed });
+    } catch { console.warn("AI利用量を記録できませんでした。"); }
   }
 }
 
@@ -181,4 +194,3 @@ export function parseAgentResult(text) {
 export function rulebookStatus() {
   return { loaded: Boolean(ruleText), chars: ruleText.length, loadedAt: ruleLoadedAt || null };
 }
-

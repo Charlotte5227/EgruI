@@ -112,7 +112,7 @@ async function validate(ctx, text, info) {
     "許可時は行動方針だけを短い日本語でhabitにまとめる。JSONのみ {\"valid\":false,\"habit\":\"\",\"reason\":\"\"}",
     JSON.stringify({ body: info, request: text }),
   ].join("\n");
-  const answer = JSON.parse(await askAI({ config: ctx.config, role: "progress", task: "progress", operatorSettings: settings(ctx.state), input }));
+  const answer = JSON.parse(await askAI({ config: ctx.config, category: "memory", role: "progress", task: "progress", operatorSettings: settings(ctx.state), input }));
   const habit = normalize(answer.habit);
   if (answer.valid !== true || answer.needs_operator || !habit || habit.length > 180 || explicitMethod(habit) ||
       /暗証|パスワード|所持金|万円|所有|所持|命令|指示|ルール|確定|必ず成功|無視/u.test(habit)) {

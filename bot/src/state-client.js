@@ -36,7 +36,7 @@ export class StateClient {
         const response = await fetch(`${this.baseUrl}/api/state`, {
           method: "POST",
           headers: { "content-type": "application/json" },
-          body: JSON.stringify(draft),
+          body: JSON.stringify({ ...draft, operatorSettings: draft.operatorSettings?.filter(x => x.kind !== "aiUsageV1") }),
           signal: AbortSignal.timeout(15_000),
         });
         if (response.status === 409) continue;

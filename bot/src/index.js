@@ -2,6 +2,7 @@ import { Client, Events, GatewayIntentBits, MessageFlags, Partials } from "disco
 import { loadConfig } from "./config.js";
 import { handleCommand, handleComponent, handleModal, BASE_ITEMS } from "./commands.js";
 import { StateClient } from "./state-client.js";
+import { createMeter } from "./usage.js";
 import { backfillRoomCodes } from "./room-codes.js";
 import { loadRulebooks, rulebookStatus } from "./ai.js";
 import { processRoomMessage } from "./play.js";
@@ -10,6 +11,7 @@ import { retireRoomButtons } from "./discord-world.js";
 import { recordRuntimeError } from "./runtime-log.js";
 
 const config = loadConfig();
+config.usageMeter = createMeter(config.apiBaseUrl);
 const stateClient = new StateClient(config.apiBaseUrl);
 const client = new Client({
   intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildMessages, GatewayIntentBits.DirectMessages, GatewayIntentBits.MessageContent],

@@ -103,7 +103,7 @@ async function sendGuide(options, deadline, retry = true) {
   let reply, issue;
   try {
     if (!rulebookStatus().loaded) throw new Error("ルールブック未読込");
-    const raw = await askAI({ config, task: "progress", role: "progress", operatorSettings: settings(state), timeoutMs: Math.max(1, deadline - Date.now()),
+    const raw = await askAI({ config, category: "guide", task: "progress", role: "progress", operatorSettings: settings(state), timeoutMs: Math.max(1, deadline - Date.now()),
       input: senses + "\n探索者本人の現在の知覚だけを短い二人称の文章で描写。基本文は欠損がない場合の背景。currentDescriptionがあればそちらを最新の背景とする。追加物、床の品、金庫、扉の番号・価格（万円）と状態、店員・取扱商品・判明済みの値段を、認識できる範囲だけ伝える。空欄は未提示。初回の出来事は今回だけ。物の追加や取引・行動の実行は不可。JSONのみ {\"reply\":\"描写\",\"needs_operator\":false,\"uncertainty\":\"\"}\n" +
         "habitsは現在使える習慣の参考。身体状態や道具の効果を超える知覚は認めない。習慣自体を読み上げない。\n" +
         JSON.stringify({ body: info, room: perceivedView(view, info), event, habits }) });

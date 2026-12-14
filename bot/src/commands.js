@@ -500,7 +500,7 @@ async function proposeEvent(i, stateClient, config, request) {
   const existing = (state.events || []).filter((x) => x.isEventTemplate && !x.archived && !x.voided)
     .map((x) => x.title + "：" + x.description + "（価格目安: " + (x.priceGuidance || "なし") + "）").join("\n");
   const prompt = "ダンジョンで起こりうるイベント候補を1件提案してください。イベントは毎回必ず発生するものではなく、進行AIが扉価格・深度・部屋状況を見て任意に選びます。内容は自由で幅広く、出来事・遭遇・取引・環境変化・発見などから自然な案を作ります。発生時の効果は説明に含めてよいですが、候補を採用しただけでゲーム状態へ適用しません。価格の確率表や必須条件は決めず、自由記述の価格目安だけ書きます。既存案と重複を避け、過度に細かい固定ルールを追加しません。JSONのみ: {\"title\":\"名称\",\"description\":\"出来事と起こりうる影響の説明\",\"priceGuidance\":\"扉価格に関する任意の目安\",\"rationale\":\"この候補がゲームに合う理由\"}\n要望: " + request + "\n既存の採用候補:\n" + existing + "\n運営資料:\n" + knowledge;
-  const raw = await askAI({ config, task: "chores", role: "chores", operatorSettings: settingsOf(state), timeoutMs: config.aiTimeoutMs, input: prompt });
+  const raw = await askAI({ config, task: "chores", role: "chores", category: "event", operatorSettings: settingsOf(state), timeoutMs: config.aiTimeoutMs, input: prompt });
   const parsed = parseAgentResult(raw);
   const start = raw.indexOf("{"), end = raw.lastIndexOf("}");
   const row = JSON.parse(raw.slice(start, end + 1));
@@ -589,7 +589,7 @@ export async function moveByText(i, plan) {
         const eventEffectInstructions = "\nイベント効果もJSONに含めます。候補が選ばれた場合だけ、その候補とルールに明記された結果を確定してください。候補に書かれていない損失・報酬・欠損・死亡を作らないでください。money_deltaは万円の整数、destination_depthは移動先の深度、add_missing_parts/restore_partsは身体状態の変更、item_rewardsは採用済みアイテム一覧から選ぶ部屋内の拾得品名です。拾得品は部屋に置かれ、探索者が拾得ボタンを押した時に所持品になります。携帯品の効果が結果に関係するなら必ず参照してください。死亡が明確な場合だけdeath=true。効果が曖昧、必要な品が未採用、死亡の判断に迷う場合はneeds_operator=trueにしてください。event_idが空なら全効果をゼロ・空・falseにしてください。";
         const roomNamingInstructions = "\n重要: nameは売店名や店員名ではなく、探索者が入った空間そのものの名前です。各部屋に店員と売買所があるからといって、部屋名を「売店」「店」「商店」「ショップ」にしてはいけません。descriptionは欠損のない人向けの固定背景のみ。探索者や一度きりのイベント、可変の品・価格は書かない。部屋の構造・用途・目に見える特徴・雰囲気から毎回異なる自然な部屋名を付けます（例: 崩れた礼拝堂、水音のする回廊、赤い灯りの待合室、傾いた温室）。その空間自体が明確に店舗である場合にだけ店を部屋名に含められます。";
         let raw;
-        try { raw = await askAI({ config, task: "progress", operatorSettings: settingsOf(latest), timeoutMs: config.aiTimeoutMs, role: "progress", input: prompt + roomNamingInstructions + eventEffectInstructions }); }
+        try { raw = await askAI({ config, task: "progress", operatorSettings: settingsOf(latest), timeoutMs: config.aiTimeoutMs, role: "progress", category: "room", input: prompt + roomNamingInstructions + eventEffectInstructions }); }
         catch (error) { const id = await addHandoff(i, stateClient, config, { kind: "room-generation", explorerId: current.id, roomId: currentRoom.id, roomThreadId: i.channel.id, caseSummary: current.name + " が深度 " + currentRoom.depth + " で扉 " + doorNumber + "（" + amount + "万円）を開こうとしています。", uncertainPoint: "部屋生成AIの応答に失敗しました。", aiReason: error.message }); return { error: "部屋の生成に時間がかかっているか、AIに接続できません。運営へ状況を送りました。受付番号: " + id }; }
         try { const start = raw.indexOf("{"); const end = raw.lastIndexOf("}"); proposal = JSON.parse(raw.slice(start, end + 1)); }
         catch { proposal = { needs_operator: true, uncertainty: "部屋生成AIの応答を読み取れませんでした。", raw }; }
