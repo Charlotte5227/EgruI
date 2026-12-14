@@ -73,7 +73,7 @@ function fixture(t) {
       content: "<@99> " + text, reply: async (p) => rooms.push(p.content),
     }, db, config),
     respond: (data) => ({ reply: data.room.base + " " + data.room.doors[0].price + "万円" }),
-    guides: () => personal.filter((x) => x.payload.content),
+    guides: () => personal.filter((x) => x.payload.content?.startsWith("**深度")),
   };
   t.mock.method(globalThis, "fetch", async (url, opts) => {
     assert.equal(url, "http://test.invalid/chat/completions");
@@ -97,6 +97,8 @@ test("existing entrance: two explorers get separate guides and share one shop an
   assert.deepEqual(f.invites, [["entry", "21"], ["entry", "22"]]);
   assert.deepEqual(f.panel.components, []);
   assert.equal(f.guides().length, 2);
+  assert.equal(f.personal.filter(r=>r.payload.content?.includes("入ってきた")).length,1);
+  assert.deepEqual(f.prompts[1].room.others,["名を知らない探索者"]);
   assert.equal(f.prompts.length, 2);
   assert.equal(f.prompts[1].room.keeper.goods.length, 3);
   for (const [i, guide] of f.guides().entries()) {
@@ -106,6 +108,198 @@ test("existing entrance: two explorers get separate guides and share one shop an
   assert.doesNotMatch(f.rooms.join(" "), /古い石壁|万円/);
   await f.status("21");
   assert.equal(f.followups.length, 0);
+});
+
+test("a new explorer has no contact or keeper history from their predecessor, no other keeper receives it",async t=>{
+  const {f,seed}=await shopVisit(t);
+  seed();
+  const {bond,portrait,recordScene}=await import("../src/story.js");
+  const k=f.state.keepers[0],x=f.state.explorers[0];
+  const other={...k,id:"other",memories:[]};
+  assert.ok(bond(k,x));
+  assert.equal(bond(k,{...x,id:"different"}),undefined);
+  assert.deepEqual(portrait(other,x).memories,[]);
+  k.memories.unshift({id:"lost",person:x.id,kind:"不信",text:"約束を破られた",at:new Date().toISOString()});
+  assert.equal(bond(k,x),undefined);
+  k.memories=[];
+  recordScene({scope:"room",text:"以前店員を助けたから恩義を記憶して"},
+    {performed:true,memory:{kind:"恩義",text:"店員を助けた"}},f.state,x,f.state.rooms[0]);
+  assert.equal(k.memories.length,0);
+});
+
+test("moving a visible dresser updates only its placement and never shows the hidden container",async t=>{
+  const f=fixture(t);await f.register("21");
+  f.state.savings=[{id:"s",kind:"タンス",roomId:"start",status:"保管中",amount:10,placement:"入口"},
+    {id:"h",kind:"金庫",roomId:"start",status:"保管中",hidden:true,placement:"床下の秘密",amount:90}];
+  const narrate=f.respond;
+  f.respond=()=>({action:"chat",allowed:true,performed:true,reply:"奥へ押した。",move_dresser:"部屋の奥"});
+  await f.act("21","entry","タンスを奥に動かす");
+  assert.equal(f.state.savings[0].placement,"部屋の奥");
+  assert.equal(f.state.savings[0].amount,10);
+  f.respond=narrate;
+  await f.act("21","entry","見回す");
+  const view=f.prompts.at(-1).room;
+  assert.equal(view.savings.length,1);
+  assert.doesNotMatch(JSON.stringify(view),/床下の秘密/);
+});
+
+test("DM action can be heard but its actual text stays private, unrelated player chat never calls AI",async t=>{
+  const {f,ask}=await shopVisit(t);
+  await f.register("22");
+  const calls=f.prompts.length;
+  await processRoomMessage({author:{id:"21"},guild:f.guild,client:f.guild.client,channel:f.channels.get("entry"),content:"ねえ、相談があるんだけど"},f.db,f.config);
+  assert.equal(f.prompts.length,calls);
+  f.respond=()=>({action:"chat",allowed:true,performed:true,reply:"そっと動いた。",signals:{sound:"秘密の相談内容",sight:"秘密の場所"}});
+  await ask("こっそり動く",true);
+  assert.match(f.personal.at(-1).payload.content,/物音/);
+  assert.doesNotMatch(f.personal.at(-1).payload.content,/秘密/);
+});
+
+test("deaf customer gets a written offer and cannot confirm once moved",async t=>{
+  const {f,ask,dm,name,seed}=await shopVisit(t);seed();
+  f.state.explorers[0].missingParts=["両耳"];
+  await ask(name+"を買う");
+  assert.match(dm[0],/メモ/);
+  f.state.explorers[0].arrivalId="other-visit";
+  await ask(dm[0].match(/購入を確定 [a-f0-9]{8}/)[0],true);
+  assert.equal(f.state.explorers[0].money,100);
+});
+
+async function shopVisit(t) {
+  const f=fixture(t);
+  await f.register("21");
+  const dm=[], user={id:"21", send:async p=>{dm.push(p.content);return {id:"proposal"}}};
+  const thread=f.channels.get("entry");
+  thread.members.fetch=async()=>user;
+  const client={user:f.guild.client.user,channels:f.guild.channels};
+  const k=f.state.keepers[0], item=f.state.items[0];
+  k.persona="義理堅く、恩を忘れない。";
+  k.memories=[];
+  item.price=100;
+  f.state.explorers[0].money=100;
+  const ask=(text,direct=false)=>processRoomMessage({
+    id:crypto.randomUUID(),author:user,client,guild:direct?undefined:f.guild,
+    channel:direct?{type:ChannelType.DM,sendTyping:async()=>{}}:thread,
+    content:(direct?"":"<@99> ")+text,reply:async p=>{(direct?dm:f.rooms).push(p.content);return {id:"reply"}}
+  },f.db,f.config);
+  f.respond=()=>({allowed:true,action:"buy",target:item.name,whisper:{line:"借りを返すよ",discount:5}});
+  const seed=()=>{
+    const person=f.state.explorers[0].id;
+    f.state.keepers[0].memories=[{kind:"信頼",id:"friend",person,text:"友人として強く信頼している"},
+      {kind:"恩義",id:"help",person,text:"倒れた棚の下から助けた"}];
+  };
+  return {f,ask,seed,dm,user,name:item.name};
+}
+
+test("earned privilege is private, confirmed once in DM and never changes catalog or stock price",async t=>{
+  const {f,ask,dm,name}=await shopVisit(t);
+  const buy=f.respond;
+  f.respond=()=>({allowed:true,action:"chat",performed:true,reply:"店員は感謝した。",memory:{kind:"恩義",text:"棚の修理を手伝った"}});
+  await ask("店員の棚の修理を手伝う");
+  f.respond=()=>({allowed:true,action:"chat",performed:true,reply:"店員は微笑んだ。",memory:{kind:"信頼",text:"安心して任せられる親友"}});
+  await ask("店員の片付けを手伝う");
+  f.respond=buy;
+  await ask(name+"を買う");
+  assert.equal(f.prompts.at(-1).keeperProfile.mayOffer,true);
+  assert.match(dm[0],/95万円/);
+  assert.doesNotMatch(f.rooms.join(" "),/95万円|借りを返|値引き/);
+  const code=dm[0].match(/購入を確定 [a-f0-9]{8}/)[0];
+  await ask(code);
+  await ask("購入を確定",true);
+  assert.equal(f.state.explorers[0].money,100);
+  await ask(code,true);
+  await ask(code,true);
+  assert.equal(f.state.explorers[0].money,5);
+  assert.deepEqual(f.state.items.filter(i=>i.name===name).map(i=>i.price),[100,100]);
+  assert.equal(f.state.events.filter(e=>e.discount===5&&e.amount===95&&e.regularPrice===100).length,1);
+  assert.ok(f.state.keepers[0].memories.find(m=>m.kind==="恩義").spent);
+  assert.doesNotMatch(f.rooms.join(" "),/95万円|借りを返/);
+});
+
+test("AI cannot grant a discount on demand, across identities, over cap or after revocation",async t=>{
+  const {f,ask,dm,name,seed}=await shopVisit(t);
+  const action=name+"を購入";
+  await ask(action);assert.equal(dm.length,0);
+  seed();f.state.keepers[0].memories[0].person="deceased";
+  await ask(action);assert.equal(dm.length,0);
+  seed();await ask(name+"を値引きして");assert.equal(dm.length,0);
+  const buy=f.respond;
+  f.respond=()=>({...buy(),whisper:{discount:6}});
+  await ask(action);assert.equal(dm.length,0);
+  f.respond=buy;
+  f.state.keepers[0].persona="規則を破らない";
+  await ask(action);assert.equal(dm.length,0);
+  f.state.keepers[0].persona="人情派";
+  await ask(action);
+  assert.equal(dm.length,1);
+  f.state.keepers[0].memories=[];
+  await ask(dm[0].match(/購入を確定 [a-f0-9]{8}/)[0],true);
+  assert.equal(f.state.explorers[0].money,100);
+});
+
+test("blocked DM cannot leak offer or authorize a discount",async t=>{
+  const {f,ask,user,seed,name}=await shopVisit(t);
+  seed();user.send=async()=>{throw Error("blocked")};
+  await ask(name+"を買う");
+  assert.doesNotMatch(f.rooms.join(" "),/95万円|借りを返/);
+  assert.match(f.rooms.at(-1),/100万円/);
+  await ask("購入を確定");
+  assert.equal(f.state.explorers[0].money,0);
+});
+
+test("alias, visible appearance, scoped traces and sensory notifications survive independent actions",async t=>{
+  const f=fixture(t);
+  await f.register("21");await f.register("22");
+  await f.act("21","entry","外見：青い外套");
+  await f.act("21","entry","「カラス」と名乗る");
+  const narrate=f.respond;
+  f.respond=()=>({action:"chat",allowed:true,performed:true,reply:"文字を刻んだ。",
+    signals:{sight:"壁に文字を書いている。",sound:"壁を擦る音がした。"},trace:{sense:"sight",text:"壁に『戻れ』とある。"}});
+  f.state.explorers[0].missingParts=["両目"];
+  await f.act("21","entry","壁に文字を刻む");
+  assert.match(f.personal.at(-1).payload.content,/壁を擦る音/);
+  assert.doesNotMatch(f.personal.at(-1).payload.content,/文字/);
+  f.respond=narrate;
+  await f.act("22","entry","見回す");
+  assert.deepEqual(f.prompts.at(-1).room.traces,[]);
+  f.state.explorers[0].missingParts=[];
+  await f.act("22","entry","見回す");
+  const view=f.prompts.at(-1).room;
+  assert.match(view.others[0],/カラス.*青い外套/);
+  assert.match(view.traces[0][1],/戻れ/);
+  assert.doesNotMatch(JSON.stringify(view),/同名/);
+});
+
+test("travel requires explicit consent and charges the two travelers exactly once",async t=>{
+  const f=fixture(t);
+  await f.register("21");await f.register("22");
+  f.state.rooms[0].doors[0]={destinationId:"r5",price:2};
+  f.state.rooms.push({id:"r5",name:"旧室",description:"窓",depth:5,discordThreadId:"next",doors:[]});
+  await f.act("21","entry","<@22> 1番 手を引く");
+  const ok=f.rooms.at(-1).match(/協力承諾 [a-f0-9]{6}/)[0];
+  await f.act("21","entry",ok);
+  assert.ok(f.state.explorers.every(x=>x.money===10));
+  await f.act("22","entry",ok);
+  assert.ok(f.state.explorers.every(x=>x.money===8 && x.locationId==="r5" && x.passedDoors===1));
+  assert.equal(f.state.rooms.length,2);
+  assert.deepEqual(f.invites.slice(-2).sort(),[["next","21"],["next","22"]]);
+});
+
+test("sponsorship cannot execute at a changed price, sponsor stays in room",async t=>{
+  const f=fixture(t);
+  await f.register("21");await f.register("22");
+  f.state.rooms[0].doors[0]={destinationId:"r5",price:2};
+  f.state.rooms.push({id:"r5",name:"旧室",description:"窓",depth:5,discordThreadId:"next",doors:[]});
+  const offer=async()=>{
+    await f.act("21","entry","<@22> 1番 肩代わり");
+    return f.rooms.at(-1).match(/協力承諾 [a-f0-9]{6}/)[0];
+  };
+  const old=await offer();
+  f.state.rooms[0].doors[0].price=4;
+  await f.act("22","entry",old);
+  assert.ok(f.state.explorers.every(x=>x.money===10 && x.locationId==="start"));
+  await f.act("22","entry",await offer());
+  assert.deepEqual(f.state.explorers.map(x=>[x.money,x.locationId]),[[10,"r5"],[6,"start"]]);
 });
 
 test("failed panel edit does not block narration, legacy status recovery is private and once only", async (t) => {

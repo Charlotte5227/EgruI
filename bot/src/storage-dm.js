@@ -6,6 +6,7 @@ import { logTurn } from "./conversation-log.js";
 import { active, body, perceivedView, roomView, senses, settings } from "./perception.js";
 import { runRoomSerial } from "./room-queue.js";
 import { changedMessage, containers, fingerprint, kinds, settle, stamp } from "./savings.js";
+import { broadcast } from "./story.js";
 
 const sessions = new Map();
 const ttl = 15 * 60_000;
@@ -79,6 +80,7 @@ export function storageIntent(text) {
   const kind = kinds.find(k => text.includes(k)) || (/たんす|箪笥/u.test(text) ? "タンス" : "");
   if (/(?:買い|買う|購入|売り|売る|いくら|買え|値段|商品|価格|くださいませんか|覚えて)/u.test(text) ||
       /(?:入れ|置か|預け|開け|設置し|回収し)ない/u.test(text)) return null;
+  if(kind==="タンス" && /動か|ずら|移動|移す|押す/u.test(text) && !/探|隠|回収|引き出|中身|裏|預|調べ|開け|入れ|設置/u.test(text))return null;
   const search = /探す|探し|調べ|捜す|手探り|覗く|裏を見|動かし|ずらし|めくる|裏を確認/u.test(text);
   const pickup = /持ち出|持っていく|持って行|持ち去|拾う|拾い|持ち帰/u.test(text);
   const collect = /取り出|引き出|出金|回収|開け|開く|開錠|解錠|取り戻|中身を取|お金を取/u.test(text);
@@ -371,6 +373,12 @@ export async function storageInteraction(i, stateClient, config) {
       return settle(draft, live.explorer, live.room, key, op);
     });
     await log(ctx, "探索者", "最終確認 ／ 確定");
+    if (!result.duplicate && !result.value.error && result.state && ["place","pickup"].includes(op.mode)) {
+      const signals=op.mode==="pickup"?{sight:"誰かが小さなものを拾い上げた。"}:
+        op.hidden?{sound:s.choice.kind==="タンス"?"家具を引きずるような音がした。":""}:
+        {sight:"部屋に"+s.choice.kind+"が置かれた。",sound:s.choice.kind==="タンス"?"重いものが床を擦る音がした。":""};
+      await broadcast({...ctx,config},result.state,entry.room,signals);
+    }
     return answer(result.value.error || result.value.text);
   });
 }
