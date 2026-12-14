@@ -44,7 +44,7 @@
 <div><span class="field-label">設置部屋</span><strong id="stRoom"></strong></div>
 <label id="stAmountLabel"><span class="field-label">預ける金額（万円）</span><input id="stAmount" class="field" type="number" step="1" inputmode="numeric" placeholder="金額を入力"></label>
 <label id="stPinLabel" hidden><span class="field-label">暗証番号（ゲーム用）</span><input id="stPin" class="field" type="password" autocomplete="new-password" placeholder="あとから設定も可能"></label>
-<div id="stRecoveryLabel" hidden><label><span class="field-label">隠し方・回収条件（任意）</span><input class="field" id="stRecovery" placeholder="例　棚をずらして奥を探す"></label>
+<div id="stRecoveryLabel" hidden><label><span class="field-label">置き方（任意）</span><input class="field" id="stPlacement" placeholder="例　窓際に置く"></label><label><span class="field-label">隠し方・回収条件（任意）</span><input class="field" id="stRecovery" placeholder="例　棚をずらして奥を探す"></label>
 <label class="check"><input type="checkbox" id="stHidden">部屋の通常描写から隠す</label></div>
 <div id="stTerms" hidden><span class="field-label">隠し方・回収条件</span><p id="stCondition"></p>
 <label class="check"><input type="checkbox" id="stApproved">運営が回収条件を満たしたことを確認済み</label></div>
@@ -184,7 +184,7 @@ function mayPlace(item,roomId){
   return storageKind(item)==='貯金箱'||!origin||origin===roomId;
 }
 function storageItemAction(x){
-  if(ownedContainer(x))return '<button class="btn small" data-store="place" data-item="'+esc(x.id)+'">設置</button> ';
+  if(ownedContainer(x))return (x.storedAmount?'中身 '+esc(fmt(x.storedAmount))+' ':'')+'<button class="btn small" data-store="place" data-item="'+esc(x.id)+'">設置</button> ';
   const s=x.savingId&&data.savings.find(row=>row.id===x.savingId);
   if(!s)return '';
   return '<button class="btn small" data-edit="saving" data-id="'+esc(s.id)+'">貯蓄 '+esc(fmt(s.amount))+'</button> ';
@@ -232,16 +232,16 @@ function refreshStorage(changeActor=false){
   $('#stItemLabel').hidden=!choosing;
   $('#stAmountLabel').hidden=!needsMoney;
   $('#stPinLabel').hidden=!(placing&&kind==='金庫');
-  $('#stRecoveryLabel').hidden=!(placing&&kind==='タンス');
-  $('#stTerms').hidden=!(mode==='collect'&&kind==='タンス');
-  $('#stCondition').textContent=s?.recovery||'回収条件の記録なし';
+  $('#stRecoveryLabel').hidden=!placing;
+  $('#stTerms').hidden=!(mode==='collect'&&(kind==='タンス'||s.hidden||s.recovery));
+  $('#stCondition').textContent=[s?.placement,s?.recovery].filter(Boolean).join(' ／ ')||'回収条件の記録なし';
   $('#stRoom').textContent=roomLabel(activeRoom(roomId))+(placing?'':'　'+(s?.name||kind)+' · '+fmt(s?.amount));
   const button=$('#stSubmit');
   try{
     const {wallet,balance}=checkStorage(storageContext());
     $('#stPreview').textContent=linking?'精算済みとして紐づけます。所持金と保管額は変更しません。':
       mode==='carry'?'空の貯金箱を選んだ探索者の所持品に戻します。':
-      '所持金　'+fmt(actor.money)+' → '+fmt(wallet)+'\n保管額　'+fmt(placing?0:s.amount)+' → '+fmt(balance);
+      '所持金　'+fmt(actor.money)+' → '+fmt(wallet)+'\n保管額　'+fmt(placing?(item.storedAmount??0):s.amount)+' → '+fmt(balance);
     button.disabled=false;
   }catch(error){
     $('#stPreview').textContent=error.message;button.disabled=true;
@@ -258,6 +258,7 @@ function checkStorage({mode,s,actor,item,amount,roomId}){
     if(!item||!storageItems(mode,s,actor).includes(item))throw Error('設置者の所持品または設置部屋の床に、紐づけられる品がありません。');
     if(!mayPlace(item,roomId))throw Error('この品は入手した部屋（'+roomLabel(activeRoom(acquiredRoom(item)))+'）から持ち運べません。');
     if(linking){
+      if(item.storedAmount)throw Error('中身のある貯金箱です。「貯蓄を設置」で残高ごと設置してください。');
       if(installed(s)||s.recoveredBy||s.status!=='保管中')throw Error('この貯蓄には紐づけられません。');
       return {};
     }
@@ -273,7 +274,9 @@ function checkStorage({mode,s,actor,item,amount,roomId}){
   if(!moneyOK(amount)||(!placing&&amount===0))throw Error('金額を万円単位の整数で指定してください。');
   if(mode==='collect'&&(s.kind==='金庫'||s.status!=='保管中'||s.recoveredBy||amount!==Number(s.amount)))throw Error('この方法では回収できません。');
   const change=mode==='collect'?-amount:amount;
-  const wallet=Number(actor.money)-change,balance=(placing?0:Number(s.amount))+change;
+  const held=placing?(item.storedAmount??0):0;
+  if(!moneyOK(held))throw Error('携帯中の保管額を確認してください。');
+  const wallet=Number(actor.money)-change,balance=Number(placing?held:s.amount)+change;
   if(wallet<0)throw Error('所持金が足りません。現在の所持金は'+fmt(actor.money)+'です。');
   if(!moneyOK(wallet)||!moneyOK(balance))throw Error('金額を確認してください。');
   return {wallet,balance};
@@ -295,7 +298,7 @@ function openStorage(mode,key,initialItem){
   $('#stAmount').min=mode==='place'?'0':'1';
   $('#stAmount').value=mode==='place'?'0':'';
   $('#stAmount').required=['place','deposit'].includes(mode);
-  $('#stApproved').required=mode==='collect'&&s.kind==='タンス';
+  $('#stApproved').required=mode==='collect'&&!!(s.kind==='タンス'||s.hidden||s.recovery);
   $('#stItem').innerHTML='';
   refreshStorage(true);
   if(initialItem){$('#stItem').value=initialItem;refreshStorage()}
@@ -319,7 +322,7 @@ async function applyStorage(ctx){
   const {wallet,balance}=checkStorage(ctx);
   const stamp=time();
   if(mode==='collect'){
-    if(s.kind==='タンス'&&!$('#stApproved').checked)throw Error('回収条件を確認してください。');
+    if((s.kind==='タンス'||s.hidden||s.recovery)&&!$('#stApproved').checked)throw Error('回収条件を確認してください。');
     withdrawStorage(s,actor);
     return actor.name+' が '+fmt(amount)+' を回収しました。';
   }
@@ -339,10 +342,10 @@ async function applyStorage(ctx){
     if(kind==='金庫'&&$('#stPin').value){
       s.safeSalt=id();s.safeHash=await safeDigest(s.safeSalt,$('#stPin').value);
     }
-    if(kind==='タンス'){
-      s.recovery=$('#stRecovery').value.trim();
-      s.hidden=$('#stHidden').checked;
-    }
+    s.placement=$('#stPlacement').value.trim();
+    s.recovery=$('#stRecovery').value.trim();
+    s.hidden=$('#stHidden').checked;
+    delete item.storedAmount;
     data.savings.unshift(s);
   }
   if(mode==='place'||mode==='link'){
@@ -365,7 +368,7 @@ document.addEventListener('click',e=>{
 $('#storageForm').addEventListener('input',e=>{
   if(e.currentTarget.dataset.busy)return;
   if(['stActor','stItem'].includes(e.target.id)){
-    $('#stPin').value='';$('#stRecovery').value='';
+    $('#stPin').value='';$('#stRecovery').value='';$('#stPlacement').value='';
     $('#stHidden').checked=false;$('#stApproved').checked=false;
   }
   refreshStorage(e.target.id==='stActor');
@@ -442,7 +445,7 @@ function openSafe(key){
   const dlg=$('#safeDialog'),form=$('#safeForm');
   form.dataset.key=key;
   $('#safeTitle').textContent=(s.name||'金庫')+' の照合・回収';
-  $('#safeSummary').textContent=getName('room',s.roomId)+'　保管額 '+fmt(s.amount);
+  $('#safeSummary').textContent=getName('room',s.roomId)+'　保管額 '+fmt(s.amount)+(s.hidden||s.recovery?'　回収条件を確認　'+[s.placement,s.recovery].filter(Boolean).join(' ／ '):'');
   $('#safeActor').innerHTML='<option value="">'+(options?'探索者を選択':'この部屋に探索者がいません')+'</option>'+options;
   $('#safeCode').value='';$('#safeResult').textContent='';
   $('#safeSubmit').disabled=!available.some(x=>Number(s.attempts?.[x.id]??0)<3);
@@ -516,7 +519,7 @@ function formFor(kind,x){let f='';
 if(kind==='explorer'){let miss=x?.missingParts||[],states=['探索中','生還','死亡'];if(x?.status==='void')states.push('void');f=input('名前','name',x?.name,'text',false,'探索者名')+select('状態','status',states.map(s=>'<option '+(x?.status===s?'selected':'')+'>'+s+'</option>').join(''),x?.status)+input('人物設定','personality',x?.personality,'text',true,'自由記述')+select('現在位置','locationId',roomOptions(x?.locationId),x?.locationId)+input('所持金（万円）','money',x?.money??10,'number')+input('通過した扉の枚数','passedDoors',x?.passedDoors,'number')+area('身体部位ごとの欠損状態（チェック項目＋補足）','bodyNotes',x?.bodyNotes,true,'')+'<div class="full"><span class="field-label">欠損部位</span><div class="check-wrap">'+['左目','右目','左耳','右耳','鼻','口','心臓','脳','左肺','右肺','左腕','右腕','左足','右足','指','左手の親指','左手の人差指','左手の中指','左手の薬指','左手の小指','右手の親指','右手の人差指','右手の中指','右手の薬指','右手の小指','左足の親指','左足の人差指','左足の中指','左足の薬指','左足の小指','右足の親指','右足の人差指','右足の中指','右足の薬指','右足の小指'].map(s=>'<label class="check"><input type="checkbox" name="missingParts" value="'+s+'" '+(miss.includes(s)?'checked':'')+'>'+s+'</label>').join('')+'</div><span class="field-hint">新規探索者の初期所持金は10万円です。生還後の再挑戦分は運営が手動で記録してください。voidは専用画面から影響範囲を確認して処理します。</span></div>'+area('通過経路・訪問した部屋（自由記述）','routeNotes',x?.routeNotes,true)+habitControls(x)+area('運営メモ','notes',x?.notes,true);}
 if(kind==='room'){let roomKeeper=x&&data.keepers.find(k=>k.id===x.keeperId||k.roomId===x.id);f=input('部屋名','name',x?.name,'text',false,'この空間を表す名前')+input('深度','depth',x?.depth,'number')+input('層（深度から自動決定）','layer',x?.isInitial?'入口':Number(x?.depth)>0?'第'+Math.floor(Number(x?.depth))+'層':'入口','text',false,'深度に基づく固定表記',true)+input('部屋識別コード','code',x?.code,'text',false,'未入力なら自動発行')+area('探索者に見える部屋の説明','description',x?.description,true,'公開情報だけを記録')+select('生成者（最初の部屋は空欄）','creatorId',explorerOptions(x?.creatorId),x?.creatorId)+'<div class="full"><span class="field-label">店員</span><span class="field-hint">'+(roomKeeper?'生成済み：'+esc(roomKeeper.name):'店員は部屋の生成時にBotが作成します。この画面での設定は不要です。')+'</span></div>'+area('訪問者（探索者名を1行に1名）','visitorsText',(x?.visitorIds||[]).map(id=>getName('explorer',id)).filter(n=>n!=='—').join('\n'),true)+input('残留物 / 商品','residue',x?.residue,'text',true,'自由記述')+area('運営メモ','notes',x?.notes,true);for(let i=0;i<3;i++){let d=x?.doors?.[i]||{};f+='<div class="full door-form"><h4>扉 '+(i+1)+'</h4><div class="door-grid"><label>価格（万円）<input class="field" name="door'+i+'_price" type="number" value="'+esc(d.price??'')+'"></label><label>状態<select class="field" name="door'+i+'_status">'+['未設定','未開封','開放','通過済み','閉鎖'].map(s=>'<option '+(d.status===s?'selected':'')+'>'+s+'</option>').join('')+'</select></label><label>備考<input class="field" name="door'+i+'_notes" value="'+esc(d.notes||'')+'"></label></div><span class="field-hint">接続先の部屋は事前登録しません。Discordで探索者が扉を開いた瞬間に生成されます。</span></div>'}f+='<label class="check full"><input type="checkbox" name="isInitial" '+(x?.isInitial?'checked':'')+'>最初の部屋</label>';}
 if(kind==='item'){f=input('名称','name',x?.name,'text',false,'アイテム名')+select('ランク','rank',RANKS.map(s=>'<option '+(x?.rank===s?'selected':'')+'>'+s+'</option>').join(''),x?.rank)+input('価格（万円・未確定は空欄）','price',x?.price,'number')+select('所在','location',['未設定','採用済みアイテム','room','explorer','shop'].map((s,i)=>'<option value="'+(['','catalog','room','explorer','shop'][i])+'" '+(x?.location===['','catalog','room','explorer','shop'][i]?'selected':'')+'>'+(['未設定','採用済みアイテム','部屋','探索者の所持','売買所'][i])+'</option>').join(''),x?.location)+select('部屋','roomId',roomOptions(x?.roomId))+select('所持者','ownerId',explorerOptions(x?.ownerId))+select('作成者（直接痕跡の追跡）','createdBy',explorerOptions(x?.createdBy))+area('効果説明','effect',x?.effect,true,'効果は運営が記録')+area('運営メモ','notes',x?.notes,true);}
-if(kind==='saving'){f=(x?'':'<div class="banner full">手動記録です。所持金や所持品は変わりません。連動させる場合は一覧の「＋ 貯蓄を設置」を選んでください。</div>')+input('名称','name',x?.name,'text',false,'名称')+select('種類','kind',['貯金箱','タンス','金庫','裸の現金','放置アイテム','その他'].map(s=>'<option '+(x?.kind===s?'selected':'')+'>'+s+'</option>').join(''),x?.kind)+select('設置部屋','roomId',roomOptions(x?.roomId))+select('設置者','placedBy',explorerOptions(x?.placedBy))+input('貯蓄額（万円）','amount',x?.amount,'number')+select('状態','status',['保管中','回収済み','消滅','その他'].map(s=>'<option '+(x?.status===s?'selected':'')+'>'+s+'</option>').join(''),x?.status)+select('回収者','recoveredBy',explorerOptions(x?.recoveredBy))+((x?.kind==='タンス')?'<label class="full check"><input type="checkbox" name="hidden" '+(x.hidden?'checked':'')+'>部屋の通常描写から隠す</label>':'')+safeFields(x)+area('隠し方 / 回収条件','recovery',x?.recovery,true,'金庫の番号は自動照合用の欄へ入力')+'<div class="full"><span class="field-label">金庫の入力回数（探索者ごとに最大3回の仕様を参照）</span><div class="form-grid">'+data.explorers.map(e=>'<label><span class="field-label">'+esc(e.name)+'</span><input class="field" type="number" min="0" name="attempt_'+e.id+'" value="'+esc(x?.attempts?.[e.id]??0)+'"></label>').join('')+'</div><span class="field-hint">照合ごとに自動で記録します。必要に応じて運営が修正できます。</span></div>'+area('回収履歴・運営メモ','notes',x?.notes,true);}
+if(kind==='saving'){f=(x?'':'<div class="banner full">手動記録です。所持金や所持品は変わりません。連動させる場合は一覧の「＋ 貯蓄を設置」を選んでください。</div>')+input('名称','name',x?.name,'text',false,'名称')+select('種類','kind',['貯金箱','タンス','金庫','裸の現金','放置アイテム','その他'].map(s=>'<option '+(x?.kind===s?'selected':'')+'>'+s+'</option>').join(''),x?.kind)+select('設置部屋','roomId',roomOptions(x?.roomId))+select('設置者','placedBy',explorerOptions(x?.placedBy))+input('貯蓄額（万円）','amount',x?.amount,'number')+select('状態','status',['保管中','回収済み','消滅','その他'].map(s=>'<option '+(x?.status===s?'selected':'')+'>'+s+'</option>').join(''),x?.status)+select('回収者','recoveredBy',explorerOptions(x?.recoveredBy))+area('置き方','placement',x?.placement,true)+'<label class="full check"><input type="checkbox" name="hidden" '+(x?.hidden?'checked':'')+'>部屋の通常描写から隠す</label>'+safeFields(x)+area('隠し方 / 回収条件','recovery',x?.recovery,true,'金庫の番号は自動照合用の欄へ入力')+'<div class="full"><span class="field-label">金庫の入力回数（探索者ごとに最大3回の仕様を参照）</span><div class="form-grid">'+data.explorers.map(e=>'<label><span class="field-label">'+esc(e.name)+'</span><input class="field" type="number" min="0" name="attempt_'+e.id+'" value="'+esc(x?.attempts?.[e.id]??0)+'"></label>').join('')+'</div><span class="field-hint">照合ごとに自動で記録します。必要に応じて運営が修正できます。</span></div>'+area('回収履歴・運営メモ','notes',x?.notes,true);}
 if(kind==='keeper'){f=input('店員名','name',x?.name,'text',false,'名前')+select('部屋','roomId',roomOptions(x?.roomId))+input('所持金（万円）','money',x?.money,'number')+area('収支・取引履歴（手動記録）','ledger',x?.ledger,true)+area('運営メモ','notes',x?.notes,true);}
 if(kind==='event'){f='<label class="check full"><input type="checkbox" name="isEventTemplate" '+(x?.isEventTemplate?'checked':'')+'>AIが任意で選べるイベント候補として登録</label>'+input('イベント名','title',x?.title,'text',true,'自由記述')+area('イベント内容・起こりうる影響','description',x?.description,true)+input('扉価格との目安（自由記述）','priceGuidance',x?.priceGuidance,'text',true,'例：高額な扉で起こることがある')+select('記録種別','kind',['取引','遭遇','譲渡','協力','情報共有','移動','イベント','その他'].map(s=>'<option '+(x?.kind===s?'selected':'')+'>'+s+'</option>').join(''),x?.kind)+select('探索者','explorerId',explorerOptions(x?.explorerId))+select('部屋','roomId',roomOptions(x?.roomId))+input('金額（万円・任意）','amount',x?.amount,'number')+area('運営メモ','notes',x?.notes,true);}
 return '<div class="form-grid">'+f+'</div>'}

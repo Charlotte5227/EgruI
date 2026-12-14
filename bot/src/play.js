@@ -8,6 +8,7 @@ import { currentQuote, cancelTrade, trade, takeItem, salesFor } from "./shop.js"
 import { dialogue, logTurn } from "./conversation-log.js";
 import { explicitMethod, manageMemo, methods, negated, recall, rememberRequest, unavailable } from "./memory.js";
 import { recordRuntimeError } from "./runtime-log.js";
+import { storageMessage } from "./storage-dm.js";
 
 const mutedMentions = { parse: [], repliedUser: false };
 const clean = (v) => String(v || "").normalize("NFKC").trim();
@@ -260,6 +261,12 @@ export async function processRoomMessage(message, stateClient, config) {
     if (!room || room.id !== origin.id || !explorer || explorer.locationId !== room.id) return message.reply("現在地が変わりました。/status を確認してください。");
     if (state.botReceipts?.some((x) => x.actionId === message.id)) return;
     const ctx = makeContext(message, guild, channel, state, room, explorer, text, scope, stateClient, config);
+    try {
+      if (await storageMessage(ctx, message.content, dm)) return;
+    } catch (error) {
+      await recordRuntimeError("Storage DM", new Error("貯蓄DMを送信・処理できませんでした。"), { messageId: message.id });
+      return message.reply({ content: "貯蓄の操作はBotとのDMで行います。DMの受信設定を確認し、改めてBotにDMしてください。", allowedMentions: mutedMentions });
+    }
     ctx.memoryCommand = !!rememberRequest(text);
     await logTurn(ctx, "探索者", message.content, message.createdTimestamp);
     if (settings(state).gameMode === "paused") return ctx.reply("現在、運営がゲーム進行を一時停止しています。");

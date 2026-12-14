@@ -24,8 +24,9 @@ export function roomView(state, room) {
   const objects = [room.objects, room.visibleObjects].flatMap((v) => Array.isArray(v) ? v : v ? [v] : [])
     .filter((x) => x && !x.hidden && !x.voided && !x.archived)
     .map((x) => typeof x === "string" ? x : x.name || x.label || x.kind).filter(Boolean);
-  const savings = (state.savings || []).filter((x) => here(x) && x.status !== "回収済み" && !x.recoveredBy && !x.hidden)
-    .map(({ name, kind }) => ({ name, kind }));
+  const savings = (state.savings || []).filter((x) => here(x) && !x.hidden &&
+    (x.itemId && x.status === "回収済み" || (!x.recoveredBy && x.status !== "回収済み" && x.status !== "消滅")))
+    .map(({ name, kind, placement }) => ({ name, kind, ...(placement ? { placement } : {}) }));
   return {
     base: String(room.narrationTemplate || room.description || room.name || (room.isInitial ? "始まりの部屋" : "")).split("\n発生した出来事:")[0].slice(0, 1800),
     currentDescription: room.narrationTemplate && room.description && room.description !== room.narrationTemplate

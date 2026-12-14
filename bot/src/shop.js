@@ -212,7 +212,11 @@ async function confirm(ctx, quote) {
     const key = item.catalogKey || item.name.toLocaleLowerCase("ja");
     for (const other of draft.items || []) if ((other.catalogKey || other.name?.toLocaleLowerCase("ja")) === key && (other.price === "" || other.price == null)) other.price = offer.price;
     const purchasedItemId = randomUUID();
+    // A keeper may have collected a full piggy bank after a death. Only transfer its contents once.
+    const storedAmount = item.name === "貯金箱" && item.storedAmount > 0 ? item.storedAmount : 0;
+    if (storedAmount) delete item.storedAmount;
     draft.items.unshift({ id: purchasedItemId, name: item.name, rank: item.rank, effect: item.effect, price: offer.price,
+      ...(storedAmount ? { storedAmount } : {}),
       location: "explorer", ownerId: actor.id, roomId: "", catalogKey: key, obtainedFromKeeperId: keeper.id,
       createdAt: now(), boughtAt: now() });
     if (keeper?.money != null) keeper.money = Number(keeper.money || 0) + offer.price;

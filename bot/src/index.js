@@ -5,6 +5,7 @@ import { StateClient } from "./state-client.js";
 import { backfillRoomCodes } from "./room-codes.js";
 import { loadRulebooks, rulebookStatus } from "./ai.js";
 import { processRoomMessage } from "./play.js";
+import { storageInteraction } from "./storage-dm.js";
 import { retireRoomButtons } from "./discord-world.js";
 import { recordRuntimeError } from "./runtime-log.js";
 
@@ -50,6 +51,10 @@ client.once(Events.ClientReady, (readyClient) => {
 
 client.on(Events.InteractionCreate, async (interaction) => {
   try {
+    if (interaction.customId?.startsWith("sav:")) {
+      await storageInteraction(interaction, stateClient, config);
+      return;
+    }
     if (!interaction.guild || (config.guildId && interaction.guildId !== config.guildId)) return;
     if (interaction.isChatInputCommand()) await handleCommand(interaction, stateClient, config);
     else if (interaction.isButton()) await handleComponent(interaction, stateClient, config);

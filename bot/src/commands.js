@@ -774,6 +774,8 @@ export async function handleCommand(i, stateClient, config) {
     }
     await i.editReply("**" + x.name + "** · " + x.status + "\n場所: " + (room?.name || "不明") + " · 深度 " + (room?.depth ?? "—") +
       "\n所持金: " + Number(x.money || 0).toLocaleString("ja-JP") + "万円\n通過扉: " + Number(x.passedDoors || 0) + "枚\n身体: " + ((x.missingParts || []).join("、") || "記録なし") +
+      (state.items || []).filter(it => it.ownerId === x.id && !it.archived && !it.voided && it.location === "explorer" && it.storedAmount > 0)
+        .map(it => "\n携帯中の貯金箱 " + it.id.slice(-6) + " ／ " + it.storedAmount + "万円").join("") +
       (roomThread ? "\n部屋の会話: " + roomThread.toString() + "　個別の描写は /look" : "\n部屋に接続できません。運営にお知らせください。"));
     if (roomThread && x.status === "探索中" && settingsOf(state).gameMode !== "paused") {
       if (room.isInitial && !x.lastRoomGuide && !x.arrivalId) {
