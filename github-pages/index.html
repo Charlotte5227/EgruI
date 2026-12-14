@@ -313,7 +313,7 @@ function lorePage(){
   if(!owner)return top+empty('まだ'+title+'がいません','ゲーム内での生成後に表示されます。');
   const options=list.map(x=>'<option value="'+esc(x.id)+'" '+(x.id===owner.id?'selected':'')+'>'+esc(loreKind==='keepers'?getName('room',x.roomId)+' ／ ':'')+esc(loreName(x))+'</option>').join('');
   const rows=owner[prop]||[];
-  const intro=loreKind==='keepers'?'恩義と信頼は特別な値引きの判断に使われます。返礼済みの恩義は再利用できません。':'外見や痕跡は探索者に伝わります。秘密や運営用の情報は書かないでください。';
+  const intro=loreKind==='keepers'?'恩義と信頼は特別な値引きの判断に使われます。返礼済みの恩義は再利用できません。':loreKind==='rooms'?'書き置きは「視覚」の痕跡に残ります。新しい行動を確認するには「最新に更新」を押してください。隠し場所や暗証番号は書かないでください。':'着用品と外から分かる欠損は自動で反映されます。外見や痕跡は探索者に伝わります。秘密や運営用の情報は書かないでください。';
   return top+'<div class="card lore"><label><span class="field-label">'+title+'を選択</span><select id="lorePick">'+options+'</select></label>'+
     '<p class="footnote">'+intro+'</p>'+
     (profile==='appearance'?appearancePanel(owner):'')+
