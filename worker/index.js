@@ -35,6 +35,87 @@ const html = String.raw`<!doctype html>
 @media(max-height:620px){#storageDialog .dialog-body{max-height:calc(90dvh - 145px)}}
 @media(max-width:680px){.heading .actions .btn[data-store="place"]{flex:1 0 100%}}
 .usage-link{display:flex;align-items:center;width:100%;gap:14px;padding:13px 18px;margin-bottom:18px;border-radius:12px;border:1px solid #cfdfd3;background:#f9fcf9;color:#173a2e;font-size:14px;text-align:left}.usage-link b{margin-left:auto;font-size:13px}.usage-link:hover{background:#eaf5da}.u-numbers,.u-columns{display:grid;gap:18px;grid-template-columns:repeat(2,minmax(0,1fr))}.u-numbers{grid-template-columns:repeat(3,minmax(0,1fr))}.u-summary{background:#142e26;color:#fff;padding:26px}.u-numbers strong{font-size:clamp(21px,2.4vw,34px);display:block;margin:5px 0;overflow-wrap:anywhere}.u-numbers div:first-child strong{color:#d3f477}.u-numbers small,.u-numbers span{color:#c4d7cf;font-size:13px}.u-meter{margin-top:23px;font-size:13px}.u-meter>div:first-child,.u-line,.u-tools{display:flex;justify-content:space-between;align-items:center;gap:12px}.u-track{background:#3c544a;border-radius:8px;height:9px;margin-top:10px;overflow:hidden}.u-track div{height:100%;background:#d3f477}.u-amber .u-track div{background:#ffbf75}.u-amber b{color:#ffcf98}.u-note,.u-empty p,.u-line small{font-size:13px;color:#52675f;line-height:1.7}.u-tools{margin:26px 0 12px}.u-tools h2,.u-columns h3{margin:0;font-size:17px}.u-tabs{display:flex;gap:4px}.u-tabs button{background:white;border:1px solid #d7e3d9;border-radius:9px;padding:9px 17px;font-size:14px}.u-tabs button[aria-pressed=true]{background:#234b3d;color:#fff}.u-line{border-bottom:1px solid #e7ede9;padding:14px 0;font-size:15px;overflow-wrap:anywhere}.u-line small{display:block;margin-top:4px}.u-line>div:last-child{text-align:right;flex-shrink:0}#usageMonth{width:auto;min-height:41px;font-size:16px}.u-columns .card{min-width:0}@media(max-width:900px){.u-columns{grid-template-columns:1fr}.u-summary{padding:18px}}@media(max-width:620px){.u-numbers{grid-template-columns:repeat(2,minmax(0,1fr));gap:14px 8px}.u-numbers div:first-child{grid-column:1/-1}.u-numbers div:first-child strong{font-size:32px}.u-meter>div:first-child{flex-wrap:wrap;gap:5px}.u-line small{font-size:12px}.usage-link{flex-wrap:wrap;gap:6px 10px;padding:12px}.usage-link span{order:3;width:100%}}
+/* Long lists scroll inside the workspace. Keep filters and column headings in place. */
+@media(min-width:681px){.shell>aside{position:sticky;top:0;height:100vh;height:100dvh;overflow-y:auto;align-self:start}}
+#main .record-scroll{max-height:54vh;max-height:var(--list-height,54dvh);min-width:0;overflow:auto;scrollbar-color:#92aa9e #e7eee9;scroll-padding-top:46px;overflow-anchor:none}
+#main .record-scroll:focus-visible{outline:3px solid #789a52;outline-offset:2px}
+#main .record-scroll th{position:sticky;top:0;z-index:1;background:#edf3ee;color:#415a50;box-shadow:inset 0 -1px #d7e2da;white-space:nowrap}
+#main .record-scroll td{overflow-wrap:anywhere}
+#main .record-scroll tbody tr:hover{background:#f7faf6}
+#main .record-scroll .btn{white-space:nowrap}
+#main .record-scroll .quick-item,#main .record-scroll .room-card,#main .record-scroll .event{min-width:0;overflow-wrap:anywhere}
+#main .record-scroll:not(.table-wrap){padding-right:5px;align-content:start}
+#main[data-view="explorers"] td:first-child{width:32%;min-width:138px}
+#main[data-view="explorers"] td:first-child .muted{font-size:12px;line-height:1.6;margin-top:4px}
+#main[data-view="explorers"] td:nth-child(n+4),#itemResults td:nth-child(3){white-space:nowrap;font-variant-numeric:tabular-nums}
+#main[data-view="explorers"] td:first-child .name,.record-scroll td.name{font-size:14px}
+#main[data-view="explorers"] .toolbar-note,#main[data-view="rooms"] .toolbar-note,#itemCount{font-size:13px;color:#3d594e;font-weight:600;font-variant-numeric:tabular-nums}
+#main[data-view="items"] .split,#main[data-view="economy"] .dash-grid{align-items:start}
+#main[data-view="rooms"] .record-scroll{grid-auto-rows:max-content}
+#main .lore-row>div{min-width:0}
+@media(min-width:681px) and (max-width:1120px){
+  #main .record-scroll :is(th,td){padding:10px 8px}
+  #main[data-view="explorers"] table{min-width:540px}
+}
+@media(max-width:680px){
+  #main:is([data-view="explorers"],[data-view="items"],[data-view="rooms"]){padding-top:14px}
+  #main:is([data-view="explorers"],[data-view="items"],[data-view="rooms"]) .heading{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:center;margin-bottom:14px}
+  #main:is([data-view="explorers"],[data-view="items"],[data-view="rooms"]) .heading :is(.eyebrow,.sub){display:none}
+  #main:is([data-view="explorers"],[data-view="items"],[data-view="rooms"]) .heading h1{font-size:23px}
+  #main .item-search{gap:7px;margin-bottom:10px}
+  #main .searchbar{display:grid;grid-template-columns:minmax(0,1fr) auto;margin-bottom:10px}
+  #main .searchbar input{min-width:0;font-size:16px;max-width:none}
+  #main .record-scroll{scroll-padding-top:0}
+  #main #itemResults .record-scroll,#main[data-view="explorers"] .record-scroll{overflow:auto;border:0;border-radius:12px;padding-right:3px}
+  #main[data-view="explorers"] .record-scroll :is(table,tbody){display:block;min-width:0}
+  #main[data-view="explorers"] thead{display:none}
+  #main[data-view="explorers"] tr{display:grid;grid-template-columns:minmax(0,1fr) auto auto;align-items:center;gap:8px 12px;border:1px solid #dce6de;background:#fff;border-radius:12px;padding:12px;margin-bottom:9px}
+  #main[data-view="explorers"] td{border:0;padding:0;width:auto;min-width:0}
+  #main[data-view="explorers"] td:first-child{grid-column:1/3}
+  #main[data-view="explorers"] td:first-child .name{font-size:16px}
+  #main[data-view="explorers"] td:first-child .muted{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+  #main[data-view="explorers"] td:nth-child(2){text-align:right;align-self:start}
+  #main[data-view="explorers"] td:nth-child(3){grid-column:1/3}
+  #main[data-view="explorers"] td:nth-child(3)::before{content:"現在位置　"}
+  #main[data-view="explorers"] td:nth-child(4)::before{content:"所持金　"}
+  #main[data-view="explorers"] td:nth-child(5)::before{content:"通過扉　"}
+  #main[data-view="explorers"] td::before{color:#687d72;font-size:11px}
+  #main[data-view="explorers"] td:nth-child(4){white-space:normal;font-weight:650}
+  #main[data-view="explorers"] td:nth-child(4)::before{font-weight:400}
+  #main[data-view="explorers"] td:last-child{grid-column:3;grid-row:2/4}
+  #main[data-view="explorers"] .row-actions button{min-width:60px;min-height:40px}
+  #main .record-scroll.table-wrap tr:last-child{margin-bottom:0}
+  #main[data-view="maintenance"] .record-scroll{scroll-padding-top:46px}
+}
+#main:is([data-view="explorers"],[data-view="rooms"]){padding-bottom:16px}
+#main[data-view="items"]{padding-bottom:24px}
+#main[data-view="items"] #itemCount{text-align:right;min-width:8em}
+#main .record-scroll table{border-spacing:0}
+@media(min-width:681px){
+  #main[data-view="explorers"] td:first-child .muted{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+  #main :is(.record-scroll.table-wrap,.record-scroll.cards3){background:#fff}
+  #main .record-scroll.cards3{background:transparent}
+}
+@media(max-width:680px){
+  #main:is([data-view="explorers"],[data-view="rooms"]){padding-bottom:calc(74px + env(safe-area-inset-bottom))}
+  #main[data-view="items"]{padding-bottom:calc(88px + env(safe-area-inset-bottom))}
+  #main .searchbar input{width:100%}
+  #main[data-view="items"] #itemCount{min-width:0}
+  #main .item-search{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media(min-width:681px) and (max-height:680px){
+  #main[data-view] .eyebrow{display:none}
+  #main[data-view] .heading{margin-bottom:12px}
+  #main[data-view]{padding-top:16px}
+}
+@media(max-height:520px){
+  #main[data-view] .heading{margin-bottom:10px}
+  #main[data-view] .heading .sub{display:none}
+  #main[data-view] .item-search{display:flex;flex-wrap:wrap}
+  #main[data-view] .item-search input{flex:2 1 190px}
+  #main[data-view] .item-search select{flex:1 1 110px}
+}
+@media print{#main .record-scroll{max-height:none;overflow:visible}#main[data-view="explorers"] td:first-child .muted{display:block;overflow:visible}}
 </style></head><body>
 <div class="shell"><aside><div class="brand"><div class="brand-mark">E</div><div><strong>エグルアイ</strong><small>運営室</small></div></div><nav id="sideNav" class="nav"></nav><div class="aside-foot">共有ダンジョン管理<br>運営記録を手動で管理します</div></aside><div class="work"><header class="topbar"><div class="crumb">管理コンソール　/　<span id="crumb">ダッシュボード</span></div><div class="operator"><div class="avatar">運</div><span id="operator">運営者</span></div></header><main id="main" class="content"></main></div></div><nav id="mobileNav" class="mobile-nav"></nav>
 <dialog id="editor" class="dialog"><form id="editForm" class="dialog-inner"><div class="dialog-head"><h2 id="dialogTitle">記録を追加</h2><button type="button" class="x" data-close aria-label="閉じる">×</button></div><div id="dialogBody" class="dialog-body"></div><div class="dialog-foot"><div id="dialogLeft"></div><div class="actions"><button type="button" class="btn" data-close>キャンセル</button><button type="submit" class="btn primary">保存する</button></div></div></form></dialog><dialog id="confirm" class="dialog"><div class="dialog-inner"><div class="dialog-head"><h2>処理内容の確認</h2><button class="x" data-close aria-label="閉じる">×</button></div><div id="confirmBody" class="dialog-body"></div><div class="dialog-foot"><button class="btn" data-close>戻る</button><button id="confirmDo" class="btn danger">確認して実行</button></div></div></dialog><dialog id="references" class="dialog"><div class="dialog-inner"><div class="dialog-head"><h2 id="referencesTitle">利用箇所</h2><button class="x" data-close aria-label="閉じる">×</button></div><div id="referencesBody" class="dialog-body"></div><div class="dialog-foot"><button class="btn" data-close>閉じる</button></div></div></dialog><input id="backupFile" type="file" accept="application/json,.json" hidden>
@@ -218,12 +299,13 @@ function lorePage(){
     (profile?'<form data-lore-form="profile">'+area(profile==='persona'?'性格・口調・接客姿勢':'公開する外見','text',owner[profile]||'',true,profile==='persona'?'未記入ならBotが補います':'例　古びた赤い外套を着ている')+
     '<button class="btn small" type="submit">設定を保存</button></form>':'')+
     '<div class="card-head"><h2>'+caption+'　<span class="badge">'+rows.length+'件</span></h2><button data-lore="add" class="btn small primary">＋ 追加</button></div><div id="loreForm"></div>'+
+    '<div class="lore-records">'+
     rows.map((r,i)=>{
       const x=data.explorers.find(a=>a.id===r.person);
       const who=x?loreName(x):r.person?'過去の探索者':'';
       const tag=sensesLabels[r.sense]||r.kind||'呼び名';
       return '<div class="lore-row"><div><span class="badge '+(r.spent?'amber':'green')+'">'+esc(tag)+(r.spent?' ・ 返礼済み':'')+'</span> '+esc(who)+'<p>'+esc(r.text)+'</p><small class="muted">'+esc(r.at?new Date(r.at).toLocaleString('ja-JP',{timeZone:'Asia/Tokyo'}):'')+'</small></div><div class="actions"><button class="btn small" data-lore="edit" data-i="'+i+'">編集</button><button data-lore="remove" class="btn small danger" data-i="'+i+'">削除</button></div></div>';
-    }).join('')+(!rows.length?empty('まだ記録がありません','記録された内容がここに並びます。'):'')+'</div>';
+    }).join('')+'</div>'+(!rows.length?empty('まだ記録がありません','記録された内容がここに並びます。'):'')+'</div>';
 }
 function loreEdit(i){
   const [,prop]=loreTabs[loreKind];
@@ -285,11 +367,92 @@ document.addEventListener('click',async e=>{
   if(a==='cancel')$('#loreForm').innerHTML='';
   if(a==='remove')saveLore(b.dataset.i,null);
 });
-function render(){nav();let v=({lore:lorePage,usage:usage,dashboard:dashboard,explorers:explorers,rooms:rooms,items:items,economy:economy,history:history,maintenance:maintenance,void:voidPage})[page]||dashboard;$('#main').innerHTML=v();}
+const listHosts={
+  explorers:[':scope > .table-wrap'], items:['#itemResults .table-wrap'], rooms:[':scope > .cards3'],
+  economy:['.dash-grid .quick-list'], maintenance:['.quick-list','.filter-row + .table-wrap'],
+  history:['.quick-list','.timeline'], lore:['.lore-records'], dashboard:['.dash-grid .table-wrap','.dash-grid .quick-list']
+};
+function resizeLists(){
+  const navHeight=$('#mobileNav').offsetHeight;
+  for(const box of document.querySelectorAll('#main .record-scroll')){
+    const top=box.getBoundingClientRect().top+window.scrollY;
+    const height=window.innerHeight-navHeight;
+    const primary=box.hasAttribute('data-main-list');
+    const usable=height-top-(navHeight?14:24);
+    box.style.setProperty('--list-height',Math.max(185,Math.floor(primary ? usable : Math.min(height*.54,Math.max(usable,height*.4))))+'px');
+    box.rangeUpdate?.();
+  }
+}
+window.addEventListener('resize',resizeLists);
+function bindRange(box){
+  const label=page==='items'?$('#itemCount'):$('#main .toolbar-note');
+  if(!label)return;
+  const rows=box.querySelectorAll(page==='rooms'?'article':'tbody tr');
+  if(!rows.length)return;
+  const suffix=page==='rooms'?' 部屋':' 件';
+  const head=box.querySelector('thead');
+  function update(){
+    const frame=box.getBoundingClientRect();
+    const top=frame.top+box.clientTop;
+    const bottom=top+box.clientHeight;
+    const from=top+(head?.offsetHeight||0);
+    // Binary search tolerates different row heights and multi-column room cards.
+    function lowerBound(before){
+      let lo=0,hi=rows.length;
+      while(lo<hi){const mid=(lo+hi)>>1;if(before(rows[mid].getBoundingClientRect()))lo=mid+1;else hi=mid}
+      return lo;
+    }
+    const first=lowerBound(rect=>rect.bottom<=from+1);
+    const last=lowerBound(rect=>rect.top<bottom-1);
+    const value=(last>first && (first>0||last<rows.length)?(first+1)+'–'+last+' / ':'')+rows.length+suffix;
+    if(label.textContent!==value)label.textContent=value;
+  }
+  let frame=0;
+  box.rangeUpdate=update;
+  box.addEventListener('scroll',()=>{
+    if(!frame)frame=requestAnimationFrame(()=>{frame=0;if(box.isConnected)update()});
+  },{passive:true});
+}
+function setupLists(saved=[]){
+  const main=$('#main');
+  const selectors=listHosts[page];
+  if(!selectors)return;
+  const primary=['items','explorers','rooms'].includes(page);
+  const boxes=[...main.querySelectorAll(selectors.join(','))];
+  boxes.forEach((box,i)=>{
+    box.classList.add('record-scroll');
+    box.tabIndex=0;
+    box.setAttribute('role','region');
+    box.setAttribute('aria-label',(box.closest('.card')?.querySelector('h2')?.textContent||$('#crumb').textContent)+' 一覧');
+    if(primary){box.setAttribute('data-main-list','');bindRange(box)}
+  });
+  resizeLists();
+  boxes.forEach((box,i)=>{
+    if(saved[i]){
+      box.scrollLeft=saved[i].x;
+      box.scrollTop=saved[i].y;
+      box.rangeUpdate?.();
+    }
+  });
+}
+const listScope=()=>[page,page==='lore'?loreKind+':'+loreId:'',page==='maintenance'?$('#maintKind')?.value:''].join('/');
+function render(){
+  const main=$('#main');
+  const scope=listScope();
+  const same=main.dataset.view===page;
+  const saved=main.dataset.scope===scope?[...main.querySelectorAll('.record-scroll')].map(box=>({x:box.scrollLeft,y:box.scrollTop})):[];
+  nav();
+  const view=({lore:lorePage,usage:usage,dashboard:dashboard,explorers:explorers,rooms:rooms,items:items,economy:economy,history:history,maintenance:maintenance,void:voidPage})[page]||dashboard;
+  main.dataset.view=page;
+  main.innerHTML=view();
+  main.dataset.scope=listScope();
+  if(!same)window.scrollTo(0,0);
+  setupLists(saved);
+}
 function dashboard(){let active=data.explorers.filter(x=>!x.archived&&x.status==='探索中'),needs=data.explorers.filter(x=>!x.archived&&(!x.locationId||!x.status)),recent=data.audit.slice(0,6);return heading('ダッシュボード','共有ダンジョンと探索記録の現在地',btn('バックアップ','export-data')+btn('読み込む','import-data')+btn('＋ 探索者を登録','add-explorer','primary')+btn('＋ 部屋を登録','add-room'))+
-usageLink()+'<div class="grid stats"><div class="card"><div class="stat-label">探索中の探索者</div><div class="stat-num">'+active.length+'</div><div class="stat-note">全探索者 '+data.explorers.length+' 名</div></div><div class="card"><div class="stat-label">登録済みの部屋</div><div class="stat-num">'+data.rooms.filter(x=>!x.voided).length+'</div><div class="stat-note">共有ダンジョン</div></div><div class="card"><div class="stat-label">記録中のアイテム</div><div class="stat-num">'+data.items.filter(x=>!x.voided).length+'</div><div class="stat-note">所持・残留を含む</div></div><div class="card"><div class="stat-label">要確認</div><div class="stat-num">'+needs.length+'</div><div class="stat-note">位置または状態が未設定</div></div></div><div class="grid dash-grid"><section class="card"><div class="card-head"><h2>探索中の探索者</h2><button class="link" data-page="explorers">一覧を見る</button></div>'+(active.length?'<div class="table-wrap"><table><thead><tr><th>名前</th><th>現在位置</th><th>所持金</th><th>通過扉</th></tr></thead><tbody>'+active.slice(0,8).map(x=>'<tr><td class="name">'+esc(x.name)+'</td><td>'+esc(getName('room',x.locationId))+'</td><td>'+fmt(x.money)+'</td><td>'+fmt(x.passedDoors)+' 枚</td></tr>').join('')+'</tbody></table></div>':empty('探索者の記録はまだありません','登録するとここに表示されます。'))+'</section><section class="card"><div class="card-head"><h2>最近の更新</h2><button class="link" data-page="history">履歴を見る</button></div>'+(recent.length?'<div class="quick-list">'+recent.map(x=>'<div class="quick-item"><div><strong>'+esc(x.label)+'</strong><small>'+esc(x.action)+' · '+new Date(x.at).toLocaleString('ja-JP')+'</small></div>'+statusBadge(x.type)+'</div>').join('')+'</div>':empty('更新履歴はありません','記録を保存すると履歴に残ります。'))+'</section></div><p class="footnote">サイトは記録の閲覧・編集を行い、扉の開放やゲーム進行はDiscord Bot側で処理します。</p>'}
+usageLink()+'<div class="grid stats"><div class="card"><div class="stat-label">探索中の探索者</div><div class="stat-num">'+active.length+'</div><div class="stat-note">全探索者 '+data.explorers.length+' 名</div></div><div class="card"><div class="stat-label">登録済みの部屋</div><div class="stat-num">'+data.rooms.filter(x=>!x.voided).length+'</div><div class="stat-note">共有ダンジョン</div></div><div class="card"><div class="stat-label">記録中のアイテム</div><div class="stat-num">'+data.items.filter(x=>!x.voided).length+'</div><div class="stat-note">所持・残留を含む</div></div><div class="card"><div class="stat-label">要確認</div><div class="stat-num">'+needs.length+'</div><div class="stat-note">位置または状態が未設定</div></div></div><div class="grid dash-grid"><section class="card"><div class="card-head"><h2>探索中の探索者</h2><button class="link" data-page="explorers">一覧を見る</button></div>'+(active.length?'<div class="table-wrap"><table><thead><tr><th>名前</th><th>現在位置</th><th>所持金</th><th>通過扉</th></tr></thead><tbody>'+active.slice(0,8).map(x=>'<tr><td class="name">'+esc(x.name)+'</td><td>'+esc(getName('room',x.locationId))+'</td><td>'+fmt(x.money)+'</td><td>'+esc(x.passedDoors??0)+' 枚</td></tr>').join('')+'</tbody></table></div>':empty('探索者の記録はまだありません','登録するとここに表示されます。'))+'</section><section class="card"><div class="card-head"><h2>最近の更新</h2><button class="link" data-page="history">履歴を見る</button></div>'+(recent.length?'<div class="quick-list">'+recent.map(x=>'<div class="quick-item"><div><strong>'+esc(x.label)+'</strong><small>'+esc(x.action)+' · '+new Date(x.at).toLocaleString('ja-JP')+'</small></div>'+statusBadge(x.type)+'</div>').join('')+'</div>':empty('更新履歴はありません','記録を保存すると履歴に残ります。'))+'</section></div><p class="footnote">サイトは記録の閲覧・編集を行い、扉の開放やゲーム進行はDiscord Bot側で処理します。</p>'}
 function searchbar(extra){return '<div class="searchbar"><input class="field" data-search placeholder="名前・メモを検索" value="'+esc(query)+'"><span class="toolbar-note">'+extra+'</span></div>'}
-function explorers(){let list=data.explorers.filter(x=>!x.archived&&(!query||JSON.stringify(x).toLowerCase().includes(query.toLowerCase())));return heading('探索者','状態・所持金・身体状態・訪問記録を管理',btn('＋ 探索者を登録','add-explorer','primary'))+searchbar(list.length+' 件')+(list.length?'<div class="table-wrap"><table><thead><tr><th>名前 / 人物設定</th><th>状態</th><th>現在位置</th><th>所持金</th><th>通過扉</th><th>操作</th></tr></thead><tbody>'+list.map(x=>'<tr><td><div class="name">'+esc(x.name)+'</div><div class="muted">'+esc(x.personality||'人物設定なし')+'</div></td><td>'+statusBadge(x.status)+'</td><td>'+esc(getName('room',x.locationId))+'</td><td>'+fmt(x.money)+'</td><td>'+fmt(x.passedDoors)+' 枚</td><td><div class="row-actions"><button class="btn small" data-edit="explorer" data-id="'+x.id+'">編集</button></div></td></tr>').join('')+'</tbody></table></div>':empty('該当する探索者はいません','検索語を変えるか、新しい探索者を登録してください。'))}
+function explorers(){let list=data.explorers.filter(x=>!x.archived&&(!query||JSON.stringify(x).toLowerCase().includes(query.toLowerCase())));return heading('探索者','状態・所持金・身体状態・訪問記録を管理',btn('＋ 探索者を登録','add-explorer','primary'))+searchbar(list.length+' 件')+(list.length?'<div class="table-wrap"><table><thead><tr><th>名前 / 人物設定</th><th>状態</th><th>現在位置</th><th>所持金</th><th>通過扉</th><th>操作</th></tr></thead><tbody>'+list.map(x=>'<tr><td><div class="name">'+esc(x.name)+'</div><div class="muted" title="'+esc(x.personality||'')+'">'+esc(x.personality||'人物設定なし')+'</div></td><td>'+statusBadge(x.status)+'</td><td>'+esc(getName('room',x.locationId))+'</td><td>'+fmt(x.money)+'</td><td>'+esc(x.passedDoors??0)+' 枚</td><td><div class="row-actions"><button class="btn small" data-edit="explorer" data-id="'+x.id+'">編集</button></div></td></tr>').join('')+'</tbody></table></div>':empty('該当する探索者はいません','検索語を変えるか、新しい探索者を登録してください。'))}
 function rooms(){let list=data.rooms.filter(x=>!x.voided&&!x.archived&&(!query||JSON.stringify(x).toLowerCase().includes(query.toLowerCase())));return heading('ダンジョン','生成された部屋と扉の状態を確認',data.rooms.some(r=>r.isInitial&&!r.voided&&!r.archived)?'':btn('＋ 入口を登録','add-room','primary'))+searchbar(list.length+' 部屋')+'<div class="banner">最初の入口部屋は運営が登録します。扉先の部屋はDiscordで探索者が扉を開いた瞬間に生成されます。深度が5の倍数なら帰還を選べます。帰還すると入口へ戻ります。</div>'+(list.length?'<div class="grid cards3">'+list.map(r=>'<article class="card room-card"><div class="card-head"><div><h3>'+esc(r.name||'部屋 '+r.depth+'-'+(r.code||''))+'</h3><div class="room-meta">深度 '+esc(r.depth||'—')+' · '+esc(r.code||'識別情報なし')+'</div></div>'+btn('編集','edit-room:'+r.id,'small')+'</div><div class="room-meta">生成者：'+esc(getName('explorer',r.creatorId))+'　訪問者：'+esc((r.visitorIds||[]).map(id=>getName('explorer',id)).filter(x=>x!=='—').join('、')||'—')+'</div><div class="doors">'+[0,1,2].map(i=>{let d=(r.doors||[])[i]||{};return '<div class="door"><strong>扉 '+(i+1)+' · '+esc(d.status||'未設定')+'</strong><span>'+esc(d.destinationId?getName('room',d.destinationId):d.warpTo?'ワープ先 '+d.warpTo:'未開封')+'</span></div>'}).join('')+'</div></article>').join('')+'</div>':empty('部屋の記録はまだありません','最初の入口部屋を登録すると、扉を開いた時に部屋が作られます。'))}
 
 let itemRank='',itemPlace='';
@@ -319,6 +482,7 @@ function updateItems(){
   const list=filteredItems();
   $('#itemCount').textContent=list.length+' 件';
   $('#itemResults').innerHTML=itemRows(list);
+  setupLists();
 }
 document.addEventListener('change',e=>{
   if(['itemRank','itemPlace'].includes(e.target.id))updateItems();
@@ -692,7 +856,7 @@ $('#safeForm').addEventListener('submit',async e=>{
 });
 $('#safeDialog').addEventListener('cancel',e=>{if($('#safeForm').querySelector('[data-close]').disabled)e.preventDefault()});
 
-function itemRows(list){return (list.length?'<div class="table-wrap"><table><thead><tr><th>名称</th><th>ランク</th><th>価格</th><th>所在</th><th>所持者</th><th></th></tr></thead><tbody>'+list.map(x=>'<tr><td class="name">'+esc(x.name)+'</td><td>'+statusBadge(x.rank||'未設定')+'</td><td>'+((x.price===''||x.price==null)?'未確定':fmt(x.price))+'</td><td>'+esc(itemLocation(x))+'</td><td>'+esc(getName('explorer',x.ownerId))+'</td><td>'+storageItemAction(x)+'<button class="btn small" data-edit="item" data-id="'+x.id+'">編集</button></td></tr>').join('')+'</tbody></table></div>':empty('該当するアイテムはありません','検索条件を変えるか、条件をクリアしてください。'))}
+function itemRows(list){return (list.length?'<div class="table-wrap"><table><thead><tr><th>名称</th><th>ランク</th><th>価格</th><th>所在</th><th>所持者</th><th>操作</th></tr></thead><tbody>'+list.map(x=>'<tr><td class="name">'+esc(x.name)+'</td><td>'+statusBadge(x.rank||'未設定')+'</td><td>'+((x.price===''||x.price==null)?'未確定':fmt(x.price))+'</td><td>'+esc(itemLocation(x))+'</td><td>'+esc(getName('explorer',x.ownerId))+'</td><td>'+storageItemAction(x)+'<button class="btn small" data-edit="item" data-id="'+x.id+'">編集</button></td></tr>').join('')+'</tbody></table></div>':empty('該当するアイテムはありません','検索条件を変えるか、条件をクリアしてください。'))}
 function items(){const list=filteredItems();return heading('アイテム','スペースで区切ると複数の条件で検索できます。',btn('＋ アイテムを登録','add-item','primary'))+itemSearch(list.length)+'<div class="split"><section id="itemResults">'+itemRows(list)+'</section><section class="card"><div class="card-head"><h2>ランク価格の参照</h2></div><div class="table-wrap"><table class="ref-table"><thead><tr><th>ランク</th><th>参考範囲（万円）</th></tr></thead><tbody>'+RANKS.map(x=>'<tr><td>'+x+'</td><td>'+RANK_RANGE[x]+'</td></tr>').join('')+'</tbody></table></div><p class="footnote">提案段階では名称・レアリティ・効果だけを決めます。初回購入時に店員AIが範囲内の価格を決め、成立時に確定価格を記録します。</p></section></div>'}
 function itemLocation(x){let keeper=data.keepers.find(k=>k.id===x.shopKeeperId);return x.location==='saving'?'設置中：'+getName('room',x.roomId):x.location==='room'?'部屋：'+getName('room',x.roomId):x.location==='explorer'?'探索者の所持':x.location==='shop'?'売買所：'+getName('room',x.roomId)+(keeper?' / '+keeper.name:'') :x.location==='catalog'?'採用済みアイテム':'未設定'}
 function economy(){let savings=data.savings.filter(x=>!x.voided&&!x.archived&&(!query||matchesWords(query,[x.name,x.kind,getName('room',x.roomId),getName('explorer',x.placedBy),x.status,x.notes,x.id]))),keepers=data.keepers.filter(x=>!x.voided&&!x.archived&&(!query||JSON.stringify(x).toLowerCase().includes(query.toLowerCase())));return heading('売買・貯蓄','店員の収支、取引、貯蓄と残留物を管理','<button class="btn primary" data-store="place">＋ 貯蓄を設置</button>'+btn('手動で記録','add-saving')+btn('＋ 店員','add-keeper'))+searchbar((savings.length+keepers.length)+' 件')+'<div class="grid dash-grid"><section class="card"><div class="card-head"><h2>貯蓄・残留物</h2><button class="link" data-store="place">設置</button></div>'+(savings.length?'<div class="quick-list">'+savings.map(x=>'<div class="quick-item saving-row"><div><strong>'+esc(x.name||x.kind)+' · '+esc(x.status||'未設定')+(installed(x)?' <span class="badge green">連携中</span>':'')+'</strong><small>'+esc(getName('room',x.roomId))+' · 設置者 '+esc(getName('explorer',x.placedBy))+' · '+fmt(x.amount)+(installed(x)?' · 品 '+esc(String(x.itemId).slice(-6)):'')+'</small></div><div class="safe-actions">'+storageActions(x)+'<button class="btn small" data-edit="saving" data-id="'+x.id+'">編集</button></div></div>').join('')+'</div>':empty('貯蓄の記録はありません','貯金箱・タンス・金庫・残留物を記録できます。'))+'</section><section class="card"><div class="card-head"><h2>店員</h2><button class="link" data-action="add-keeper">追加</button></div>'+(keepers.length?'<div class="quick-list">'+keepers.map(x=>'<div class="quick-item"><div><strong>'+esc(x.name)+'</strong><small>'+esc(getName('room',x.roomId))+' · 所持金 '+fmt(x.money)+'</small></div><button class="btn small" data-edit="keeper" data-id="'+x.id+'">編集</button></div>').join('')+'</div>':empty('店員の記録はありません','部屋ごとの店員と所持金を記録できます。'))+'</section></div><section class="card" style="margin-top:18px"><div class="card-head"><h2>身体部位の買取価格（参照・万円）</h2></div><div class="table-wrap"><table class="ref-table"><thead><tr><th>部位</th><th>価格</th></tr></thead><tbody>'+BUYBACK.map(x=>'<tr><td>'+x[0]+'</td><td>'+x[1]+'</td></tr>').join('')+'</tbody></table></div><p class="footnote">両目・両耳・両肺の一括価格は同時売却時のみ。腕・足の一括価格は指がすべて揃っている場合のみ。欠損部位は対象外です。店員の所持金は参考表示のみで、取引は自動確定しません。</p></section><section class="card" style="margin-top:18px"><div class="card-head"><h2>取引・イベント履歴</h2><button class="link" data-action="add-event">出来事を記録</button></div>'+eventPreview()+'</section>'}
@@ -799,6 +963,7 @@ function refreshSearch(input){
   if(!maintenanceSearch)toolbar.querySelector('.toolbar-note').textContent=updated.querySelector('.toolbar-note').textContent;
   while(toolbar.nextSibling)toolbar.nextSibling.remove();
   while(updated.nextSibling)toolbar.parentNode.append(updated.nextSibling);
+  setupLists();
 }
 document.addEventListener('compositionstart',e=>{
   if(e.target.matches(searchFields))composingFields.add(e.target);
