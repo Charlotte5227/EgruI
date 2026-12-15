@@ -1,0 +1,93 @@
+import { activeRow,catalogItems,itemKey } from "./catalog.js";
+
+const depth=r=>r.isInitial?0:Number(r.depth);
+const within=(value,lo,hi)=>value>=(lo??0)&&value<=(hi??Infinity);
+const names=s=>String(s||"").split(/[,、\n]/u).map(x=>x.trim()).filter(Boolean);
+const choose=list=>list[Math.floor(Math.random()*list.length)];
+
+function matches(state,actor,at,price,event){
+  const r=event.eventRules||{};
+  if(!activeRow(event)||!event.isEventTemplate)return false;
+  if(r.trigger==="fixed" && r.fixedDepth!==at)return false;
+  if(!within(at,r.minDepth,r.maxDepth)||!within(price,r.minPrice,r.maxPrice)||
+     !within(Number(actor.money||0),r.minMoney,r.maxMoney))return false;
+  if(r.frequency==="once" || r.frequency==="person"){
+    if(state.events.some(x=>activeRow(x)&&x.templateId===event.id&&(r.frequency==="once"||x.explorerId===actor.id)))return false;
+  }
+  const missing=new Set(actor.missingParts||[]);
+  if(names(r.missing).some(p=>!missing.has(p))||names(r.intact).some(p=>missing.has(p)))return false;
+  if(r.hasItems||r.noItems){
+    const items=new Set((state.items||[]).filter(x=>activeRow(x)&&x.ownerId===actor.id&&(!x.location||x.location==="explorer")).map(x=>itemKey(x.name)));
+    if(names(r.hasItems).some(p=>!items.has(itemKey(p)))||names(r.noItems).some(p=>items.has(itemKey(p))))return false;
+  }
+  return true;
+}
+
+// Eligibility uses the prospective floor before any warp, and the balance before paying.
+export function eventsForDoor(state,actor,source,price){
+  const at=depth(source)+1;
+  const candidates=(state.events||[]).filter(e=>matches(state,actor,at,price,e));
+  const fixed=candidates.filter(e=>e.eventRules?.trigger==="fixed");
+  if(fixed.length>1)throw Error("同じ深度で固定イベントの条件が重複しています。");
+  const choices=fixed.length?fixed:candidates;
+  const items=new Map(catalogItems(state).map(i=>[i.id,i]));
+  const catalog=choices.map(e=>{
+    const r=e.eventRules||{};
+    return {id:e.id,title:e.title,description:e.description||"",priceGuidance:e.priceGuidance||"価格の目安なし",
+      fixed:!!fixed.length, reward:r.reward==="items"?(r.rewardIds||[]).map(id=>items.get(id)?.name||"設定要確認"):r.reward||"ai",
+      money:r.moneyDelta,body:r.bodyMode,lose:r.lose,restore:r.restore,warp:r.warp||"ai",death:r.death||"ai"};
+  });
+  return {choices,fixed:fixed[0],catalog,at};
+}
+
+function warpTarget(state,source,at,r,suggested){
+  if(!r.warp||r.warp==="ai")return {depth:suggested??null};
+  if(r.warp==="none")return {depth:null};
+  const lo=Math.max(0,r.warpMin??0,at-(r.distance??10000),r.direction==="deep"?at+1:0);
+  const hi=Math.min(10000,r.warpMax??10000,at+(r.distance??10000),r.direction==="shallow"?at-1:10000);
+  if(r.warp==="existing"){
+    const pool=state.rooms.filter(x=>activeRow(x)&&x.id!==source.id&&Number.isSafeInteger(depth(x))&&within(depth(x),lo,hi));
+    if(pool.length){
+      const preferred=pool.filter(x=>depth(x)===suggested);
+      const room=choose(preferred.length?preferred:pool);
+      return {depth:depth(room),id:room.id};
+    }
+  }else if(r.warp==="new"){
+    const pool=[];
+    for(let n=lo;n<=hi;n++)if(n!==at)pool.push(n);
+    if(pool.length)return {depth:pool.includes(suggested)?suggested:choose(pool)};
+  }
+  if(r.noTarget==="operator")throw Error("条件に合うワープ先がありません。");
+  return {depth:null,skipped:true};
+}
+
+export function resolveEvent(state,source,event,proposed,ordinary){
+  const r=event.eventRules||{};
+  const raw={...proposed};
+  const approved=catalogItems(state);
+  let allowed=ordinary;
+  if(r.reward==="items"){
+    const selected=(r.rewardIds||[]).map(id=>approved.find(i=>i.id===id));
+    if(!selected.length||selected.length>4||selected.some(x=>!x)||new Set(selected.map(x=>itemKey(x.name))).size!==selected.length)
+      throw Error("指定報酬の採用状態・重複を確認してください。");
+    allowed=selected;
+    raw.item_rewards=selected.map(x=>x.name.trim());
+  }else if(r.reward==="none")raw.item_rewards=[];
+  if(r.moneyDelta!=null)raw.money_delta=r.moneyDelta;
+  if(r.bodyMode==="set"||r.bodyMode==="none"){
+    raw.add_missing_parts=r.bodyMode==="set"?names(r.lose):[];
+    raw.restore_parts=r.bodyMode==="set"?names(r.restore):[];
+  }
+  if(r.death==="none")raw.death=false;
+  if(r.death==="always")raw.death=true;
+  if(Array.isArray(raw.add_missing_parts)&&raw.add_missing_parts.some(x=>["心臓","脳","脳味噌"].includes(x)))raw.death=true;
+  const warp=warpTarget(state,source,depth(source)+1,r,raw.destination_depth);
+  raw.destination_depth=warp.depth;
+  return {raw,allowed,warp};
+}
+
+export const eventInstructions=[
+  "イベント候補にfixed:trueがあれば必ずその1件を選ぶ。その他は任意。候補外のイベントは不可。",
+  "rewardが品名配列ならBotがその品だけを置く。noneなら報酬なし。aiなら通常品一覧から説明に沿って選ぶ。限定報酬をstockやobjectsに含めない。",
+  "指定のmoney・身体変化・死亡・ワープはBotが処理する。warpがexistingならBotが既存の部屋に転送する。移動先を創作しない。指定のない結果だけを説明に沿って判断する。",
+].join("\n");

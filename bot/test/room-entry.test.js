@@ -78,7 +78,7 @@ function fixture(t) {
   t.mock.method(globalThis, "fetch", async (url, opts) => {
     assert.equal(url, "http://test.invalid/chat/completions");
     const input = JSON.parse(opts.body).messages.at(-1).content;
-    const data = JSON.parse(input.split("\n").at(-1));
+    const data = input.includes("イベント候補: ") ? { generate:true,input } : JSON.parse(input.split("\n").at(-1));
     prompts.push(data);
     const content = JSON.stringify(await f.respond(data));
     return Response.json({ choices: [{ message: { content } }] });
@@ -488,6 +488,136 @@ test("self inspection uses current body privately and lets AI interpret indirect
   }
   assert.equal(f.prompts.length,count+1);
   assert.equal(f.guides().length,before);
+});
+
+const {eventsForDoor,resolveEvent}=await import("../src/event-rules.js");
+const {productList}=await import("../src/catalog.js");
+const {BASE_ITEMS}=await import("../src/commands.js");
+const limited={id:"cat",location:"catalog",name:"鉛筆",rank:"リター",effect:"特別な鉛筆",price:3,eventOnly:true};
+
+test("trigger conditions use the intended floor and prepayment balance, fixed beats optional, once per person",()=>{
+  const room={depth:7,id:"room"},actor={id:"a",money:25,missingParts:["口"]};
+  const eventRules={trigger:"fixed",fixedDepth:8,minPrice:5,maxPrice:12,minMoney:25,maxMoney:25,missing:"口",intact:"鼻",hasItems:"紙",noItems:"帽子",frequency:"person"};
+  const optional={id:"alt",isEventTemplate:true};
+  const state={events:[optional,{id:"e",isEventTemplate:true,eventRules}],items:[{name:"紙",location:"explorer",ownerId:"a"}]};
+  const eligible=(price=5)=>eventsForDoor(state,actor,room,price);
+  assert.deepEqual(eligible().choices.map(e=>e.id),["e"]);
+  assert.deepEqual(eligible(13).choices,[optional]);
+  actor.money=24;assert.equal(eligible().fixed,undefined);actor.money=25;
+  state.items.push({name:"帽子",location:"explorer",ownerId:"a"});
+  assert.equal(eligible().fixed,undefined);state.items.pop();
+  state.events.push({templateId:"e",explorerId:"b"});
+  assert.ok(eligible().fixed);
+  state.events.push({templateId:"e",explorerId:"a"});
+  assert.equal(eligible().fixed,undefined);
+  eventRules.frequency="once";state.events.pop();assert.equal(eligible().fixed,undefined);
+});
+
+test("warp bounds exclude the source, deleted rooms and out-of-range depths, fallback is explicit",()=>{
+  const source={id:"start",depth:9},eventRules={warp:"existing",distance:5,direction:"shallow"};
+  const state={rooms:[source,{id:"far",depth:4},{id:"gone",depth:7,voided:true},{id:"deep",depth:11},{id:"yes",depth:5}],items:[]};
+  const warp=()=>resolveEvent(state,source,{eventRules},{destination_depth:4},[]).warp;
+  assert.deepEqual(warp(),{depth:5,id:"yes"});
+  eventRules.warpMax=4;assert.ok(warp().skipped);
+  eventRules.noTarget="operator";assert.throws(warp,/ワープ先/);
+  Object.assign(eventRules,{warp:"new",warpMin:6,warpMax:6});
+  assert.deepEqual(warp(),{depth:6});
+  Object.assign(eventRules,{reward:"items",rewardIds:["deleted"]});
+  assert.throws(warp,/報酬/);
+});
+
+test("a fixed warp reuses one existing room and stock, with validated loot, money and body effects once",async t=>{
+  const f=fixture(t);
+  f.state.items.push({...limited});
+  await f.register("21");
+  assert.ok(!f.state.items.some(x=>x.name==="鉛筆"&&x.location==="shop"));
+  f.state.rooms[0].doors[0]={price:1};
+  f.state.rooms.push({id:"dest",depth:6,discordThreadId:"next",name:"旧室",description:"窓辺",keeperId:"k",doors:[{price:2,destinationId:"start"}],traces:[{sense:"sight",text:"目印"}]});
+  f.state.keepers.push({id:"k",roomId:"dest",name:"元の店員",inventory:[]});
+  f.state.events.push({id:"event",title:"移動",isEventTemplate:true,eventRules:{trigger:"fixed",fixedDepth:1,warp:"existing",distance:5,
+    reward:"items",rewardIds:["cat"],moneyDelta:3,bodyMode:"set",lose:"左腕",death:"none"}});
+  const narrate=f.respond;
+  f.respond=data=>data.actor?{action:"open",allowed:true,door:1}:data.generate?
+    {name:"生成用",description:"新しい部屋",stock:[{name:"鉛筆"}],event_id:"",event_effects:{money_delta:-100,death:true,item_rewards:["存在しない品"]}}:narrate(data);
+  await f.act("21","entry","1番の扉を開ける");
+  const actor=f.state.explorers[0];
+  assert.equal(actor.locationId,"dest");
+  assert.equal(actor.money,12);
+  assert.deepEqual(actor.missingParts,["左腕"]);
+  assert.equal(f.state.rooms.length,2);
+  assert.equal(f.state.rooms[1].keeperId,"k");
+  assert.equal(f.state.rooms[1].doors[0].destinationId,"start");
+  assert.equal(f.state.rooms[1].traces[0].text,"目印");
+  assert.equal(f.state.rooms[0].doors[0].destinationId,"dest");
+  assert.equal(f.state.items.filter(x=>x.sourceEventId&&x.roomId==="dest").length,1);
+  actor.locationId="start";
+  await f.act("21","entry","1番の扉を開ける");
+  assert.equal(f.state.items.filter(x=>x.sourceEventId).length,1);
+  assert.equal(f.state.explorers[0].money,11);
+});
+
+test("a dropped limited item can be picked up, sold and bought once without infinite clones",async t=>{
+  const f=fixture(t);
+  await f.register("21");
+  await f.register("22");
+  f.state.items.push({...limited},{...limited,location:"room",roomId:"start",id:"real",sourceEventId:"e"});
+  assert.ok(!productList(f.state,BASE_ITEMS).some(x=>x.name==="鉛筆"));
+  for(const x of f.state.items)if(x.name==="鉛筆")x.price=3;
+  const act=async(user,text,action)=>{
+    f.respond=()=>({action,allowed:true,target:"鉛筆"});
+    await f.act(user,"entry",text);
+  };
+  const owner=id=>f.state.explorers.find(x=>x.discordUserId===id);
+  const item=()=>f.state.items.find(x=>x.id==="real");
+  await act("21","鉛筆を拾う","take");
+  assert.equal(item().ownerId,owner("21").id);
+  await act("21","鉛筆を売る","sell");
+  assert.equal(owner("21").money,10);
+  await act("21","売却を確定","confirm");
+  assert.equal(owner("21").money,13);
+  assert.equal(item().location,"shop");
+  await act("22","鉛筆を買う","buy");
+  await act("22","購入を確定","confirm");
+  assert.equal(item().ownerId,owner("22").id);
+  assert.equal(owner("22").money,7);
+  assert.equal(f.state.items.filter(x=>x.location==="explorer"&&x.name==="鉛筆").length,1);
+  await act("21","鉛筆を買う","buy");
+  assert.match(f.rooms.at(-1),/どの品/);
+});
+
+test("AI cannot stock restricted items or grant optional rewards on an uneventful passage",async t=>{
+  const f=fixture(t);
+  f.state.items.push({...limited});
+  await f.register("21");
+  f.state.rooms[0].doors[0]={price:1};
+  f.state.events.push({id:"ev",title:"任意イベント",isEventTemplate:true,eventRules:{reward:"items",rewardIds:["cat"]}});
+  const narrate=f.respond,transact=f.db.transact;
+  f.db.transact=(id,fn)=>transact(id,d=>{
+    const result=fn(d);
+    if(result.value?.created)d.rooms.find(x=>x.id===result.value.targetId).discordThreadId="next";
+    return result;
+  });
+  f.respond=data=>data.actor?{action:"open",allowed:true,door:1}:data.generate?
+    {name:"廊下",description:"石造り",stock:[{name:"鉛筆"}],event_id:"",event_effects:{money_delta:99,item_rewards:["鉛筆"]}}:narrate(data);
+  await f.act("21","entry","1番の扉を開ける");
+  assert.equal(f.state.explorers[0].money,9);
+  assert.equal(f.state.rooms.length,2);
+  assert.equal(f.state.rooms[0].depth,1);
+  assert.equal(f.state.items.filter(x=>x.name==="鉛筆").length,1);
+  assert.ok(f.state.items.some(x=>x.roomId===f.state.rooms[0].id&&x.location==="shop"));
+});
+
+test("no warp target with operator policy does not charge, consume an event or create a room",async t=>{
+  const f=fixture(t);
+  await f.register("21");
+  f.state.rooms[0].doors[0]={price:1};
+  f.state.events.push({id:"e",isEventTemplate:true,title:"固定転移",eventRules:{trigger:"fixed",fixedDepth:1,warp:"existing",noTarget:"operator"}});
+  f.respond=data=>data.actor?{action:"open",allowed:true,door:1}:{name:"通路",description:"空間",event_id:"e",event_effects:{}};
+  await f.act("21","entry","1番の扉を開ける");
+  assert.equal(f.state.botHandoffs[0].kind,"event-effect");
+  assert.equal(f.state.explorers[0].money,10);
+  assert.equal(f.state.rooms.length,1);
+  assert.equal(f.state.events.some(e=>e.templateId==="e"),false);
 });
 
 async function writer(t) {

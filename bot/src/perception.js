@@ -1,5 +1,6 @@
 import { ChannelType, PermissionFlagsBits } from "discord.js";
 import { reviewOnce, hints, acceptGenerated } from "./appearance.js";
+import { limitedKeys,forSale } from "./catalog.js";
 import { askAI, rulebookStatus } from "./ai.js";
 import { logTurn } from "./conversation-log.js";
 import { recordRuntimeError } from "./runtime-log.js";
@@ -23,6 +24,7 @@ export function roomView(state, room) {
   const here = (x) => active(x) && x.roomId === room.id;
   const keeper = (state.keepers || []).find((x) => here(x) && x.id === room.keeperId) || (state.keepers || []).find(here);
   const items = (state.items || []).filter(here);
+  const limits=limitedKeys(state);
   const objects = [room.objects, room.visibleObjects].flatMap((v) => Array.isArray(v) ? v : v ? [v] : [])
     .filter((x) => x && !x.hidden && !x.voided && !x.archived)
     .map((x) => typeof x === "string" ? x : x.name || x.label || x.kind).filter(Boolean);
@@ -35,7 +37,7 @@ export function roomView(state, room) {
       ? String(room.description).split("\n発生した出来事:")[0].slice(0, 1800) : undefined,
     depth: room.isInitial ? 0 : room.depth, objects, savings,
     doors: (room.doors || []).map((d, index) => ({ number: index + 1, price: d.price, status: d.status, appearance: d.appearance })),
-    keeper: keeper ? { name: keeper.name, goods: items.filter((x) => x.location === "shop" && x.shopKeeperId === keeper.id)
+    keeper: keeper ? { name: keeper.name, goods: items.filter((x) => forSale(limits,x) && x.location === "shop" && x.shopKeeperId === keeper.id)
       .map((x) => ({ ...itemInfo(x), price: x.price })) } : null,
     floor: items.filter((x) => x.location === "room").map(itemInfo),
   };

@@ -1,3 +1,4 @@
+import { limitedKeys,isLimited,physical,forSale } from "./catalog.js";
 import { randomUUID } from "node:crypto";
 import { trackLook } from "./appearance.js";
 import { askAI } from "./ai.js";
@@ -52,7 +53,8 @@ function keeperForRoom(state, room) {
 function keeperGoods(state, room, keeper) {
   if (!room || !keeper) return [];
   const inventory = new Set((keeper.inventory || []).map((x) => typeof x === "string" ? x : x?.id).filter(Boolean));
-  return (state.items || []).filter((x) => inventory.has(x.id) && x.shopKeeperId === keeper.id && x.location === "shop" && x.roomId === room.id && !x.voided && !x.archived);
+  const limits=limitedKeys(state);
+  return (state.items || []).filter((x) => forSale(limits,x) && inventory.has(x.id) && x.shopKeeperId === keeper.id && x.location === "shop" && x.roomId === room.id && !x.voided && !x.archived);
 }
 
 async function replenishLegacyGoods(stateClient, state, room, keeper) {
@@ -60,8 +62,9 @@ async function replenishLegacyGoods(stateClient, state, room, keeper) {
   const unlistedGoods = (state.items || []).filter((x) => x.shopKeeperId === keeper.id && x.location === "shop" && x.roomId === room.id && !x.voided && !x.archived && !inventory.has(x.id));
   const availableKeys = new Set(keeperGoods(state, room, keeper).map((x) => x.catalogKey || x.name.toLocaleLowerCase("ja")));
   const previouslySold = new Map();
+  const limits=limitedKeys(state);
   for (const item of state.items || []) {
-    if (item.shopKeeperId !== keeper.id || item.location !== "explorer" || !item.ownerId || item.voided || item.archived) continue;
+    if (physical(item)||isLimited(limits,item)||item.shopKeeperId !== keeper.id || item.location !== "explorer" || !item.ownerId || item.voided || item.archived) continue;
     const key = item.catalogKey || item.name.toLocaleLowerCase("ja");
     if (!availableKeys.has(key) && !previouslySold.has(key)) previouslySold.set(key, item);
   }
@@ -78,9 +81,10 @@ async function replenishLegacyGoods(stateClient, state, room, keeper) {
       }
     }
     const keys = new Set(keeperGoods(draft, room, currentKeeper).map((x) => x.catalogKey || x.name.toLocaleLowerCase("ja")));
+    const restricted=limitedKeys(draft);
     for (const item of previouslySold.values()) {
       const sold = (draft.items || []).find((x) => x.id === item.id && x.shopKeeperId === currentKeeper.id && x.location === "explorer" && x.ownerId && !x.voided && !x.archived);
-      if (!sold) continue;
+      if (!sold || physical(sold) || isLimited(restricted,sold)) continue;
       const key = sold.catalogKey || sold.name.toLocaleLowerCase("ja");
       if (keys.has(key)) continue;
       const replacement = { id: randomUUID(), name: sold.name, rank: sold.rank, effect: sold.effect, price: sold.price,
@@ -198,11 +202,20 @@ async function offerPurchase(ctx, keeper, item, pricePlan) {
   const previousPurchases = (state.items || []).filter((x) =>
     (x.obtainedFromKeeperId === keeper.id || (x.shopKeeperId === keeper.id && x.location === "explorer")) &&
     (x.catalogKey || x.name.toLocaleLowerCase("ja")) === catalogKey).length;
-  if (previousPurchases > 0) {
+  if (!physical(item) && previousPurchases > 0) {
     const decision = await decide(ctx, "店員として、同じ商品が繰り返し求められた今回の販売可否を決めます。商品は通常補充されるため、在庫数や購入上限を固定ルールとして作らないでください。ただし、繰り返し購入が不自然・大量購入・抜け道狙いに見える状況なら、今回だけ『今は品切れ』と断ることができます。普通の購入なら販売可能にします。運営への引き継ぎは不要です。JSONのみ: {\"available\":true,\"reply\":\"店員の短い返答\"}\n商品: " + JSON.stringify({ name: item.name, rank: item.rank, effect: item.effect, thisShopPriorPurchases: previousPurchases }));
     if (typeof decision.available !== "boolean") throw new Error("店員が販売可否を回答できませんでした。");
     if (decision.available === false) return ctx.reply("店員「" + String(decision.reply || "今は品切れだよ。").slice(0, 300) + "」");
   }
+  return quoteItem(ctx,keeper,item,pricePlan,false);
+}
+
+function transferable(item,actor){
+  return active(item)&&item.ownerId===actor.id&&(!item.location||item.location==="explorer")&&
+    !item.wornBy&&!item.savingId&&!item.storedAmount;
+}
+async function quoteItem(ctx,keeper,item,pricePlan,selling){
+  const {state}=ctx;
   const fixed = fixedPrice(state, item);
   let price = Number(fixed?.price);
   if (!fixed) {
@@ -214,6 +227,8 @@ async function offerPurchase(ctx, keeper, item, pricePlan) {
     if (!Number.isSafeInteger(price) || price < bounds[0] || price > bounds[1]) throw new Error("店員の提示が価格帯外です。");
   }
   if (!Number.isSafeInteger(price) || price < 0) return ctx.handoff("商品価格を確認してください。");
+  if(selling)return present(ctx,{kind:"sell",itemId:item.id,name:item.name,price,keeperId:keeper.id},
+    greeting(pricePlan.shopLine)+"「"+item.name+"」1点の買取額は"+price+"万円です。売却するとこの店の店頭に並びます。");
   if(await whisper(ctx,keeper,item,price,pricePlan.whisper))return;
   if(ctx.scope==="room" && currentQuote({...ctx,scope:"dm"})?.codeWord) cancelTrade({...ctx,scope:"dm"});
   return present(ctx, { kind: "buy", itemId: item.id, name: item.name, price, keeperId: keeper.id },
@@ -240,6 +255,25 @@ async function confirm(ctx, quote) {
     const keeper = keeperForRoom(draft, currentRoom);
     if (!keeper || keeper.id !== quote.keeperId || quote.until <= Date.now()) return { changed: false, value: { error: "見積もりが無効になりました。" } };
     if (quote.kind === "sell") {
+      if(quote.itemId){
+        const sold=draft.items.find(x=>x.id===quote.itemId&&x.name===quote.name&&transferable(x,actor));
+        if(!sold)return {changed:false,value:{error:"売却する品の状態が変わりました。"}};
+        const fixed=fixedPrice(draft,sold);
+        if((fixed && Number(fixed.price)!==quote.price)||(priced(sold)&&Number(sold.price)!==quote.price))
+          return {changed:false,value:{error:"買取価格が変わりました。もう一度見積もりを取ってください。"}};
+        const balance=Number(actor.money||0)+quote.price;
+        if(!Number.isSafeInteger(balance))return {changed:false,value:{error:"残高を確認してください。"}};
+        actor.money=balance;actor.updatedAt=now();
+        for(const other of draft.items)if(keyOf(other)===keyOf(sold)&&!priced(other))other.price=quote.price;
+        Object.assign(sold,{price:quote.price,resale:true,ownerId:"",location:"shop",shopKeeperId:keeper.id,roomId:currentRoom.id,updatedAt:now()});
+        keeper.inventory||=[];
+        if(!keeper.inventory.some(v=>(v?.id||v)===sold.id))keeper.inventory.push(sold.id);
+        if(keeper.money!=null)keeper.money=Number(keeper.money)-quote.price;
+        remember(keeper,actor,"取引",sold.name+"を買い取った。");
+        audit(draft,"所持品を売却",actor.name,actor.name+" が「"+sold.name+"」を "+quote.price+"万円で売却。",user.id,
+          {explorerId:actor.id,roomId:currentRoom.id,itemId:sold.id,keeperId:keeper.id,amount:quote.price});
+        return {changed:true,value:{text:"「"+sold.name+"」を"+quote.price+"万円で売却しました。所持金 "+balance+"万円。"}};
+      }
       const offer = salesFor(actor).find((x) => x.code === quote.code && x.price === quote.price);
       if (!offer) return { changed: false, value: { error: "身体の状態か買取額が変わりました。もう一度見積もりを取ってください。" } };
       actor.missingParts = [...new Set([...(actor.missingParts || []), ...offer.parts])];
@@ -269,7 +303,13 @@ async function confirm(ctx, quote) {
     item.price = regular;
     const key = item.catalogKey || item.name.toLocaleLowerCase("ja");
     for (const other of draft.items || []) if ((other.catalogKey || other.name?.toLocaleLowerCase("ja")) === key && (other.price === "" || other.price == null)) other.price = regular;
-    const purchasedItemId = randomUUID();
+    const unit=physical(item);
+    const purchasedItemId = unit?item.id:randomUUID();
+    if(unit){
+      keeper.inventory=keeper.inventory.filter(v=>(v?.id||v)!==item.id);
+      delete item.shopKeeperId;
+      Object.assign(item,{ownerId:actor.id,location:"explorer",roomId:"",obtainedFromKeeperId:keeper.id,boughtAt:now(),updatedAt:now()});
+    }else{
     // A keeper may have collected a full piggy bank after a death. Only transfer its contents once.
     const storedAmount = item.name === "貯金箱" && item.storedAmount > 0 ? item.storedAmount : 0;
     if (storedAmount) delete item.storedAmount;
@@ -277,6 +317,7 @@ async function confirm(ctx, quote) {
       ...(storedAmount ? { storedAmount } : {}),
       location: "explorer", ownerId: actor.id, roomId: "", catalogKey: key, obtainedFromKeeperId: keeper.id,
       createdAt: now(), boughtAt: now() });
+    }
     if (keeper?.money != null) keeper.money = Number(keeper.money || 0) + offer.price;
     remember(keeper,actor,"取引",item.name+"を販売した。");
     if(offer.codeWord){
@@ -314,7 +355,14 @@ export async function trade(ctx, plan) {
   if (!keeper) return ctx.handoff("この部屋に店員の記録がありません。");
   if (plan.action === "sell") {
     const offer = salesFor(explorer).find((x) => sameName(x.label, plan.target) || sameName(x.label.split(/[（と]/u)[0], plan.target) || (sameName(x.parts[0], plan.target) && !x.code.startsWith("pair:")));
-    if (!offer) return ctx.reply("売却できる部位を左右も含めて一つ指定してください。");
+    const owned=(ctx.state.items||[]).filter(x=>active(x)&&x.ownerId===explorer.id&&(!x.location||x.location==="explorer")&&sameName(x.name,plan.target));
+    if(owned.length&&offer)return ctx.reply("同名の部位と所持品があります。取り違えを防ぐため運営に確認してください。");
+    if(owned.length>1)return ctx.reply("同じ名前の品を複数持っています。売る品を1点に絞ってください。");
+    if(owned.length){
+      if(!transferable(owned[0],explorer))return ctx.reply("着用中や貯蓄中の品は、そのままでは売れません。");
+      return quoteItem(ctx,keeper,owned[0],plan,true);
+    }
+    if (!offer) return ctx.reply("売却する部位か、所持している品の名前を一つ指定してください。");
     const after = new Set([...(explorer.missingParts || []), ...offer.parts]);
     let fatal = offer.parts.some((p) => ["心臓", "脳"].includes(p)) ? "生命維持に必要な部位を売却" : "";
     if ((after.has("口") && after.has("鼻")) || (after.has("左肺") && after.has("右肺"))) {
@@ -339,7 +387,8 @@ export async function trade(ctx, plan) {
     if (!item || (plan.target && !sameName(plan.target, item.name))) return ctx.reply("交渉する商品の価格を先に店員に聞いてください。");
     return bargain(ctx, item, quote, plan.price);
   }
-  const item = goods.find((x) => sameName(x.name, plan.target));
+  const matching=goods.filter(x=>sameName(x.name,plan.target));
+  const item=matching.find(physical)||matching[0];
   if (!item) return ctx.reply("店員「どの品のことだい？　うちで扱っている品の名前を教えてくれ」");
   return offerPurchase(ctx, keeper, item, plan);
 }
