@@ -6,6 +6,7 @@ import { createMeter } from "./usage.js";
 import { backfillRoomCodes } from "./room-codes.js";
 import { loadRulebooks, rulebookStatus } from "./ai.js";
 import { processRoomMessage } from "./play.js";
+import { processProposalMessage } from "./proposals.js";
 import { storageInteraction } from "./storage-dm.js";
 import { retireRoomButtons } from "./discord-world.js";
 import { recordRuntimeError } from "./runtime-log.js";
@@ -74,8 +75,13 @@ client.on(Events.InteractionCreate, async (interaction) => {
 });
 
 client.on(Events.MessageCreate, async (message) => {
-  try { await processRoomMessage(message, stateClient, config); }
-  catch (error) { console.error("Room message failed", { messageId: message.id, error }); await recordRuntimeError("Room message failed", error, { messageId: message.id }); }
+  try {
+    if (await processProposalMessage(message, stateClient, config)) return;
+    await processRoomMessage(message, stateClient, config);
+  } catch (error) {
+    console.error("Message failed", { messageId: message.id, error });
+    await recordRuntimeError("Discord message", error, { messageId: message.id });
+  }
 });
 
 await client.login(config.token);

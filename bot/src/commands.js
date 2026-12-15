@@ -4,7 +4,7 @@ import {
   RoleSelectMenuBuilder, StringSelectMenuBuilder,
 } from "discord.js";
 import { randomUUID } from "node:crypto";
-import { askAI, buildKnowledgeContext, parseAgentResult } from "./ai.js";
+import { askAI, buildKnowledgeContext } from "./ai.js";
 import { ensureRoomThread, moveExplorerChannelToGraveyard, normalizeLayerChannels, rebuildRoomThread } from "./discord-world.js";
 import { runRoomSerial } from "./room-queue.js";
 import { backfillRoomCodes, ensureUniqueRoomCode, generateRoomCode } from "./room-codes.js";
@@ -22,7 +22,10 @@ const ephemeral = { flags: MessageFlags.Ephemeral };
 const now = () => new Date().toISOString();
 const dead = new Set(["死亡", "void", "消滅", "墓地"]);
 const living = (x) => !dead.has(x.status) && !x.archived && !x.voided;
-const ITEM_RANKS = ["リター", "ジャンク", "コモン", "レア", "エピック", "リリック", "スティグマ"];
+export const proposalChannels = {
+  "item-channel": { key: "itemProposalChannelId", label: "アイテム追加" },
+  "event-channel": { key: "eventProposalChannelId", label: "イベント追加" },
+};
 const operatorSessions = new Map();
 const operatorActions = [
   { value: "status", label: "Bot・ゲーム状態", description: "接続状態とゲーム停止状態を確認" },
@@ -36,10 +39,8 @@ const operatorActions = [
   { value: "rebuild-all", label: "全ての部屋を再配置", description: "全体を点検し、位置や参加者を修正" },
   { value: "keeper-repair", label: "店員・商品を修復", description: "部屋の店員と商品記録を確認・配置" },
   { value: "resolve", label: "運営判断を記録", description: "判断とAI向けの理由を保存" },
-  { value: "item-propose", label: "アイテムを提案", description: "運営の要望からアイテム案を作成" },
-  { value: "item-review", label: "アイテム案を審査", description: "提案を採用または却下" },
-  { value: "event-propose", label: "イベントを提案", description: "AIにイベント候補を作らせる" },
-  { value: "event-review", label: "イベント案を審査", description: "イベント案を候補に採用" },
+  { value: "item-channel", label: "アイテム追加チャンネル", description: "Botに要望を送り、返信でアイテム案を審査する場所" },
+  { value: "event-channel", label: "イベント追加チャンネル", description: "Botに要望を送り、返信でイベント案を審査する場所" },
   { value: "conversation-log", label: "会話ログを取得", description: "探索者や対象グループ、日時を指定してJSONを受け取る" },
   { value: "config-show", label: "設定を確認", description: "通知先・カテゴリ・AIの設定を見る" },
   { value: "ops-channel", label: "運営通知先", description: "通知を送るチャンネルを選ぶ" },
@@ -84,7 +85,7 @@ export const commands = [
   new SlashCommandBuilder().setName("operator").setDescription("運営メニューを開きます"),
 ].map((c) => c.toJSON());
 
-const settingsOf = (s) => (s.operatorSettings || []).find((x) => x.id === "global") || { id: "global", layerChannels: {} };
+export const settingsOf = (s) => (s.operatorSettings || []).find((x) => x.id === "global") || { id: "global", layerChannels: {} };
 function ensureSettings(s) {
   s.operatorSettings = Array.isArray(s.operatorSettings) ? s.operatorSettings : [];
   let x = s.operatorSettings.find((y) => y.id === "global");
@@ -150,8 +151,7 @@ async function beginOperatorAction(i, action, stateClient, config) {
     return i.reply({ content: "どの探索者の会話を取得しますか？\n対象を選ぶと、期間を日本時間で指定できます。",
       components: [operatorStringMenu("er:logs:scope", "取得対象を選択", logScopes)], ...ephemeral });
   }
-  const key = operatorSessionKey(i);
-  if (["room-inspect", "room-link", "rebuild-room", "keeper-repair", "resolve", "item-propose", "item-review", "event-propose", "event-review", "layer-channel", "pause"].includes(action)) {
+  if (["room-inspect", "room-link", "rebuild-room", "keeper-repair", "resolve", "layer-channel", "pause"].includes(action)) {
     const fields = {
       "room-inspect": [{ id: "room_id", label: "部屋識別コード（空欄なら現在の部屋）", required: false, maxLength: 100 }],
       "room-link": [{ id: "room_id", label: "部屋識別コード", required: true, maxLength: 100 }],
@@ -165,28 +165,22 @@ async function beginOperatorAction(i, action, stateClient, config) {
         { id: "ruling", label: "今回の運営判断", required: true, paragraph: true, maxLength: 700 },
         { id: "rationale", label: "AIが参考にする判断理由", required: true, paragraph: true, maxLength: 1000 },
       ],
-      "item-propose": [{ id: "situation", label: "用途や雰囲気", required: true, paragraph: true, maxLength: 600 }],
-      "item-review": [
-        { id: "proposal_id", label: "アイテム案の番号", required: true, maxLength: 100 },
-        { id: "reason", label: "判断理由（任意）", required: false, paragraph: true, maxLength: 700 },
-      ],
-      "event-propose": [{ id: "situation", label: "起こしたい出来事の方向性", required: true, paragraph: true, maxLength: 600 }],
-      "event-review": [
-        { id: "proposal_id", label: "イベント案の番号", required: true, maxLength: 100 },
-        { id: "reason", label: "判断理由（任意）", required: false, paragraph: true, maxLength: 700 },
-      ],
       "layer-channel": [{ id: "layer", label: "深度名（入口 または 第1層）", required: true, maxLength: 40 }],
       pause: [{ id: "reason", label: "停止理由（任意）", required: false, maxLength: 500 }],
     }[action];
     return i.showModal(operatorTextModal(action, operatorActions.find((x) => x.value === action)?.label || "運営操作", fields));
   }
-  if (["ops-channel", "explorer-category", "layer-category", "graveyard-category"].includes(action)) {
+  const proposalChannel = proposalChannels[action];
+  if (proposalChannel || ["ops-channel", "explorer-category", "layer-category", "graveyard-category"].includes(action)) {
     const categories = ["explorer-category", "layer-category", "graveyard-category"].includes(action);
     const menu = new ChannelSelectMenuBuilder().setCustomId("er:operator:channel:" + action)
-      .setPlaceholder(categories ? "カテゴリを選択" : "通知チャンネルを選択")
+      .setPlaceholder(proposalChannel ? proposalChannel.label + "チャンネルを選択" : categories ? "カテゴリを選択" : "通知チャンネルを選択")
       .setMinValues(1).setMaxValues(1)
       .setChannelTypes(...(categories ? [ChannelType.GuildCategory] : [ChannelType.GuildText]));
-    return i.reply({ content: "設定するDiscord項目を選択してください。", components: [new ActionRowBuilder().addComponents(menu)], ...ephemeral });
+    const content = proposalChannel
+      ? proposalChannel.label + "用のテキストチャンネルを選択してください。運営がBotにメンションして要望を送り、提案に返信して採否を決めます。"
+      : "設定するDiscord項目を選択してください。";
+    return i.reply({ content, components: [new ActionRowBuilder().addComponents(menu)], ...ephemeral });
   }
   if (["ops-role", "explorer-role"].includes(action)) {
     const menu = new RoleSelectMenuBuilder().setCustomId("er:operator:role:" + action)
@@ -206,7 +200,7 @@ async function beginOperatorAction(i, action, stateClient, config) {
   }
   return executeOperatorUi(i, action, {}, stateClient, config);
 }
-function writeAudit(s, action, type, label, details, actor) {
+export function writeAudit(s, action, type, label, details, actor) {
   s.audit = Array.isArray(s.audit) ? s.audit : [];
   s.audit.unshift({ id: randomUUID(), at: now(), action, type, label, details, actor });
   s.audit = s.audit.slice(0, 500);
@@ -482,56 +476,6 @@ async function addHandoff(i, stateClient, config, item) {
   return id;
 }
 
-async function proposeItem(i, stateClient, config, request) {
-  const state = await stateClient.read();
-  const knowledge = buildKnowledgeContext(request, state.aiRulings || []);
-  const existing = [...BASE_ITEMS, ...(state.items || []).filter((x) => x.approvedAt || x.status === "approved")]
-    .map((x) => x.name + "（" + x.rank + "）：" + x.effect).join("\n");
-  const prompt = "次の要望に合うアイテム案を1つ作ります。提案時に決めるのは名称・レアリティ・具体的で運用可能な効果だけです。値段は絶対に決めません。初回購入時に店員AIが価格範囲から決めるので、価格未定を理由に運営へ回さず needs_operator=false にしてください。未採用案なので運営承認までゲームに適用しません。\n要望: " + request +
-    "\n既存アイテム（重複案を避ける）:\n" + existing + "\nレアリティ基準と価格範囲（単位: 万円）:\nリター 0〜5: 使い道不明。身体の代替にならない。\nジャンク 3〜50: 使えなくもないが普通のものより劣る。\nコモン 50〜500: 役に立つ補助だが完全な代替にはならない。\nレア 500〜1,000: ありがたく、機能をほぼ代用できる。\nエピック 1,000〜100,000: 最高級。部位機能を代用し、さらに強化できる。\nリリック: 通常では考えられない特殊効果。価格範囲は未定義。\nスティグマ: ルールすら超越する深部限定の極めて貴重な効果。価格範囲は未定義。\n" +
-    "身体機能の補助と復元を区別し、通常品で視覚・聴覚などを安易に置き換えません。複雑な耐久値、成功率、容量差などを追加しません。採用済み基本品と候補品の内容:\n" + BASE_ITEMS.map((x) => x.status + "・" + x.name + "／" + x.rank + "／" + x.effect).join("\n") +
-    "\n運営資料:\n" + knowledge +
-    '\nJSONのみ: {"name":"名称","rank":"ランク名","effect":"効果と制約の詳細","rationale":"この効果にこのレアリティを選んだ理由","needs_operator":false,"uncertainty":""}';
-  const raw = await askAI({ config, task: "item", operatorSettings: settingsOf(state), timeoutMs: config.aiTimeoutMs, role: "item", input: prompt });
-  const parsed = parseAgentResult(raw);
-  const start = raw.indexOf("{"), end = raw.lastIndexOf("}");
-  const item = JSON.parse(raw.slice(start, end + 1));
-  const rank = ITEM_RANKS.find((value) => String(item.rank || "").includes(value));
-  if (parsed.needsOperator || !item.name || !rank || !item.effect) throw new Error(parsed.uncertainty || "提案の形式を確認できませんでした。");
-  const proposal = { id: randomUUID().slice(0, 8), status: "pending", name: String(item.name).slice(0, 80),
-    rank, effect: String(item.effect).slice(0, 1000),
-    rationale: String(item.rationale || "").slice(0, 1000), request, createdByDiscordId: i.user.id, createdAt: now() };
-  await stateClient.transact(i.id, (s) => {
-    s.itemProposals ||= []; s.itemProposals.unshift(proposal);
-    writeAudit(s, "AIがアイテム案を提案", "アイテム提案", proposal.name, "未採用・運営審査待ち", i.user.id);
-    return { changed: true, value: { id: proposal.id } };
-  });
-  return proposal;
-}
-
-async function proposeEvent(i, stateClient, config, request) {
-  const state = await stateClient.read();
-  const knowledge = buildKnowledgeContext(request, state.aiRulings || []);
-  const existing = (state.events || []).filter((x) => x.isEventTemplate && !x.archived && !x.voided)
-    .map((x) => x.title + "：" + x.description + "（価格目安: " + (x.priceGuidance || "なし") + "）").join("\n");
-  const prompt = "ダンジョンで起こりうるイベント候補を1件提案してください。イベントは毎回必ず発生するものではなく、進行AIが扉価格・深度・部屋状況を見て任意に選びます。内容は自由で幅広く、出来事・遭遇・取引・環境変化・発見などから自然な案を作ります。発生時の効果は説明に含めてよいですが、候補を採用しただけでゲーム状態へ適用しません。価格の確率表や必須条件は決めず、自由記述の価格目安だけ書きます。既存案と重複を避け、過度に細かい固定ルールを追加しません。JSONのみ: {\"title\":\"名称\",\"description\":\"出来事と起こりうる影響の説明\",\"priceGuidance\":\"扉価格に関する任意の目安\",\"rationale\":\"この候補がゲームに合う理由\"}\n要望: " + request + "\n既存の採用候補:\n" + existing + "\n運営資料:\n" + knowledge;
-  const raw = await askAI({ config, task: "chores", role: "chores", category: "event", operatorSettings: settingsOf(state), timeoutMs: config.aiTimeoutMs, input: prompt });
-  const parsed = parseAgentResult(raw);
-  const start = raw.indexOf("{"), end = raw.lastIndexOf("}");
-  const row = JSON.parse(raw.slice(start, end + 1));
-  if (parsed.needsOperator || !row.title || !row.description) throw new Error(parsed.uncertainty || "イベント提案を読み取れませんでした。");
-  const proposal = { id: randomUUID().slice(0, 8), status: "pending", title: String(row.title).slice(0, 100),
-    description: String(row.description).slice(0, 1200), priceGuidance: String(row.priceGuidance || "").slice(0, 180),
-    rationale: String(row.rationale || "").slice(0, 800), request, createdByDiscordId: i.user.id, createdAt: now() };
-  await stateClient.transact(i.id, (draft) => {
-    // Drafts belong to operations. Only approved templates appear in the site's event history.
-    draft.operatorSettings ||= [];
-    draft.operatorSettings.push({ ...proposal, kind: "イベント案" });
-    writeAudit(draft, "AIがイベント案を提案", "イベント提案", proposal.title, "未採用・運営審査待ち", i.user.id);
-    return { changed: true, value: { id: proposal.id } };
-  });
-  return proposal;
-}
 
 // The caller holds the room queue throughout intent validation and settlement.
 export async function moveByText(i, plan) {
@@ -891,13 +835,9 @@ export async function handleCommand(i, stateClient, config) {
       value = i.options.getString("ruling", true);
       reason = i.options.getString("rationale", true);
       break;
-    case "item-propose": value = i.options.getString("situation", true); break;
-    case "event-propose": value = i.options.getString("situation", true); break;
-    case "item-review":
-    case "event-review":
-      target = i.options.getString("proposal_id", true);
-      value = i.options.getString("decision", true);
-      reason = i.options.getString("reason") || "";
+    case "item-channel":
+    case "event-channel":
+      target = i.options.getChannel("channel", true).id;
       break;
     case "pause": reason = i.options.getString("reason") || ""; break;
     case "ops-channel": target = i.options.getChannel("channel", true).id; break;
@@ -915,13 +855,15 @@ export async function handleCommand(i, stateClient, config) {
       value = i.options.getString("provider", true);
       break;
   }
-  const group = ["config-show", "ops-channel", "ops-role", "explorer-role", "explorer-category", "layer-category", "graveyard-category", "layer-channel", "ai-provider"].includes(action) ? "config" : null;
+  const group = ["config-show", "ops-channel", ...Object.keys(proposalChannels), "ops-role", "explorer-role", "explorer-category", "layer-category", "graveyard-category", "layer-channel", "ai-provider"].includes(action) ? "config" : null;
   const sub = action === "config-show" ? "show" : action;
   if (group === "config") {
     if (sub === "show") {
       const s = settingsOf(state);
       const aiRoute = (task) => (s.aiProviders || {})[task] || (config.aiProviders || {})[task] || (s.aiProviders || {}).default || (config.aiProviders || {}).default || "gemini";
       return i.editReply("通知先: " + (s.operatorChannelId ? "<#" + s.operatorChannelId + ">" : "未設定") +
+        "\nアイテム追加: " + (s.itemProposalChannelId ? "<#" + s.itemProposalChannelId + ">" : "未設定") +
+        "\nイベント追加: " + (s.eventProposalChannelId ? "<#" + s.eventProposalChannelId + ">" : "未設定") +
         "\n運営ロール: " + (s.operatorRoleId ? "<@&" + s.operatorRoleId + ">" : "環境設定") +
         "\n探索者ロール: " + (s.explorerRoleId ? "<@&" + s.explorerRoleId + ">" : "未設定") +
         "\n探索者カテゴリ: " + (s.explorerCategoryId ? "<#" + s.explorerCategoryId + ">" : "未設定") +
@@ -967,9 +909,22 @@ export async function handleCommand(i, stateClient, config) {
       const channel = await i.guild.channels.fetch(configId).catch(() => null);
       const categoryExpected = ["explorer-category", "layer-category", "graveyard-category"].includes(sub);
       if (!channel || (categoryExpected ? channel.type !== ChannelType.GuildCategory : channel.type !== ChannelType.GuildText)) return i.editReply(categoryExpected ? "指定したIDはサーバーカテゴリではありません。" : "指定したIDはサーバーのテキストチャンネルではありません。");
+      if (proposalChannels[sub] && channel.permissionsFor && i.guild.members.me) {
+        const permissions = channel.permissionsFor(i.guild.members.me);
+        if (!permissions?.has([PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages, PermissionFlagsBits.ReadMessageHistory])) {
+          return i.editReply("Botにチャンネルの閲覧・メッセージの送信・メッセージ履歴の閲覧を許可してください。");
+        }
+      }
     }
-    await stateClient.transact(i.id, (draft) => {
+    const proposalChannel = proposalChannels[sub];
+    const saved = await stateClient.transact(i.id, (draft) => {
+      if (!isOperator(i, draft, config.operatorRoleIds)) return { changed: false, value: { error: "運営ロール専用です。" } };
       const s = ensureSettings(draft);
+      if (proposalChannel) {
+        const conflict = Object.values(proposalChannels).some(other => other.key !== proposalChannel.key && s[other.key] === configId);
+        if (conflict) return { changed: false, value: { error: "アイテムとイベントはそれぞれ別のチャンネルを選択してください。" } };
+        s[proposalChannel.key] = configId;
+      }
       if (sub === "ops-channel") s.operatorChannelId = ch.id;
       if (sub === "ops-role") s.operatorRoleId = role.id;
       if (sub === "explorer-role") s.explorerRoleId = role.id;
@@ -981,6 +936,10 @@ export async function handleCommand(i, stateClient, config) {
       writeAudit(draft, "Discord設定変更", "Bot設定", sub, "設定値を更新", i.user.id);
       return { changed: true, value: { sub } };
     });
+    if (saved.value?.error) return i.editReply(saved.value.error);
+    if (proposalChannel) {
+      return i.editReply(proposalChannel.label + "の受付先を <#" + configId + "> に設定しました。\nBotにメンションして要望を送ってください。案への返信は「採用　理由」または「不採用　理由」です。");
+    }
     return i.editReply(sub === "explorer-role" ? "探索者登録時に付与するロールを設定しました。既存の探索者には次回登録時まで遡って付与しません。" : "設定を保存しました。");
   }
   if (sub === "room-link") {
@@ -1298,63 +1257,6 @@ export async function handleCommand(i, stateClient, config) {
     } catch (error) { await recordRuntimeError("Handoff delivery failed", error, { id }); }
     return i.editReply("判断と理由を記録しました。" + (delivered ? "依頼元にも回答を送りました。" : "依頼元に送信できませんでした。送信先を確認してください。"));
   }
-  if (sub === "item-propose") {
-    const request = value || target;
-    if (!request) return i.editReply("アイテム案の要望を value に入力してください。");
-    try {
-      const item = await proposeItem(i, stateClient, config, request);
-      return i.editReply("未採用アイテム案を作成しました。提案番号: " + item.id + "\n**" + item.name + "** · " + item.rank + "\n" + item.effect + "\nレアリティの理由: " + item.rationale + "\n価格は未設定です。初回購入時に店員AIが価格帯内で提示します。\n\n運営の審査待ちです。");
-    } catch (error) {
-      const id = await addHandoff(i, stateClient, config, { kind: "item-proposal", caseSummary: request, uncertainPoint: "アイテム案を完成できませんでした。", aiReason: error.message });
-      return i.editReply("提案を完了できず運営へ引き継ぎました。受付番号: " + id);
-    }
-  }
-  if (sub === "event-propose") {
-    const request = value || target;
-    if (!request) return i.editReply("イベントの方向性を入力してください。");
-    try {
-      const proposal = await proposeEvent(i, stateClient, config, request);
-      return i.editReply("未採用イベント案を作成しました。提案番号: " + proposal.id + "\n**" + proposal.title + "**\n" + proposal.description +
-        (proposal.priceGuidance ? "\n価格目安: " + proposal.priceGuidance : "") + "\n\n理由: " + proposal.rationale.slice(0, 260) + "\n採用されるまではゲームのイベント候補に含まれません。");
-    } catch (error) {
-      const id = await addHandoff(i, stateClient, config, { kind: "event-proposal", caseSummary: request, uncertainPoint: "イベント案を作成できませんでした。", aiReason: error.message });
-      return i.editReply("イベント案を完了できず運営へ引き継ぎました。受付番号: " + id);
-    }
-  }
-  if (sub === "event-review") {
-    const id = target, decision = value === "採用" ? "approved" : value === "却下" ? "rejected" : "", reviewReason = reason;
-    if (!id || !decision) return i.editReply("提案番号と採用・却下の判断が必要です。");
-    const result = await stateClient.transact(i.id, (draft) => {
-      const proposal = (draft.operatorSettings || []).find((x) => x.kind === "イベント案" && !x.voided && !x.archived && x.id === id && x.status === "pending");
-      if (!proposal) return { changed: false, value: { error: "審査待ちのイベント案が見つかりません。" } };
-      proposal.status = decision; proposal.reviewedAt = now(); proposal.reviewedByDiscordId = i.user.id; proposal.reviewReason = reviewReason;
-      if (decision === "approved") {
-        draft.events ||= [];
-        draft.events.unshift({ id: randomUUID(), kind: "イベント", title: proposal.title, description: proposal.description,
-          priceGuidance: proposal.priceGuidance, isEventTemplate: true, createdFromProposalId: proposal.id,
-          approvedByDiscordId: i.user.id, at: now(), createdAt: now() });
-      }
-      writeAudit(draft, decision === "approved" ? "イベント案採用" : "イベント案却下", "イベント提案", proposal.title, reviewReason, i.user.id);
-      return { changed: true, value: { decision, title: proposal.title } };
-    });
-    return i.editReply(result.value?.error || (decision === "approved" ? "イベント候補に追加しました。発生は必須ではなく、AIが状況に応じて選びます。" : "イベント案を却下しました。"));
-  }
-  if (sub === "item-review") {
-    const id = target, decision = value === "採用" ? "approved" : value === "却下" ? "rejected" : "", reviewReason = reason;
-    if (!id || !decision) return i.editReply("target に提案番号、value に『採用』または『却下』を入力してください。");
-    const result = await stateClient.transact(i.id, (draft) => {
-      const p = (draft.itemProposals || []).find((x) => x.id === id && x.status === "pending");
-      if (!p) return { changed: false, value: { error: "審査待ち提案がありません。" } };
-      p.status = decision; p.reviewedAt = now(); p.reviewedByDiscordId = i.user.id; p.reviewReason = reviewReason;
-      if (decision === "approved") {
-        draft.items ||= [];
-        draft.items.unshift({ id: randomUUID(), name: p.name, rank: p.rank, effect: p.effect, price: "", location: "catalog", ownerId: "", roomId: "", catalogKey: p.name.toLocaleLowerCase("ja"), createdBy: "AI提案:" + p.id, approvedAt: now() });
-      }
-      writeAudit(draft, decision === "approved" ? "アイテム案採用" : "アイテム案却下", "アイテム提案", p.name, reviewReason, i.user.id);
-      return { changed: true, value: { decision } };
-    });
-    return i.editReply(result.value?.error || (decision === "approved" ? "採用済みアイテムに登録しました。" : "提案を却下しました。"));
-  }
 }
 
 export async function handleComponent(i, stateClient, config) {
@@ -1392,16 +1294,6 @@ export async function handleComponent(i, stateClient, config) {
     if (!session.aiTask) return i.reply({ content: "設定手順が見つかりません。/operatorを開き直してください。", ...ephemeral });
     return executeOperatorUi(i, "ai-provider", { task: session.aiTask, provider: i.values[0] }, stateClient, config);
   }
-  if (i.isStringSelectMenu?.() && i.customId === "er:operator:item-decision") {
-    const session = operatorSessions.get(operatorSessionKey(i)) || {};
-    if (!session.itemReview) return i.reply({ content: "審査情報が見つかりません。/operatorを開き直してください。", ...ephemeral });
-    return executeOperatorUi(i, "item-review", { proposal_id: session.itemReview.proposal_id, decision: i.values[0], reason: session.itemReview.reason }, stateClient, config);
-  }
-  if (i.isStringSelectMenu?.() && i.customId.startsWith("er:operator:event-decision:")) {
-    const session = operatorSessions.get(operatorSessionKey(i)) || {};
-    if (!session.eventReview || i.customId !== "er:operator:event-decision:" + session.eventReview.token) return i.reply({ content: "審査情報が見つかりません。/operatorを開き直してください。", ...ephemeral });
-    return executeOperatorUi(i, "event-review", { proposal_id: session.eventReview.proposal_id, decision: i.values[0], reason: session.eventReview.reason }, stateClient, config);
-  }
   if (i.isStringSelectMenu?.() && i.customId === "er:operator:resolve-reusable") {
     const session = operatorSessions.get(operatorSessionKey(i)) || {};
     if (!session.resolve) return i.reply({ content: "判断内容が見つかりません。/operatorを開き直してください。", ...ephemeral });
@@ -1411,7 +1303,7 @@ export async function handleComponent(i, stateClient, config) {
     const action = i.customId.slice("er:operator:channel:".length);
     const selected = i.values[0];
     const session = operatorSessions.get(operatorSessionKey(i)) || {};
-    const values = action === "ops-channel" ? { channel: selected } : action === "layer-channel"
+    const values = (action === "ops-channel" || proposalChannels[action]) ? { channel: selected } : action === "layer-channel"
       ? { layer: session.layer, channel: selected } : { category: selected };
     if (action === "layer-channel" && !values.layer) return i.reply({ content: "深度名が見つかりません。/operatorを開き直してください。", ...ephemeral });
     return executeOperatorUi(i, action, values, stateClient, config);
@@ -1467,17 +1359,8 @@ export async function handleModal(i, stateClient, config) {
         { label: "参考にする", value: "yes" }, { label: "今回だけ記録", value: "no" },
       ])], ...ephemeral });
     }
-    if (["item-propose", "event-propose"].includes(action)) values.situation = read("situation");
-    if (["item-review", "event-review"].includes(action)) {
-      const review = { proposal_id: read("proposal_id"), reason: read("reason") };
-      const isEvent = action === "event-review";
-      const event = isEvent && state.operatorSettings?.find((x) => x.id === review.proposal_id && x.kind === "イベント案" && x.status === "pending" && !x.archived && !x.voided);
-      if (isEvent && !event) return i.reply({ content: "その番号の審査待ちイベント案はありません。", ...ephemeral });
-      if (isEvent) review.token = i.id;
-      operatorSessions.set(operatorSessionKey(i), { [isEvent ? "eventReview" : "itemReview"]: review });
-      return i.reply({ content: isEvent ? "イベント案 " + event.id + "「" + event.title + "」\n" + event.description.slice(0, 1200) + "\n価格目安 " + (event.priceGuidance || "指定なし") + "\nこの案を採用しますか？" : "このアイテム案を採用しますか？", components: [operatorStringMenu(isEvent ? "er:operator:event-decision:" + review.token : "er:operator:item-decision", "採否を選択", [
-        { label: "採用", value: "採用" }, { label: "却下", value: "却下" },
-      ])], ...ephemeral });
+    if (!operatorActions.some(entry => entry.value === action)) {
+      return i.reply({ content: "運営メニューを更新しました。/operator を開き直してください。", ...ephemeral });
     }
     if (action === "layer-channel") {
       const layer = read("layer");
