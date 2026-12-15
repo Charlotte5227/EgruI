@@ -1,5 +1,6 @@
 import { limitedKeys,isLimited,physical,forSale } from "./catalog.js";
 import { rememberCarry } from "./carrying.js";
+import { stationary, placementNote } from "./savings.js";
 import { randomUUID } from "node:crypto";
 import { trackLook } from "./appearance.js";
 import { askAI } from "./ai.js";
@@ -136,7 +137,8 @@ async function present(ctx, offer, text) {
     condition: JSON.stringify(body(ctx.state, ctx.explorer)) };
   cancelTrade(ctx);
   const prompt = offer.kind === "sell" ? "売却を確定" : "購入を確定"+(offer.codeWord?" "+offer.codeWord:"");
-  const sent = await ctx.reply(text + "\n15分以内に「" + prompt + "」または「キャンセル」と伝えてください。");
+  const product = offer.kind === "buy" && ctx.state.items.find(x => x.id === offer.itemId);
+  const sent = await ctx.reply(text + placementNote(product) + "\n15分以内に「" + prompt + "」または「キャンセル」と伝えてください。");
   quote.messageId = sent?.id;
   pending.set(key, quote);
   shopActivity(ctx,true);
@@ -310,14 +312,14 @@ async function confirm(ctx, quote) {
     if(unit){
       keeper.inventory=keeper.inventory.filter(v=>(v?.id||v)!==item.id);
       delete item.shopKeeperId;
-      Object.assign(item,{ownerId:actor.id,location:"explorer",roomId:"",obtainedFromKeeperId:keeper.id,boughtAt:now(),updatedAt:now()});
+      Object.assign(item,{ownerId:actor.id,location:"explorer",roomId:stationary(item)?currentRoom.id:"",obtainedFromKeeperId:keeper.id,boughtAt:now(),updatedAt:now()});
     }else{
     // A keeper may have collected a full piggy bank after a death. Only transfer its contents once.
     const storedAmount = item.name === "貯金箱" && item.storedAmount > 0 ? item.storedAmount : 0;
     if (storedAmount) delete item.storedAmount;
     draft.items.unshift({ id: purchasedItemId, name: item.name, rank: item.rank, effect: item.effect, price: regular,
       ...(storedAmount ? { storedAmount } : {}),
-      location: "explorer", ownerId: actor.id, roomId: "", catalogKey: key, obtainedFromKeeperId: keeper.id,
+      location: "explorer", ownerId: actor.id, roomId: stationary(item) ? currentRoom.id : "", catalogKey: key, obtainedFromKeeperId: keeper.id,
       createdAt: now(), boughtAt: now() });
     }
     if (keeper?.money != null) keeper.money = Number(keeper.money || 0) + offer.price;
@@ -329,7 +331,7 @@ async function confirm(ctx, quote) {
     }
     audit(draft, "商品を購入", actor.name, actor.name + " が「" + item.name + "」を " + offer.price + "万円で購入。" + (offer.codeWord ? " 通常"+regular+"万円、恩義により"+offer.discount+"万円引き。店員 "+keeper.id : ""), user.id,
       { explorerId: actor.id, roomId: room.id, itemId: purchasedItemId, amount: offer.price, keeperId:keeper.id, regularPrice:regular, discount:offer.discount||0 });
-    return { changed: true, value: { text: actor.name + " が「" + item.name + "」を" + offer.price + "万円で購入しました。所持金 " + actor.money + "万円。" } };
+    return { changed: true, value: { text: actor.name + " が「" + item.name + "」を" + offer.price + "万円で購入しました。所持金 " + actor.money + "万円。" + placementNote(item) } };
   });
   cancelTrade(ctx);
   if (result.value.death) await ctx.bury(result.value.death, result.state);
@@ -402,11 +404,11 @@ export async function takeItem(ctx, name) {
   const result = await ctx.commit((draft, actor, room) => {
     const current = draft.items?.find((x) => active(x) && x.id === item.id && x.roomId === room.id && x.location === "room" && x.name === item.name);
     if (!current) return { changed: false, value: { error: "その品はすでにありません。" } };
-    current.location = "explorer"; current.ownerId = actor.id; current.pickedUpFromRoomId = room.id; current.roomId = ""; current.pickedUpAt = now();
+    current.location = "explorer"; current.ownerId = actor.id; current.pickedUpFromRoomId = room.id; current.roomId = stationary(current) ? room.id : ""; current.pickedUpAt = now();
     rememberCarry(actor, body(draft,actor), ctx.carryMethod, ctx.scope==="dm");
     audit(draft, "部屋の品を拾得", actor.name, actor.name + " が「" + item.name + "」を拾った。", ctx.user.id,
       { explorerId: actor.id, roomId: room.id, itemId: current.id });
-    return { changed: true, value: { text: actor.name + " が「" + item.name + "」を拾いました。" } };
+    return { changed: true, value: { text: actor.name + " が「" + item.name + "」を拾いました。" + placementNote(current) } };
   });
   if(!result.duplicate && !result.value.error) await broadcast(ctx,result.state,ctx.room,{sight:"探索者が床から何かを拾い上げた。"});
   return ctx.reply(result.value.error || result.value.text);

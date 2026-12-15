@@ -1,7 +1,18 @@
 import { createHash, randomUUID } from "node:crypto";
 
 export const kinds = ["貯金箱", "タンス", "金庫"];
-export const kindOf = item => kinds.find(k => item?.catalogKey === k || item?.name === k);
+function storageName(value) {
+  const name = String(value ?? "").normalize("NFKC").trim();
+  return ["箪笥","たんす"].includes(name) ? "タンス" : name;
+}
+export function kindOf(item) {
+  const keys = [storageName(item?.catalogKey), storageName(item?.name)];
+  return ["タンス", "金庫", "貯金箱"].find(k => keys.includes(k));
+}
+export const stationary = item => ["タンス","金庫"].includes(kindOf(item));
+export function placementNote(item) {
+  return stationary(item) ? "\n" + kindOf(item) + "はこの部屋でのみ一時所持できます。移動前にBotのDMで「" + kindOf(item) + "を設置」と伝えてください。入金は0万円でも構いません。" : "";
+}
 const active = x => x && !x.archived && !x.voided;
 const valid = n => n !== "" && n != null && Number.isSafeInteger(Number(n)) && Number(n) >= 0;
 const digest = (salt, code) => createHash("sha256").update(salt + "\n" + code).digest("hex");
@@ -9,9 +20,30 @@ const fail = error => ({ changed: false, value: { error } });
 export const changedMessage = "現在地・所持品・貯蓄の状態が変わりました。もう一度、行動を伝えてください。";
 
 export function originOf(state, item) {
+  // A new purchase, including a resale, supersedes the item's old pickup history.
+  if (stationary(item) && item.roomId) return item.roomId;
   const seller = item.obtainedFromKeeperId || item.shopKeeperId;
   return item.pickedUpFromRoomId || state.events?.find(e => active(e) && e.itemId === item.id && e.roomId && ["取引","拾得"].includes(e.kind))?.roomId ||
     (seller && state.keepers?.find(k => k.id === seller)?.roomId) || item.roomId;
+}
+
+// Temporary possession lets the buyer choose a placement in DM. It never grants portability.
+export function pendingFurniture(state, actor) {
+  if (!actor) return [];
+  return (state.items || []).filter(item => active(item) && item.ownerId === actor.id &&
+    (!item.location || item.location === "explorer") && stationary(item));
+}
+
+export function placementBlock(state, actor, companion = false) {
+  const items = pendingFurniture(state, actor);
+  if (!items.length) return "";
+  if (companion) return "同行者に未設置の設備があります。設置を済ませてから協力を申し込んでください。";
+  const outside = items.some(item => {
+    const room = originOf(state, item);
+    return room && room !== actor.locationId;
+  });
+  if (outside) return "未設置のタンス・金庫の記録に、現在地と異なる部屋が含まれます。運営に所在の確認を依頼してください。";
+  return "未設置のタンス・金庫は持ち出せません。BotのDMで「タンスを設置」または「金庫を設置」と伝え、すべて設置してから移動してください。入金は0万円でも構いません。";
 }
 
 export function containers(state, actor, room) {

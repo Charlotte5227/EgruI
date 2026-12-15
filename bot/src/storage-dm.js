@@ -5,7 +5,7 @@ import { createAiHandoff } from "./commands.js";
 import { logTurn } from "./conversation-log.js";
 import { active, body, perceivedView, roomView, senses, settings } from "./perception.js";
 import { runRoomSerial } from "./room-queue.js";
-import { changedMessage, containers, fingerprint, kinds, settle, stamp } from "./savings.js";
+import { changedMessage, containers, fingerprint, kinds, kindOf, stationary, settle, stamp } from "./savings.js";
 import { broadcast } from "./story.js";
 
 const sessions = new Map();
@@ -237,6 +237,9 @@ async function start(ctx, intent, text) {
   try { candidates = await authorized(ctx, intent, text); }
   catch (err) { return refer(ctx, text, err.message); }
   if (!candidates.length) return send(ctx, "その方法で扱える品を確認できませんでした。手持ちの品や、どこをどう調べるかを確かめてください。");
+  // The select menu holds 25 options. Installing a batch must never lock the owner in a room.
+  const batch = candidates.length > 25 && intent.mode === "place" && stationary({name:intent.kind});
+  if (batch) candidates = candidates.slice(0,25);
   if (candidates.length > 25) return refer(ctx, text, "同時に選択できる対象が25件を超えました。");
   const amount = text.match(/([0-9,]+)\s*万/u)?.[1] || (/全額|全部/u.test(text) ? String(ctx.explorer.money) :
     /半分/u.test(text) ? String(Math.floor(ctx.explorer.money / 2)) : "");
@@ -251,7 +254,7 @@ async function start(ctx, intent, text) {
     }) };
   remember(s);
   if (s.choices.length > 1) {
-    return send(ctx, "どの品を使いますか？", row({ type: 3, custom_id: "sav:select:" + s.token, placeholder: "対象を選ぶ",
+    return send(ctx, batch ? "設置待ちのうち25点を表示しています。設置すると次の候補を選べます。" : "どの品を使いますか？", row({ type: 3, custom_id: "sav:select:" + s.token, placeholder: "対象を選ぶ",
       options: s.choices.map((x,i) => ({ label: x.label, value: String(i) })) }));
   }
   selectChoice(s, s.choices[0]);
@@ -268,6 +271,16 @@ export async function storageMessage(ctx, raw, dm) {
   const session = dm && previous;
   if (!session && !isForm && !intent && !(codeField.test(text) && /金庫|暗証番号/u.test(text))) return false;
   if (!session && !isForm && intent?.search && !intent.kind && !choicesFor(ctx).some(t => t.saving)) return false;
+  if (!session && !isForm && stationary({name:intent?.kind}) &&
+      (intent.mode==="pickup" || /持ち運|携帯/u.test(text))) {
+    // Uninstalled floor loot may be taken temporarily. Installed furniture stays put.
+    if (/拾う|拾い/u.test(text) && ctx.state.items?.some(x=>active(x) && x.location==="room" &&
+        x.roomId===ctx.room.id && !x.savingId && kindOf(x)===intent.kind)) return false;
+    const message = "タンス・金庫は持ち運べません。購入・拾得した部屋で、BotのDMから設置してください。";
+    if (dm) await send(ctx,message);
+    else await ctx.reply(message);
+    return true;
+  }
   if (!session && !isForm && intent?.mode === "pickup" && intent.kind === "貯金箱" &&
       !choicesFor(ctx).some(t => t.saving && t.kind === intent.kind) &&
       ctx.state.items?.some(x => active(x) && x.location === "room" && x.roomId === ctx.room.id && x.name === intent.kind)) return false;

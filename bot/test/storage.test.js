@@ -218,3 +218,27 @@ test("Web safe accepts additional deposit; hidden safe and piggy bank are absent
   assert.equal(state.explorers[1].money,150);
 });
 
+test("stationary furniture can be installed with zero funds, but cannot be carried out",async t=>{
+  for(const kind of ["金庫","タンス"]){
+    const {state,a,receive,click,button}=fixture(t,kind);
+    assert.match((await receive(a,kind+"を持ち運ぶ")).content,/持ち運べません/);
+    const form=await receive(a,kind+"を設置");
+    assert.doesNotMatch(form.content,/扱い：/);
+    await receive(a,"金額：0\n置き方：指定なし\n隠し方：なし"+(kind==="金庫"?"\n暗証番号：9911":""));
+    await click(a,button());
+    assert.equal(state.items[0].location,"saving");
+    assert.equal(state.savings[0].amount,0);
+    assert.equal(state.explorers[0].money,100);
+    assert.match((await receive(a,kind+"を持ち出す")).content,/持ち運べません/);
+    assert.equal(state.items[0].location,"saving");
+  }
+});
+
+test("temporary furniture over the menu limit can still be placed",async t=>{
+  const {state,a,receive,ops}=fixture(t,"タンス");
+  for(let i=0;i<27;i++)state.items.push({...state.items[0],id:"held-"+i});
+  const m=await receive(a,"タンスを設置");
+  assert.equal(m.components[0].components[0].options.length,25);
+  assert.equal(ops.length,0);
+});
+

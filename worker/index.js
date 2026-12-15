@@ -736,7 +736,7 @@ function checkout(state,who,where,entries){
     if(fixed==null&&bounds&&(price<bounds[0]||price>bounds[1]))throw Error(x.name+'は'+bounds.join('〜')+'万円の範囲で入力してください。');
     prices.set(key,price);
     count+=qty;total+=qty*price;
-    lines.push({itemId,name:x.name,qty,price,initial:fixed==null,unit,rank:x.rank,effect:x.effect,storedAmount:x.storedAmount,conditionNote:x.conditionNote,key});
+    lines.push({itemId,name:x.name,qty,price,initial:fixed==null,unit,requiresPlacement:stationaryItem(x),rank:x.rank,effect:x.effect,storedAmount:x.storedAmount,conditionNote:x.conditionNote,key});
   }
   if(!count)throw Error('購入する商品の数量を入力してください。');
   if(!natural(total)||!natural(balance)||!natural(count)||(keeper.money!=null&&!Number.isSafeInteger(Number(keeper.money)+total)))throw Error('金額または数量を確認してください。');
@@ -759,7 +759,7 @@ function purchasePatch(state,order,transaction){
   for(const {itemId,qty,price,unit,key} of lines){
     const x={...sources.get(itemId),price,updatedAt:at};
     changed.set(itemId,x);
-    const owned={location:'explorer',ownerId:who,roomId:'',obtainedFromKeeperId:where,boughtAt:at};
+    const owned={location:'explorer',ownerId:who,roomId:stationaryItem(x)?roomId:'',obtainedFromKeeperId:where,boughtAt:at};
     // The selected resale/recovered item changes hands once. Extra units use
     // product attributes only, never the original's funds, wear or event history.
     if(unit){
@@ -863,6 +863,7 @@ function reviewPurchase(order){
   $('#buyNext').textContent=order?'精算を確定':'内容を確認';
   $('#buyTitle').textContent=order?'購入内容の確認':'まとめ買い';
   if(order)$('#buyReview').innerHTML='<strong>'+esc(order.buyer)+'</strong><p>'+esc(order.shop)+'</p>'+
+    (order.lines.some(l=>l.requiresPlacement)?'<div class="banner">タンス・金庫は購入した部屋でのみ一時所持できます。移動前にすべて設置してください。入金は0万円でも構いません。</div>':'')+
     order.lines.map(l=>'<div class="buy-line"><span>'+esc(l.name)+(l.unit?'（識別 '+esc(l.itemId.slice(-6))+'）':'')+'<small>'+fmt(l.price)+' × '+l.qty+' 点'+(l.unit&&l.qty>1?'（現品1点 ＋ 新品'+(l.qty-1)+'点）':'')+(l.initial?'　初回単価を全店に適用':'')+'</small></span><b>'+fmt(l.qty*l.price)+'</b></div>').join('')+
     '<p class="footnote">確定すると所持金・所持品・売買所・取引履歴がまとめて更新されます。</p>';
   $('#bulk .dialog-body').scrollTop=0;
@@ -966,7 +967,7 @@ function filteredItems(){
   const places={saving:'貯蓄 設置中',shop:'売買所',catalog:'採用済みアイテム',room:'部屋',explorer:'探索者の所持'};
   const restricted=limitedNames();
   return data.items.filter(x=>!x.voided&&!x.archived&&(!itemRank||x.rank===itemRank)&&(!itemPlace||x.location===itemPlace)&&
-    matchesWords(query,[x.name,x.effect,x.notes,x.rank,restricted.has(eventKey(x.name))?'イベント限定獲得':'',places[x.location]||'未設定',rooms.get(x.roomId),keepers.get(x.shopKeeperId),owners.get(x.ownerId),
+    matchesWords(query,[x.name,x.effect,x.notes,x.rank,waitingItem(x)?'設置待ち 持ち出し不可':'',restricted.has(eventKey(x.name))?'イベント限定獲得':'',places[x.location]||'未設定',rooms.get(x.roomId),keepers.get(x.shopKeeperId),owners.get(x.ownerId),
       x.id,x.price,x.price===''||x.price==null?'未確定':fmt(x.price)]));
 }
 function itemSearch(n){
@@ -1022,7 +1023,12 @@ function saveHabits(actor,values){
 // An installed container is a single inventory instance, never a shop offer or a loose floor item.
 const storageKinds=['金庫','タンス','貯金箱'];
 const usableRow=x=>!!x&&!x.archived&&!x.voided;
-const storageKind=x=>storageKinds.find(k=>k===String(x?.catalogKey||'').trim()||k===String(x?.name||'').trim());
+const storageKind=x=>{
+  const names=[x?.catalogKey,x?.name].map(v=>String(v||'').normalize('NFKC').trim()).map(n=>/^(箪笥|たんす)$/.test(n)?'タンス':n);
+  return ['タンス','金庫','貯金箱'].find(k=>names.includes(k));
+};
+const stationaryItem=x=>['タンス','金庫'].includes(storageKind(x));
+const waitingItem=x=>usableRow(x)&&stationaryItem(x)&&x.ownerId&&(!x.location||x.location==='explorer');
 const activeRoom=key=>data.rooms.find(r=>r.id===key&&usableRow(r));
 const playing=a=>usableRow(a)&&a.status==='探索中'&&activeRoom(a.locationId);
 const installed=s=>!!s?.itemId&&storageKinds.includes(s.kind);
@@ -1043,6 +1049,7 @@ function ownedContainer(item){
   return freeContainer(item)&&item.ownerId&&(!item.location||item.location==='explorer');
 }
 function acquiredRoom(item){
+  if(stationaryItem(item)&&item.roomId)return item.roomId;
   const seller=item.obtainedFromKeeperId||item.shopKeeperId;
   return item.pickedUpFromRoomId||data.events.find(e=>e.itemId===item.id&&e.roomId&&!e.voided&&['取引','拾得'].includes(e.kind))?.roomId||
     (seller&&data.keepers.find(k=>k.id===seller)?.roomId)||item.roomId||'';
@@ -1124,7 +1131,7 @@ function checkStorage({mode,s,actor,item,amount,roomId}){
   if(!activeRoom(roomId)||!storageActors(mode,s).includes(actor))throw Error('探索者の現在地と設置部屋を確認してください。');
   if(placing||linking){
     if(!item||!storageItems(mode,s,actor).includes(item))throw Error('設置者の所持品または設置部屋の床に、紐づけられる品がありません。');
-    if(!mayPlace(item,roomId))throw Error('この品は入手した部屋（'+roomLabel(activeRoom(acquiredRoom(item)))+'）から持ち運べません。');
+    if(!mayPlace(item,roomId))throw Error('この品は入手した部屋（'+roomLabel(activeRoom(acquiredRoom(item)))+'）から持ち運べません。過去の所在に誤りがある場合は、アイテムの編集で「部屋」を確認してください。');
     if(linking){
       if(item.storedAmount)throw Error('中身のある貯金箱です。「貯蓄を設置」で残高ごと設置してください。');
       if(installed(s)||s.recoveredBy||s.status!=='保管中')throw Error('この貯蓄には紐づけられません。');
@@ -1355,7 +1362,7 @@ $('#safeForm').addEventListener('submit',async e=>{
 });
 $('#safeDialog').addEventListener('cancel',e=>{if($('#safeForm').querySelector('[data-close]').disabled)e.preventDefault()});
 
-function itemRows(list){const restricted=limitedNames();return (list.length?'<div class="table-wrap"><table><thead><tr><th>名称</th><th>ランク</th><th>価格</th><th>所在</th><th>所持者</th><th>操作</th></tr></thead><tbody>'+list.map(x=>'<tr><td class="name">'+esc(x.name)+((restricted.has(eventKey(x.name))||restricted.has(eventKey(x.catalogKey)))?' <span class="badge green">イベント限定</span>':'')+(x.location==='shop'&&(restricted.has(eventKey(x.name))||restricted.has(eventKey(x.catalogKey)))&&!x.resale&&!x.recoveredBy&&!x.sourceEventId?' <span class="badge amber">通常販売停止</span>':'')+(x.resale?' <span class="badge">中古</span>':'')+(x.wornBy&&x.wornBy===x.ownerId?' <span class="badge green">着用中</span>':'')+(x.conditionNote?'<div class="muted">'+esc(x.conditionNote)+'</div>':'')+'</td><td>'+statusBadge(x.rank||'未設定')+'</td><td>'+((x.price===''||x.price==null)?'未確定':fmt(x.price))+'</td><td>'+esc(itemLocation(x))+'</td><td>'+esc(getName('explorer',x.ownerId))+'</td><td>'+storageItemAction(x)+'<button class="btn small" data-edit="item" data-id="'+esc(x.id)+'">編集</button></td></tr>').join('')+'</tbody></table></div>':empty('該当するアイテムはありません','検索条件を変えるか、条件をクリアしてください。'))}
+function itemRows(list){const restricted=limitedNames();return (list.length?'<div class="table-wrap"><table><thead><tr><th>名称</th><th>ランク</th><th>価格</th><th>所在</th><th>所持者</th><th>操作</th></tr></thead><tbody>'+list.map(x=>'<tr><td class="name">'+esc(x.name)+(waitingItem(x)?' <span class="badge amber">設置待ち</span><div class="muted">'+esc(getName('room',acquiredRoom(x)||data.explorers.find(a=>a.id===x.ownerId)?.locationId))+' · 持ち出し不可</div>':'')+((restricted.has(eventKey(x.name))||restricted.has(eventKey(x.catalogKey)))?' <span class="badge green">イベント限定</span>':'')+(x.location==='shop'&&(restricted.has(eventKey(x.name))||restricted.has(eventKey(x.catalogKey)))&&!x.resale&&!x.recoveredBy&&!x.sourceEventId?' <span class="badge amber">通常販売停止</span>':'')+(x.resale?' <span class="badge">中古</span>':'')+(x.wornBy&&x.wornBy===x.ownerId?' <span class="badge green">着用中</span>':'')+(x.conditionNote?'<div class="muted">'+esc(x.conditionNote)+'</div>':'')+'</td><td>'+statusBadge(x.rank||'未設定')+'</td><td>'+((x.price===''||x.price==null)?'未確定':fmt(x.price))+'</td><td>'+esc(itemLocation(x))+'</td><td>'+esc(getName('explorer',x.ownerId))+'</td><td>'+storageItemAction(x)+'<button class="btn small" data-edit="item" data-id="'+esc(x.id)+'">編集</button></td></tr>').join('')+'</tbody></table></div>':empty('該当するアイテムはありません','検索条件を変えるか、条件をクリアしてください。'))}
 function items(){const list=filteredItems();return heading('アイテム','スペースで区切ると複数の条件で検索できます。','<button class="btn primary" data-bulk="">まとめ買い</button>'+btn('＋ アイテムを登録','add-item'))+itemSearch(list.length)+'<div class="split"><section id="itemResults">'+itemLibrary(list)+'</section><section class="card"><div class="card-head"><h2>ランク価格の参照</h2></div><div class="table-wrap"><table class="ref-table"><thead><tr><th>ランク</th><th>参考範囲（万円）</th></tr></thead><tbody>'+RANKS.map(x=>'<tr><td>'+x+'</td><td>'+RANK_RANGE[x]+'</td></tr>').join('')+'</tbody></table></div><p class="footnote">提案段階では名称・レアリティ・効果だけを決めます。初回購入時に店員AIまたは運営が範囲内の価格を決め、成立時に確定価格を記録します。</p></section></div>'}
 function itemLocation(x){let keeper=data.keepers.find(k=>k.id===x.shopKeeperId);return x.location==='saving'?'設置中：'+getName('room',x.roomId):x.location==='room'?'部屋：'+getName('room',x.roomId):x.location==='explorer'?'探索者の所持':x.location==='shop'?'売買所：'+getName('room',x.roomId)+(keeper?' / '+keeper.name:'') :x.location==='catalog'?'採用済みアイテム':'未設定'}
 function economy(){let savings=data.savings.filter(x=>!x.voided&&!x.archived&&(!query||matchesWords(query,[x.name,x.kind,getName('room',x.roomId),getName('explorer',x.placedBy),x.status,x.notes,x.id]))),keepers=data.keepers.filter(x=>!x.voided&&!x.archived&&(!query||JSON.stringify(x).toLowerCase().includes(query.toLowerCase())));return heading('売買・貯蓄','店員の収支、取引、貯蓄と残留物を管理','<button class="btn primary" data-bulk="">まとめ買い</button><button class="btn" data-store="place">＋ 貯蓄を設置</button>'+btn('手動で記録','add-saving')+btn('＋ 店員','add-keeper'))+searchbar((savings.length+keepers.length)+' 件')+'<div class="grid dash-grid"><section class="card"><div class="card-head"><h2>貯蓄・残留物</h2><button class="link" data-store="place">設置</button></div>'+(savings.length?'<div class="quick-list">'+savings.map(x=>'<div class="quick-item saving-row"><div><strong>'+esc(x.name||x.kind)+' · '+esc(x.status||'未設定')+(installed(x)?' <span class="badge green">連携中</span>':'')+'</strong><small>'+esc(getName('room',x.roomId))+' · 設置者 '+esc(getName('explorer',x.placedBy))+' · '+fmt(x.amount)+(installed(x)?' · 品 '+esc(String(x.itemId).slice(-6)):'')+'</small></div><div class="safe-actions">'+storageActions(x)+'<button class="btn small" data-edit="saving" data-id="'+x.id+'">編集</button></div></div>').join('')+'</div>':empty('貯蓄の記録はありません','貯金箱・タンス・金庫・残留物を記録できます。'))+'</section><section class="card"><div class="card-head"><h2>店員</h2><button class="link" data-action="add-keeper">追加</button></div>'+(keepers.length?'<div class="quick-list">'+keepers.map(x=>'<div class="quick-item"><div><strong>'+esc(x.name)+'</strong><small>'+esc(getName('room',x.roomId))+' · 所持金 '+fmt(x.money)+'</small></div><button class="btn small" data-edit="keeper" data-id="'+x.id+'">編集</button></div>').join('')+'</div>':empty('店員の記録はありません','部屋ごとの店員と所持金を記録できます。'))+'</section></div><section class="card" style="margin-top:18px"><div class="card-head"><h2>身体部位の買取価格（参照・万円）</h2></div><div class="table-wrap"><table class="ref-table"><thead><tr><th>部位</th><th>価格</th></tr></thead><tbody>'+BUYBACK.map(x=>'<tr><td>'+x[0]+'</td><td>'+x[1]+'</td></tr>').join('')+'</tbody></table></div><p class="footnote">両目・両耳・両肺の一括価格は同時売却時のみ。腕・足の一括価格は指がすべて揃っている場合のみ。欠損部位は対象外です。店員の所持金は参考表示のみで、取引は自動確定しません。</p></section><section class="card" style="margin-top:18px"><div class="card-head"><h2>取引・イベント履歴</h2><button class="link" data-action="add-event">出来事を記録</button></div>'+eventPreview()+'</section>'}
@@ -1499,6 +1506,14 @@ function saveRecord(kind,x){let list=data[kind==='explorer'?'explorers':kind==='
 if(kind==='saving'){x.attempts={...was?.attempts};for(const e of data.explorers)x.attempts[e.id]=Number(x['attempt_'+e.id]||0);for(const k of Object.keys(x))if(k.startsWith('attempt_'))delete x[k]}
 if(kind==='item'){
   x.createdBy=x.createdBy||'';
+  if(waitingItem({...was,...x})){
+    const owner=data.explorers.find(a=>a.id===x.ownerId);
+    if(!activeRoom(owner?.locationId))throw Error('一時所持する探索者の現在地を確認してください。');
+    if(x.roomId&&x.roomId!==owner.locationId)throw Error('タンス・金庫の一時所持は探索者の現在地に限ります。部屋を確認してください。');
+    if(was&&waitingItem(was)&&!mayPlace(was,owner.locationId)&&!x.roomId)
+      throw Error('元の入手部屋と現在地が異なります。所在を確認し、補正する場合は「部屋」に現在地を明示してください。');
+    x.roomId=owner.locationId;
+  }
   x.eventOnly=x.location==='catalog'&&!!x.eventOnly;
   if(x.location==='catalog'){
     x.name=x.name.trim();
@@ -1540,6 +1555,11 @@ document.addEventListener('submit',async e=>{
     if(kind==='event'){readRules(f,x);x.at=time()}
     if(kind==='explorer'){
       const old=data.explorers.find(a=>a.id===key);
+      if(old?.locationId&&old.locationId!==x.locationId){
+        const held=data.items.filter(i=>waitingItem(i)&&i.ownerId===key);
+        if(held.length&&!held.every(i=>acquiredRoom(i)===x.locationId&&!!x.locationId))
+          throw Error('未設置のタンス・金庫が '+held.length+' 点あります。「アイテム」からすべて設置してから移動してください。');
+      }
       saveHabits(old,x);
       const known=Array.from(f.querySelectorAll('[name=missingParts]'),el=>el.value);
       x.missingParts=[...(x.missingParts||[]),...(old?.missingParts||[]).filter(p=>!known.includes(p))];

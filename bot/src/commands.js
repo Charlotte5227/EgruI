@@ -10,6 +10,7 @@ import { runRoomSerial } from "./room-queue.js";
 import { backfillRoomCodes, ensureUniqueRoomCode, generateRoomCode } from "./room-codes.js";
 import { describeRoom, characterChannel, body } from "./perception.js";
 import { loadView, rememberCarry } from "./carrying.js";
+import { placementBlock, pendingFurniture, kindOf } from "./savings.js";
 import { exportConversation, logScopes, logTurn, selectConversation } from "./conversation-log.js";
 import { readRuntimeErrors, recordRuntimeError } from "./runtime-log.js";
 import { memoCommand, recall } from "./memory.js";
@@ -481,6 +482,8 @@ async function addHandoff(i, stateClient, config, item) {
 // The caller holds the room queue throughout intent validation and settlement.
 export async function moveByText(i, plan) {
   const { stateClient, config, room, explorer, state } = i;
+  const blocked = placementBlock(state,explorer);
+  if (blocked) return i.reply(blocked);
   if (plan.action === "return") {
     const entrance = (state.rooms || []).find((x) => x.isInitial && !x.voided && !x.archived);
     if (!room || !explorer) return i.reply("この部屋にいる探索者の記録が見つかりません。");
@@ -493,6 +496,8 @@ export async function moveByText(i, plan) {
       const start = (draft.rooms || []).find((x) => x.isInitial && !x.voided && !x.archived);
       if (!current || !currentRoom || current.locationId !== currentRoom.id || !start) return { changed: false, value: { error: "現在の記録が更新されました。/statusで確認してください。" } };
       if (!(Number(currentRoom.depth) > 0 && Number(currentRoom.depth) % 5 === 0)) return { changed: false, value: { error: "帰還条件を満たさなくなりました。" } };
+      const stop = placementBlock(draft,current);
+      if (stop) return { changed:false, value:{error:stop} };
       prepareEntrance(draft, start, i.user.id);
       rememberCarry(current, body(draft,current), i.carryMethod, i.scope==="dm");
       current.locationId = start.id; current.arrivalId = i.id; current.updatedAt = now();
@@ -518,6 +523,8 @@ export async function moveByText(i, plan) {
       let currentRoom = (latest.rooms || []).find((x) => x.id === room.id && !x.voided && !x.archived);
       const current = (latest.explorers || []).find((x) => x.id === explorer.id && living(x));
       if (!currentRoom || !current || current.locationId !== currentRoom.id) return { error: "現在の部屋の記録が更新されています。/statusで確認してください。" };
+      const stop = placementBlock(latest,current);
+      if (stop) return {error:stop};
       let door = currentRoom.doors?.[doorNumber - 1];
       if (!door || ["閉鎖", "closed"].includes(door.status)) return { error: "その扉は閉鎖されています。" };
       let amount = door.price === "" || door.price == null ? NaN : Number(door.price);
@@ -611,6 +618,8 @@ export async function moveByText(i, plan) {
         const source = (draft.rooms || []).find((x) => x.id === currentRoom.id && !x.voided && !x.archived);
         const actor = (draft.explorers || []).find((x) => x.id === current.id && living(x));
         if (!source || !actor || actor.locationId !== source.id) return { changed: false, value: { error: "現在の状態が更新されています。/statusで確認してください。" } };
+        const stop = placementBlock(draft,actor);
+        if (stop) return {changed:false,value:{error:stop}};
         const liveDoor = source.doors?.[doorNumber - 1];
         if (!liveDoor || ["閉鎖", "closed"].includes(liveDoor.status)) return { changed: false, value: { error: "その扉は閉鎖されています。" } };
         const price = Number(liveDoor.price);
@@ -790,8 +799,11 @@ export async function handleCommand(i, stateClient, config) {
       try { roomThread = await ensureRoomThread({ guild: i.guild, roomId: room.id, explorerId: x.id, userId: i.user.id, stateClient, config }); }
       catch (error) { await recordRuntimeError("Room thread sync failed", error, { explorerId: x.id, roomId: room.id }); }
     }
+    const waiting = pendingFurniture(state,x);
+    const count = kind => waiting.filter(it=>kindOf(it)===kind).length;
     await i.editReply("**" + x.name + "** · " + x.status + "\n場所: " + (room?.name || "不明") + " · 深度 " + (room?.depth ?? "—") +
       "\n所持金: " + Number(x.money || 0).toLocaleString("ja-JP") + "万円\n通過扉: " + Number(x.passedDoors || 0) + "枚\n身体: " + ((x.missingParts || []).join("、") || "記録なし") +
+      (waiting.length ? "\n設置待ち：タンス " + count("タンス") + "点 ／ 金庫 " + count("金庫") + "点\n" + placementBlock(state,x) : "") +
       (state.items || []).filter(it => it.ownerId === x.id && !it.archived && !it.voided && it.location === "explorer" && it.storedAmount > 0)
         .map(it => "\n携帯中の貯金箱 " + it.id.slice(-6) + " ／ " + it.storedAmount + "万円").join("") +
       (roomThread ? "\n部屋の会話: " + roomThread.toString() + "　個別の描写は /look" : "\n部屋に接続できません。運営にお知らせください。"));

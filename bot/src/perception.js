@@ -1,5 +1,6 @@
 import { ChannelType, PermissionFlagsBits } from "discord.js";
 import { carryFacts, loadView } from "./carrying.js";
+import { stationary } from "./savings.js";
 import { reviewOnce, hints, acceptGenerated } from "./appearance.js";
 import { limitedKeys,forSale } from "./catalog.js";
 import { askAI, rulebookStatus } from "./ai.js";
@@ -18,7 +19,7 @@ export function body(state, explorer) {
     blind: lost.has("両目") || lost.has("両眼") || lost.has("目") || (lost.has("左目") && lost.has("右目")),
     mute: lost.has("口"), deaf: lost.has("両耳") || (lost.has("左耳") && lost.has("右耳")),
     carried: (state.items || []).filter((x) => active(x) && x.ownerId === explorer.id && (!x.location || x.location === "explorer")).map(x=>({
-      ...itemInfo(x), ...(x.storedAmount>0 ? { filled:true } : {})
+      ...itemInfo(x), ...(stationary(x)?{awaitingPlacement:true}:{}), ...(x.storedAmount>0 ? { filled:true } : {})
     })),
   };
 }

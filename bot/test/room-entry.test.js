@@ -751,7 +751,7 @@ test("a bulk order already in inventory is weighed before passage, without charg
   const actor=f.state.explorers[0],room=f.state.rooms[0];
   room.doors[0]={price:2,destinationId:"r5"};
   f.state.rooms.push({id:"r5",name:"旧室",depth:5,discordThreadId:"next",doors:[]});
-  const owned={name:"タンス",ownerId:actor.id,location:"explorer",effect:"木製",rank:"コモン"};
+  const owned={name:"大型の木箱",ownerId:actor.id,location:"explorer",effect:"木製",rank:"コモン"};
   for(let i=0;i<12;i++)f.state.items.push({...owned,id:"box-"+i,obtainedFromKeeperId:"shop"});
   f.state.items.push({...owned,id:"wear",name:"外套",wornBy:actor.id},
     {...owned,id:"bank",name:"貯金箱",storedAmount:812},
@@ -765,12 +765,12 @@ test("a bulk order already in inventory is weighed before passage, without charg
   const load=f.prompts.at(-1).actor.body;
   assert.equal(load.totalItems,15);
   assert.equal(load.carried.length,4);
-  assert.equal(load.carried.find(x=>x.name==="タンス").quantity,12);
+  assert.equal(load.carried.find(x=>x.name==="大型の木箱").quantity,12);
   assert.equal(load.carried.find(x=>x.name==="外套").worn,true);
   assert.equal(load.carried.find(x=>x.name==="貯金箱").filled,true);
   assert.doesNotMatch(JSON.stringify(load),/812/);
   assert.match(f.rooms.at(-1),/どうやって運び/);
-  assert.doesNotMatch(f.rooms.at(-1),/タンス|進みました/);
+  assert.doesNotMatch(f.rooms.at(-1),/大型の木箱|進みました/);
   assert.equal(actor.money,10);
   assert.equal(f.state.explorers[0].locationId,"start");
   assert.equal(f.state.explorers[0].money,10);
@@ -807,8 +807,8 @@ test("no fixed item cap, pickup and shop pause when asked, operator review on un
   f.respond=()=>({action:"take",allowed:true,target:"紙",carry:"ok"});
   await f.act("21","entry","紙を拾う");
   assert.equal(f.state.items.find(x=>x.id==="card").ownerId,who);
-  f.respond=()=>({action:"buy",allowed:true,target:"タンス",carry:"ask"});
-  await f.act("21","entry","タンスを買いたい");
+  f.respond=()=>({action:"buy",allowed:true,target:"大型の木箱",carry:"ask"});
+  await f.act("21","entry","大型の木箱を買いたい");
   assert.match(f.rooms.at(-1),/店員.*どうやって/);
   assert.equal(f.state.explorers[0].money,10);
   f.respond=()=>({action:"open",door:1,allowed:true,carry:"review",uncertainty:"特殊な運搬道具の効果"});
@@ -867,4 +867,80 @@ test("an explanation cannot replay an earlier request, and reducing a load is st
   f.respond=()=>({action:"sell",target:"大箱",carry:"ask",allowed:true});
   await f.act("21","entry","大箱を店員に売る");
   assert.match(f.rooms.at(-1),/売却を確定/);
+});
+
+test("unplaced furniture blocks movement despite an AI approval until the last one is installed",async t=>{
+  const f=fixture(t);
+  await f.register("21");
+  const {settle,containers,stamp}=await import("../src/savings.js");
+  const actor=f.state.explorers[0],room=f.state.rooms[0],guide=f.respond;
+  room.doors[0]={price:2,destinationId:"r5"};
+  f.state.rooms.push({id:"r5",description:"帰還可能",depth:5,discordThreadId:"next",doors:[]});
+  const held={location:"explorer",ownerId:actor.id};
+  f.state.items.push({...held,id:"d",name:"タンス",obtainedFromKeeperId:room.keeperId},
+    {...held,id:"s",name:"金庫",roomId:"start",pickedUpFromRoomId:"older"},
+    {...held,id:"bank",name:"貯金箱",storedAmount:30},
+    {...held,id:"cart",name:"荷車",effect:"何でも運べる"},
+    {...held,id:"old",name:"金庫",archived:true});
+  const attempt=()=>f.act("21","entry","荷車に全部載せて1番の扉を開ける");
+  f.respond=data=>data.actor?{action:"open",allowed:true,carry:"ok",door:1}:guide(data);
+  for(const name of ["タンス","金庫"]){
+    await attempt();
+    assert.match(f.rooms.at(-1),/設置/);
+    assert.equal(f.state.explorers[0].locationId,"start");
+    assert.equal(f.state.explorers[0].money,10);
+    assert.equal(f.state.rooms[0].doors[0].status,undefined);
+    const one=containers(f.state,actor,room).find(c=>c.kind===name);
+    assert.ok(one);
+    assert.equal(settle(f.state,actor,room,stamp(one),{mode:"place",amount:0,code:"abc"}).changed,true);
+  }
+  await attempt();
+  assert.equal(f.state.explorers[0].locationId,"r5");
+  assert.equal(f.state.explorers[0].money,8);
+  assert.equal(f.state.savings.filter(s=>s.roomId==="start").length,2);
+  assert.equal(f.state.items.find(x=>x.id==="bank").storedAmount,30);
+  f.state.items.push({...held,id:"pending",name:"箪笥"});
+  f.respond=()=>({action:"return",allowed:true,carry:"ok"});
+  await f.act("21","next","帰還する");
+  assert.equal(f.state.explorers[0].locationId,"r5");
+  assert.match(f.rooms.at(-1),/設置/);
+});
+
+test("a safe bought second hand is tied to this shop, not the old pickup room",async t=>{
+  const f=fixture(t);
+  await f.register("21");
+  const actor=f.state.explorers[0],keeper=f.state.keepers[0];
+  actor.money=5000;
+  f.state.items=f.state.items.filter(x=>x.name!=="金庫");
+  f.state.items.push({id:"second",name:"金庫",rank:"レア",price:600,resale:true,shopKeeperId:keeper.id,
+    location:"shop",roomId:"start",pickedUpFromRoomId:"old"});
+  keeper.inventory=["second"];
+  f.respond=()=>({action:"buy",allowed:true,carry:"ok",target:"金庫"});
+  await f.act("21","entry","金庫を購入する");
+  assert.match(f.rooms.at(-1),/移動前/);
+  await f.act("21","entry","購入を確定");
+  assert.match(f.rooms.at(-1),/一時所持/);
+  const held=f.state.items.find(x=>x.id==="second");
+  assert.equal(held.roomId,"start");
+  assert.equal(held.ownerId,actor.id);
+  assert.equal(held.location,"explorer");
+  const {containers}=await import("../src/savings.js");
+  assert.ok(containers(f.state,actor,f.state.rooms[0]).some(c=>c.item.id===held.id));
+});
+
+test("floor pickup is temporary and a helper carrying furniture cannot follow",async t=>{
+  const f=fixture(t);
+  await f.register("21");
+  await f.register("22");
+  f.state.rooms[0].doors[0]={price:1,destinationId:"dest"};
+  f.state.items.push({id:"floor",name:"タンス",location:"room",roomId:"start"});
+  f.respond=()=>({action:"take",allowed:true,carry:"ok",target:"タンス"});
+  await f.act("21","entry","タンスを拾う");
+  assert.equal(f.state.items.find(i=>i.id==="floor").ownerId,f.state.explorers.find(x=>x.discordUserId==="21").id);
+  assert.match(f.rooms.at(-1),/一時所持/);
+  await f.act("21","entry","<@22> 1番 背負う");
+  assert.match(f.rooms.at(-1),/未設置/);
+  await f.act("22","entry","<@21> 1番 手を引く");
+  assert.match(f.rooms.at(-1),/未設置/);
+  assert.ok(f.state.explorers.every(x=>x.money===10&&x.locationId==="start"));
 });

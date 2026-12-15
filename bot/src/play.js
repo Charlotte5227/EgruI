@@ -14,6 +14,7 @@ import { social, support } from "./cooperation.js";
 import { currentLook, reviewOnce } from "./appearance.js";
 import { effectInstructions, prepareEffects, verified, noteIntent } from "./effects.js";
 import { acceptedMethod, carryDecision, carryFacts, carryRules, loadView, rememberCarry } from "./carrying.js";
+import { placementBlock } from "./savings.js";
 
 const mutedMentions = { parse: [], repliedUser: false };
 const clean = (v) => String(v || "").normalize("NFKC").trim();
@@ -68,6 +69,8 @@ async function moveWithHelp(ctx, plan) {
   const helper = state.explorers.find(x=>x.id===support.helper);
   const people = support.kind==="肩代わり" ? [explorer] : [explorer, helper];
   const loads = people.map(x=>loadView(body(state,x),x));
+  const stop = placementBlock(state,explorer) || (people.length>1 && placementBlock(state,helper,true));
+  if (stop) return ctx.reply(stop);
   if (loads.some(view=>view.totalItems)) {
     const raw = await askAI({config, task:"progress", role:"progress", operatorSettings:settings(state),
       timeoutMs:config.aiTimeoutMs, input:carryFacts+"\nこの協力で全員と荷物が一緒に扉を通れるか。先頭は移動する本人、二人目がいれば協力者。肩代わりは支払いだけ。手段が要る場合はask、裁定が必要ならreview。JSONのみ {\"carry\":\"ok|ask|review\"}\n"+
@@ -85,6 +88,11 @@ async function interpret(ctx) {
   const quote = currentQuote(ctx);
   if (/^(キャンセル|取り消し|取消)[。！!]?$/u.test(text)) return { action: "cancel" };
   if (confirmation(text)) return { action: "confirm" };
+  // Plain movement requests do not need a model call when placement is mandatory.
+  if (/^(?:(?:第)?[1-3一二三]番(?:の扉)?(?:を|から|に|へ)?(?:開ける|開けます|通る|くぐる|進む|進みます|に入る)|帰還(?:する|します)?|入[り]?口に戻る)[。！!]?$/u.test(text)) {
+    const blocked=placementBlock(state,explorer);
+    if (blocked) return {action:"placement",reply:blocked};
+  }
   if (/^(?:部屋を(?:案内して|見回す|確認する|見渡す)|周りを見渡す|見回す|再描写)[。！!]?$/u.test(text)) return { action: "look" };
   if (inspectSelf.test(text)) return { action:"self", focus:/身なり|見た目|外見/u.test(text)?"appearance":"body" };
   const { history, summary, pending } = ctx.dialogue;
@@ -148,6 +156,10 @@ async function interpret(ctx) {
   const plan = JSON.parse(raw.slice(raw.indexOf("{"), raw.lastIndexOf("}") + 1));
   delete plan.learn;
   if (typeof plan.summary === "string") ctx.summary = plan.summary.slice(0, 400);
+  if (["open","return"].includes(plan.action)) {
+    const blocked = placementBlock(state,explorer);
+    if (blocked) return {action:"placement",reply:blocked};
+  }
   if (plan.needs_operator === true || plan.action === "handoff") return { action: "handoff", uncertainty: plan.uncertainty };
   if(noteIntent(text) && plan.action!=="chat")return {action:"handoff",uncertainty:"書き置きの内容と操作を区別できません。"};
   if (!actions.has(plan.action) || ["confirm", "cancel"].includes(plan.action) || typeof plan.allowed !== "boolean") {
@@ -251,6 +263,7 @@ async function execute(ctx) {
   if (await social(ctx,moveWithHelp)) return;
   ctx.dialogue = await dialogue(ctx);
   const plan = await interpret(ctx);
+  if (plan.action==="placement") return ctx.reply(plan.reply);
   if (plan.whisper) delete ctx.summary;
   if (plan.whisper?.discount && plan.action!=="buy") return ctx.handoff("店員から購入以外の特別提案がありました。","keeper");
   if (plan.action === "chat" && plan.reply) {

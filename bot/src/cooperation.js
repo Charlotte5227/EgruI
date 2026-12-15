@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import { setBase, trackLook } from "./appearance.js";
 import { present, localKeeper, remember, sensesOf, short } from "./story.js";
 import { body } from "./perception.js";
+import { placementBlock } from "./savings.js";
 
 const offers = new Map();
 const key = (ctx,x) => [ctx.guild.id,ctx.room.id,x.id].join("/");
@@ -21,6 +22,8 @@ export function passageCost(s,room,actor,p,door,price) {
   if (!p) return {due:price};
   const helper = valid(s,room,p);
   const both = p.kind!=="肩代わり";
+  const blocked = placementBlock(s,actor) || (both && placementBlock(s,helper,true));
+  if (blocked) return {error:blocked};
   if (!helper || actor.id!==p.target || door!==p.door || price!==p.price || p.destination!==room.doors[door-1].destinationId ||
       !Number.isSafeInteger(price) || price<0 || !(Number(helper.money)>=price)) return {error:"協力者の状態か扉の条件が変わりました。もう一度合意してください。"};
   return {helper,both,due:both?price:0};
@@ -88,6 +91,10 @@ export async function social(ctx,move) {
   const kind=m[3],door=Number(m[2]||0);
   if (!!door !== ["手を引く","背負う","肩代わり"].includes(kind))return answer("移動の協力は「@相手 2番 手を引く」のように扉も指定してください。");
   const d=room.doors?.[door-1],price=Number(d?.price);
+  if (door) {
+    const blocked = placementBlock(s,target,true) || (kind!=="肩代わり" && placementBlock(s,x));
+    if (blocked) return answer(blocked);
+  }
   if(door && (!d || d.price==null || d.price==="" || !Number.isSafeInteger(price) || price<0 || ["閉鎖","closed"].includes(d.status)))
     return answer("今はその扉を選べません。/look で確認してください。");
   if(door && !(Number(x.money)>=price))return answer("支払いに必要な所持金がありません。");
