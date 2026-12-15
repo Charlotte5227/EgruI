@@ -117,6 +117,91 @@
   #main[data-view] .item-search select{flex:1 1 110px}
 }
 @media print{#main .record-scroll{max-height:none;overflow:visible}#main[data-view="explorers"] td:first-child .muted{display:block;overflow:visible}}
+.folder-bar,.record-folder>summary,.buy-row,.buy-status,.buy-line{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.folder-bar{margin:0 0 12px;font-size:14px;color:#3f584d;flex-wrap:wrap}
+.library{display:grid;gap:9px;grid-template-columns:minmax(0,1fr)}
+.record-folder{min-width:0;border:1px solid #dce6df;border-radius:13px;background:white}
+.record-folder>summary{cursor:pointer;padding:15px;list-style:none;min-height:60px;border-radius:12px}
+.record-folder>summary::-webkit-details-marker{display:none}
+.record-folder>summary:hover,.record-folder[open]>summary{background:#f0f6eb}
+.record-folder>summary::after{content:"";width:7px;height:7px;border:solid #526c5c;border-width:0 2px 2px 0;transform:rotate(-45deg);margin:0 5px;flex-shrink:0}
+.record-folder[open]>summary::after{transform:rotate(45deg)}
+.folder-title{flex:1;min-width:0;font-size:15px;font-weight:650;overflow-wrap:anywhere}
+.folder-title small{display:block;color:#60766b;font-size:12px;font-weight:400;margin-top:4px}
+.folder-mark{width:21px;height:15px;border-radius:3px;background:#85a894;position:relative;flex-shrink:0;margin-right:4px}
+.folder-mark:before{content:"";position:absolute;top:-3px;width:10px;height:4px;border-radius:3px 3px 0 0;background:inherit}
+.record-folder[open]>summary .folder-mark{background:#427058}
+.folder-count{background:#eff4f1;border-radius:20px;padding:4px 10px;color:#3c584b;font-size:13px;font-variant-numeric:tabular-nums}
+.folder-body{padding:10px;min-width:0}
+.folder-body>.record-folder{border:0;border-radius:8px}
+.folder-body>.record-folder+.record-folder{border-top:1px solid #ebefec}
+.folder-body .record-folder>summary{min-height:48px;padding:10px}
+.folder-body .folder-title{font-size:14px}
+.folder-body .folder-mark{transform:scale(.78)}
+.folder-body .folder-body{padding:5px 0}
+.folder-body .cards3{grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr))}
+.room-card .room-meta{margin-bottom:6px}
+.shop-buy{margin:8px 0 12px}
+#itemResults .library .table-wrap{overflow:visible}
+#itemResults .library table{width:100%;table-layout:auto}
+#main #itemResults .library :is(th,td){padding:10px 6px}
+#main #itemResults .library td:nth-child(4),#main #itemResults .library th:nth-child(4),#main #itemResults .library td:nth-child(5),#main #itemResults .library th:nth-child(5){display:none}
+#bulk[open]{display:flex;flex-direction:column;max-height:92dvh;color:#182d25}
+#bulk .dialog-body{max-height:none;min-height:0;overflow:auto}
+#bulk .dialog-head,#bulk .dialog-foot{flex:none}
+#bulk .dialog-foot{align-items:center;flex-wrap:wrap}
+#bulk select,#bulk input{min-width:0;font-size:16px}
+.buy-fields{display:grid;gap:12px;margin-bottom:12px}
+.buy-fields label{min-width:0}
+.buy-row{border-top:1px solid #e2ebe4;padding:13px 0;flex-wrap:wrap}
+.buy-row[hidden],#bulk [hidden]{display:none}
+.buy-product{min-width:0;flex:1 1 200px;overflow-wrap:anywhere}
+.buy-product small,.buy-line small{display:block;color:#56695e;margin-top:5px;line-height:1.5}
+.buy-price{display:flex;align-items:center;gap:5px;font-size:13px;margin-top:8px;flex-wrap:wrap}
+.buy-price input{max-width:105px}
+.buy-qty{display:flex;gap:4px;align-items:center;margin-left:auto}
+.buy-qty input{width:74px;text-align:center;padding-inline:3px;appearance:textfield}
+.buy-qty input::-webkit-inner-spin-button{appearance:none}
+.buy-qty button{min-width:40px;min-height:40px}
+#bulk button:disabled{cursor:default;opacity:.5}
+.buy-status{background:#eaf3e5;color:#294f38;flex-wrap:wrap;border-radius:10px;padding:12px 15px;font-size:14px}
+.buy-line{border-bottom:1px solid #e6ece7;padding:14px 0;font-size:14px;overflow-wrap:anywhere}
+.buy-line b{white-space:nowrap}
+#buyNotice{color:#993829;font-size:13px;line-height:1.5;overflow-wrap:anywhere}
+#buyNotice:not(:empty){width:100%}
+#buyTotals{font-size:13px;line-height:1.7}
+#buyTotals strong{font-size:16px}
+@media(max-width:680px){
+  .folder-body{padding:6px}
+  .record-folder>summary{padding:12px;gap:7px}
+  #main #itemResults .library td{padding:0}
+  #itemResults .library tr{grid-template-columns:minmax(0,1fr) auto;gap:8px}
+  #itemResults .library td:nth-child(3){grid-column:1;text-align:left}
+  #itemResults .library td:last-child{grid-row:2;grid-column:2;display:flex;flex-wrap:wrap;justify-content:end}
+  #bulk .dialog-foot{padding:12px 15px;gap:8px}
+  #bulk .dialog-body{padding-block:14px}
+  #bulk .dialog-head{padding-block:13px}
+  #bulk .btn{min-height:42px}
+}
+@media(max-width:680px){
+  #main[data-view="items"] .heading .actions{gap:6px}
+  #main[data-view="items"] .heading .actions .btn{font-size:13px;flex:auto;padding:10px 8px;white-space:nowrap}
+  #main[data-view="items"] .heading .actions [data-action="add-item"]{font-size:0}
+  #main[data-view="items"] .heading .actions [data-action="add-item"]::after{content:"＋ 登録";font-size:13px}
+  #bulk .dialog-foot .actions{margin-left:auto}
+}
+@media(max-width:360px){
+  #main[data-view="items"] .heading h1{font-size:20px}
+  .folder-bar,.folder-bar .actions{gap:5px}
+  .folder-bar .btn.small{padding-inline:7px}
+  .folder-bar{font-size:12px}
+}
+@media(max-width:680px) and (max-height:660px){
+  #main[data-view="rooms"] .banner{display:none}
+  #main .item-search .field,#main .item-search select{padding-block:7px}
+  #main .item-search{gap:4px}
+  .folder-bar{margin-bottom:7px}
+}
 </style></head><body>
 <div class="shell"><aside><div class="brand"><div class="brand-mark">E</div><div><strong>エグルアイ</strong><small>運営室</small></div></div><nav id="sideNav" class="nav"></nav><div class="aside-foot">共有ダンジョン管理<br>運営記録を手動で管理します</div></aside><div class="work"><header class="topbar"><div class="crumb">管理コンソール　/　<span id="crumb">ダッシュボード</span></div><div class="operator"><div class="avatar">運</div><span id="operator">運営者</span></div></header><main id="main" class="content"></main></div></div><nav id="mobileNav" class="mobile-nav"></nav>
 <dialog id="editor" class="dialog"><form id="editForm" class="dialog-inner"><div class="dialog-head"><h2 id="dialogTitle">記録を追加</h2><button type="button" class="x" data-close aria-label="閉じる">×</button></div><div id="dialogBody" class="dialog-body"></div><div class="dialog-foot"><div id="dialogLeft"></div><div class="actions"><button type="button" class="btn" data-close>キャンセル</button><button type="submit" class="btn primary">保存する</button></div></div></form></dialog><dialog id="confirm" class="dialog"><div class="dialog-inner"><div class="dialog-head"><h2>処理内容の確認</h2><button class="x" data-close aria-label="閉じる">×</button></div><div id="confirmBody" class="dialog-body"></div><div class="dialog-foot"><button class="btn" data-close>戻る</button><button id="confirmDo" class="btn danger">確認して実行</button></div></div></dialog><dialog id="references" class="dialog"><div class="dialog-inner"><div class="dialog-head"><h2 id="referencesTitle">利用箇所</h2><button class="x" data-close aria-label="閉じる">×</button></div><div id="referencesBody" class="dialog-body"></div><div class="dialog-foot"><button class="btn" data-close>閉じる</button></div></div></dialog><input id="backupFile" type="file" accept="application/json,.json" hidden>
@@ -145,6 +230,27 @@
 <div class="full" role="alert" id="safeResult"></div></div></div>
 <div class="dialog-foot"><button class="btn primary" type="submit" id="safeSubmit">照合して一致したら回収</button></div>
 </form></dialog>
+<dialog id="bulk" class="dialog" aria-labelledby="buyTitle">
+<div class="dialog-head"><h2 id="buyTitle">まとめ買い</h2><button class="x" data-close aria-label="閉じる">×</button></div>
+<div class="dialog-body">
+<div id="buyEdit">
+<div class="buy-fields">
+<label><span class="field-label">探索者</span><select id="buyWho"></select></label>
+<label><span class="field-label">売買所　探索者がいる部屋で精算できます</span><select id="buyWhere"></select></label>
+<div class="buy-status" id="buyStatus"></div>
+<input id="buyFind" type="search" class="field" placeholder="商品名・ランク・効果で検索" aria-label="商品を検索">
+</div>
+<div id="buyGoods"></div>
+<div class="muted" id="buyEmpty" hidden>条件に合う商品がありません。</div>
+</div>
+<div id="buyReview" hidden></div>
+</div>
+<div class="dialog-foot">
+<div id="buyNotice" role="alert"></div>
+<div id="buyTotals" aria-live="polite"></div>
+<div class="actions"><button class="btn" id="buyBack">戻る</button><button class="btn primary" id="buyNext">内容を確認</button></div>
+</div>
+</dialog>
 <script>
 const NAV=[['dashboard','⌂','ダッシュボード'],['explorers','◉','探索者'],['rooms','▦','ダンジョン'],['items','◇','アイテム'],['economy','￥','売買・貯蓄'],['lore','◎','記憶・痕跡'],['history','≋','履歴・イベント候補'],['usage','◷','AI利用量'],['maintenance','⚙','運営保全'],['void','!','void処理']];
 const RANKS=['リター','ジャンク','コモン','レア','エピック','リリック','スティグマ'];
@@ -403,7 +509,7 @@ document.addEventListener('click',async e=>{
   if(a==='remove')saveLore(b.dataset.i,null);
 });
 const listHosts={
-  explorers:[':scope > .table-wrap'], items:['#itemResults .table-wrap'], rooms:[':scope > .cards3'],
+  explorers:[':scope > .table-wrap'], items:['#itemResults > .table-wrap','#itemResults > .library'], rooms:[':scope > .cards3',':scope > .library'],
   economy:['.dash-grid .quick-list'], maintenance:['.quick-list','.filter-row + .table-wrap'],
   history:['.quick-list','.timeline'], lore:['.lore-records'], dashboard:['.dash-grid .table-wrap','.dash-grid .quick-list']
 };
@@ -414,7 +520,7 @@ function resizeLists(){
     const height=window.innerHeight-navHeight;
     const primary=box.hasAttribute('data-main-list');
     const usable=height-top-(navHeight?14:24);
-    box.style.setProperty('--list-height',Math.max(185,Math.floor(primary ? usable : Math.min(height*.54,Math.max(usable,height*.4))))+'px');
+    box.style.setProperty('--list-height',Math.max(navHeight&&primary?135:185,Math.floor(primary ? usable : Math.min(height*.54,Math.max(usable,height*.4))))+'px');
     box.rangeUpdate?.();
   }
 }
@@ -422,6 +528,7 @@ window.addEventListener('resize',resizeLists);
 function bindRange(box){
   const label=page==='items'?$('#itemCount'):$('#main .toolbar-note');
   if(!label)return;
+  if(box.classList.contains('library'))return;
   const rows=box.querySelectorAll(page==='rooms'?'article':'tbody tr');
   if(!rows.length)return;
   const suffix=page==='rooms'?' 部屋':' 件';
@@ -477,6 +584,7 @@ function render(){
   const same=main.dataset.view===page;
   const saved=main.dataset.scope===scope?[...main.querySelectorAll('.record-scroll')].map(box=>({x:box.scrollLeft,y:box.scrollTop})):[];
   nav();
+  folderBodies.clear();
   const view=({lore:lorePage,usage:usage,dashboard:dashboard,explorers:explorers,rooms:rooms,items:items,economy:economy,history:history,maintenance:maintenance,void:voidPage})[page]||dashboard;
   main.dataset.view=page;
   main.innerHTML=view();
@@ -488,7 +596,360 @@ function dashboard(){let active=data.explorers.filter(x=>!x.archived&&x.status==
 usageLink()+'<div class="grid stats"><div class="card"><div class="stat-label">探索中の探索者</div><div class="stat-num">'+active.length+'</div><div class="stat-note">全探索者 '+data.explorers.length+' 名</div></div><div class="card"><div class="stat-label">登録済みの部屋</div><div class="stat-num">'+data.rooms.filter(x=>!x.voided).length+'</div><div class="stat-note">共有ダンジョン</div></div><div class="card"><div class="stat-label">記録中のアイテム</div><div class="stat-num">'+data.items.filter(x=>!x.voided).length+'</div><div class="stat-note">所持・残留を含む</div></div><div class="card"><div class="stat-label">要確認</div><div class="stat-num">'+needs.length+'</div><div class="stat-note">位置または状態が未設定</div></div></div><div class="grid dash-grid"><section class="card"><div class="card-head"><h2>探索中の探索者</h2><button class="link" data-page="explorers">一覧を見る</button></div>'+(active.length?'<div class="table-wrap"><table><thead><tr><th>名前</th><th>現在位置</th><th>所持金</th><th>通過扉</th></tr></thead><tbody>'+active.slice(0,8).map(x=>'<tr><td class="name">'+esc(x.name)+'</td><td>'+esc(getName('room',x.locationId))+'</td><td>'+fmt(x.money)+'</td><td>'+esc(x.passedDoors??0)+' 枚</td></tr>').join('')+'</tbody></table></div>':empty('探索者の記録はまだありません','登録するとここに表示されます。'))+'</section><section class="card"><div class="card-head"><h2>最近の更新</h2><button class="link" data-page="history">履歴を見る</button></div>'+(recent.length?'<div class="quick-list">'+recent.map(x=>'<div class="quick-item"><div><strong>'+esc(x.label)+'</strong><small>'+esc(x.action)+' · '+new Date(x.at).toLocaleString('ja-JP')+'</small></div>'+statusBadge(x.type)+'</div>').join('')+'</div>':empty('更新履歴はありません','記録を保存すると履歴に残ります。'))+'</section></div><p class="footnote">サイトは記録の閲覧・編集を行い、扉の開放やゲーム進行はDiscord Bot側で処理します。</p>'}
 function searchbar(extra){return '<div class="searchbar"><input class="field" data-search placeholder="名前・メモを検索" value="'+esc(query)+'"><span class="toolbar-note">'+extra+'</span></div>'}
 function explorers(){let list=data.explorers.filter(x=>!x.archived&&(!query||JSON.stringify(x).toLowerCase().includes(query.toLowerCase())));return heading('探索者','状態・所持金・身体状態・訪問記録を管理',btn('＋ 探索者を登録','add-explorer','primary'))+searchbar(list.length+' 件')+(list.length?'<div class="table-wrap"><table><thead><tr><th>名前 / 人物設定</th><th>状態</th><th>現在位置</th><th>所持金</th><th>通過扉</th><th>操作</th></tr></thead><tbody>'+list.map(x=>'<tr><td><div class="name">'+esc(x.name)+'</div><div class="muted" title="'+esc(x.personality||'')+'">'+esc(x.personality||'人物設定なし')+'</div><div class="muted">'+esc(displayLook(x)||'外見未設定')+'</div>'+loreJump('explorers',x,'外見・履歴')+'</td><td>'+statusBadge(x.status)+'</td><td>'+esc(getName('room',x.locationId))+'</td><td>'+fmt(x.money)+'</td><td>'+esc(x.passedDoors??0)+' 枚</td><td><div class="row-actions"><button class="btn small" data-edit="explorer" data-id="'+x.id+'">編集</button></div></td></tr>').join('')+'</tbody></table></div>':empty('該当する探索者はいません','検索語を変えるか、新しい探索者を登録してください。'))}
-function rooms(){let list=data.rooms.filter(x=>!x.voided&&!x.archived&&(!query||JSON.stringify(x).toLowerCase().includes(query.toLowerCase())));return heading('ダンジョン','生成された部屋と扉の状態を確認',data.rooms.some(r=>r.isInitial&&!r.voided&&!r.archived)?'':btn('＋ 入口を登録','add-room','primary'))+searchbar(list.length+' 部屋')+'<div class="banner">最初の入口部屋は運営が登録します。扉先の部屋はDiscordで探索者が扉を開いた瞬間に生成されます。深度が5の倍数なら帰還を選べます。帰還すると入口へ戻ります。</div>'+(list.length?'<div class="grid cards3">'+list.map(r=>'<article class="card room-card"><div class="card-head"><div><h3>'+esc(r.name||'部屋 '+r.depth+'-'+(r.code||''))+'</h3><div class="room-meta">深度 '+esc(r.depth||'—')+' · '+esc(r.code||'識別情報なし')+'</div></div>'+btn('編集','edit-room:'+r.id,'small')+'</div><div class="room-meta">生成者：'+esc(getName('explorer',r.creatorId))+'　訪問者：'+esc((r.visitorIds||[]).map(id=>getName('explorer',id)).filter(x=>x!=='—').join('、')||'—')+'</div>'+loreJump('rooms',r,'痕跡 '+(r.traces||[]).length+' 件')+'<div class="doors">'+[0,1,2].map(i=>{let d=(r.doors||[])[i]||{};return '<div class="door"><strong>扉 '+(i+1)+' · '+esc(d.status||'未設定')+'</strong><span>'+esc(d.destinationId?getName('room',d.destinationId):d.warpTo?'ワープ先 '+d.warpTo:'未開封')+'</span></div>'}).join('')+'</div></article>').join('')+'</div>':empty('部屋の記録はまだありません','最初の入口部屋を登録すると、扉を開いた時に部屋が作られます。'))}
+// Keep folder state in this browser tab. Render large tables only when opened.
+const folderViews={items:{flat:false,open:new Set()},rooms:{flat:false,open:new Set()}};
+const folderBodies=new Map();
+const inPlay=x=>!x.voided&&!x.archived;
+const isExploring=x=>inPlay(x)&&x.status==='探索中';
+const depthOf=r=>r.depth!=null&&String(r.depth).trim()!==''&&Number.isFinite(Number(r.depth))?Number(r.depth):null;
+const depthText=r=>depthOf(r)===null?'深度未設定':'深度 '+depthOf(r);
+const roomText=r=>r?[depthText(r),r.name||'部屋',r.code||String(r.id).slice(-6)].join(' · '):'部屋未設定';
+const personText=a=>a?(a.name||'名前未設定')+' · '+String(a.id).slice(-6):'探索者未設定';
+function groupRows(rows,key){
+  const groups=new Map();
+  for(const row of rows){const k=key(row);if(!groups.has(k))groups.set(k,[]);groups.get(k).push(row)}
+  return groups;
+}
+function folder(key,title,count,body,expand=false,hint=''){
+  const open=expand||folderViews[page].open.has(key);
+  folderBodies.set(key,body);
+  return '<details class="record-folder" data-folder="'+esc(key)+'"'+(open?' open':'')+'><summary><span class="folder-mark" aria-hidden="true"></span><span class="folder-title">'+esc(title)+(hint?'<small>'+esc(hint)+'</small>':'')+'</span><span class="folder-count">'+esc(count)+'</span></summary><div class="folder-body">'+(open?body():'')+'</div></details>';
+}
+document.addEventListener('toggle',e=>{
+  const box=e.target;
+  if(!box.isConnected||!box.matches?.('details[data-folder]'))return;
+  const key=box.dataset.folder,body=box.lastElementChild;
+  if(box.open&&!body.hasChildNodes()&&folderBodies.has(key))body.innerHTML=folderBodies.get(key)();
+  if(!query.trim()&&!(page==='items'&&(itemRank||itemPlace))){
+    if(box.open)folderViews[page].open.add(key);else folderViews[page].open.delete(key);
+  }
+},true);
+function folderBar(label){
+  const flat=folderViews[page].flat;
+  return '<div class="folder-bar"><strong>'+esc(label)+'</strong><div class="actions">'+(flat?'':'<button class="btn small" data-fold-all>すべて閉じる</button>')+'<button class="btn small" data-flat>'+(flat?'フォルダ表示':'一覧表示')+'</button></div></div>';
+}
+document.addEventListener('click',e=>{
+  if(e.target.closest('[data-fold-all]')){
+    folderViews[page].open.clear();
+    for(const d of document.querySelectorAll('#main details[data-folder][open]'))d.open=false;
+    $('#main .record-scroll')?.scrollTo(0,0);
+  }
+  if(e.target.closest('[data-flat]')){
+    folderViews[page].flat=!folderViews[page].flat;
+    render();$('#main .record-scroll')?.scrollTo(0,0);
+  }
+});
+function roomCards(list,present){
+  const duplicate=new Set([...groupRows(data.explorers.filter(isExploring),x=>x.name)].filter(([,actors])=>actors.length>1).map(([name])=>name));
+  return '<div class="grid cards3">'+list.map(r=>{
+    const here=present.get(r.id)||[];
+    const keeper=data.keepers.find(k=>inPlay(k)&&k.roomId===r.id&&k.id===r.keeperId)||data.keepers.find(k=>inPlay(k)&&k.roomId===r.id);
+    return '<article class="card room-card"><div class="card-head"><div><h3>'+esc(r.name||'部屋')+'</h3><div class="room-meta">'+esc(depthText(r))+' · '+esc(r.code||'識別情報なし')+'</div></div>'+btn('編集','edit-room:'+esc(r.id),'small')+'</div>'+
+      '<div class="room-meta"><span class="badge '+(here.length?'green':'')+'">滞在 '+here.length+'人</span> '+esc(here.map(x=>duplicate.has(x.name)?personText(x):x.name).join('、'))+'</div>'+
+      '<div class="room-meta">店員　'+esc(keeper?.name||'未設定')+'</div>'+
+      '<div class="room-meta">生成者：'+esc(getName('explorer',r.creatorId))+'　訪問者：'+esc((r.visitorIds||[]).map(id=>getName('explorer',id)).filter(x=>x!=='—').join('、')||'—')+'</div>'+loreJump('rooms',r,'痕跡 '+(r.traces||[]).length+' 件')+'<div class="doors">'+[0,1,2].map(i=>{let d=(r.doors||[])[i]||{};return '<div class="door"><strong>扉 '+(i+1)+' · '+esc(d.status||'未設定')+'</strong><span>'+esc(d.destinationId?getName('room',d.destinationId):d.warpTo?'ワープ先 '+d.warpTo:'未開封')+'</span></div>'}).join('')+'</div></article>'
+  }).join('')+'</div>';
+}
+function rooms(){
+  folderBodies.clear();
+  const present=groupRows(data.explorers.filter(isExploring),x=>x.locationId);
+  const exact=searchKey(query).trim().match(/^(?:深度\s*(\d+)|第?\s*(\d+)\s*層)$/);
+  const list=data.rooms.filter(r=>inPlay(r)&&(exact?depthOf(r)===Number(exact[1]||exact[2]):!query||matchesWords(query,[JSON.stringify(r),roomText(r),'深度'+depthOf(r),
+    ...(present.get(r.id)||[]).map(x=>x.name),...data.keepers.filter(k=>inPlay(k)&&k.roomId===r.id).map(k=>k.name)])));
+  const groups=[...groupRows(list,depthOf)].sort(([a],[b])=>a===null?1:b===null?-1:a-b);
+  const intro=heading('ダンジョン','深度・部屋名・識別コード・滞在中の探索者・店員で検索できます。',data.rooms.some(r=>r.isInitial&&inPlay(r))?'':btn('＋ 入口を登録','add-room','primary'))+
+    searchbar(list.length+' 部屋').replace('名前・メモを検索','深度・部屋・コード・探索者・店員')+
+    '<div class="banner">入口は運営が登録します。扉が開くと行き先の部屋が生成されます。深度が5の倍数のときは入口に帰還できます。</div>';
+  if(!list.length)return intro+empty(query?'該当する部屋がありません':'部屋の記録はまだありません',query?'検索条件を変えてください。':'最初の入口部屋を登録してください。');
+  const flat=folderViews.rooms.flat;
+  return intro+folderBar(flat?'部屋一覧':'深度別 · '+groups.length+' グループ')+(flat?roomCards(groups.flatMap(g=>g[1]),present):
+    '<div class="library">'+groups.map(([depth,rows])=>{
+      const n=rows.reduce((sum,r)=>sum+(present.get(r.id)?.length||0),0);
+      return folder('depth/'+depth,depthText(rows[0])+(rows.some(r=>r.isInitial)?'　入口':''),rows.length+' 部屋',()=>roomCards(rows,present),!!query.trim(),'滞在 '+n+' 人');
+    }).join('')+'</div>');
+}
+function itemLibrary(list){
+  folderBodies.clear();
+  if(!list.length)return itemRows(list);
+  if(folderViews.items.flat)return folderBar('アイテム一覧')+itemRows(list);
+  const places=new Map([['catalog','採用済みアイテム'],['explorer','探索者の所持品'],['shop','売買所'],['room','部屋のアイテム'],['saving','設置中の貯蓄'],['other','所在未設定']]);
+  const byPlace=groupRows(list,x=>places.has(x.location)?x.location:'other');
+  const byId=rows=>new Map(rows.map(r=>[r.id,r]));
+  const people=byId(data.explorers),rooms=byId(data.rooms),keepers=byId(data.keepers);
+  const search=!!(query.trim()||itemRank||itemPlace);
+  const subKey=x=>x.location==='catalog'?x.rank||'未設定':x.location==='explorer'?x.ownerId:
+    x.location==='shop'?JSON.stringify([x.roomId,x.shopKeeperId]):x.roomId;
+  const title=x=>x.location==='catalog'?subKey(x):x.location==='explorer'?personText(people.get(x.ownerId)):
+    roomText(rooms.get(x.roomId))+(x.location==='shop'?' / '+(keepers.get(x.shopKeeperId)?.name||'店員未設定'):'');
+  return folderBar('所在別')+'<div class="library">'+[...places].map(([key,label])=>{
+    const rows=byPlace.get(key);
+    // Keep the location folders in the same order after filtering.
+    if(!rows)return '';
+    const groups=[...groupRows(rows,subKey).values()].sort(([a],[b])=>key==='catalog'?RANKS.indexOf(a.rank)-RANKS.indexOf(b.rank):title(a).localeCompare(title(b),'ja',{numeric:true}));
+    const hint={catalog:'ランク',explorer:'探索者',shop:'店員',room:'部屋',saving:'部屋'}[key];
+    return folder(key,label,rows.length+' 件',()=>key==='other'?itemRows(rows):groups.map(items=>{
+      const first=items[0];
+      return folder(key+'/'+subKey(first),title(first),items.length+' 件',()=>
+        (key==='shop'&&first.shopKeeperId?'<button class="btn small shop-buy" data-bulk="'+esc(first.shopKeeperId)+'">この売買所でまとめ買い</button>':'')+itemRows(items),search);
+    }).join(''),search,hint?hint+'別 · '+groups.length:'');
+  }).join('')+'</div>';
+}
+// Use the same price keys, physical stock and eligibility rules as bot/src/shop.js.
+const tradeKey=x=>x.catalogKey||x.name?.toLocaleLowerCase('ja');
+const isUnit=x=>Boolean(x.resale||x.recoveredBy||x.sourceEventId);
+const hasPrice=x=>x.price!==''&&x.price!=null;
+const natural=n=>Number.isSafeInteger(n)&&n>=0;
+const firstRange=rank=>({リター:[0,5],ジャンク:[3,50],コモン:[50,500],レア:[500,1000],エピック:[1000,100000]})[String(rank||'').replace(/^.*?\s/,'')];
+function stores(state){
+  const keepers=groupRows(state.keepers.filter(inPlay),k=>k.roomId);
+  return state.rooms.filter(inPlay).map(room=>{
+    const list=keepers.get(room.id)||[];
+    return {room,keeper:list.find(k=>k.id===room.keeperId)||list[0]};
+  }).filter(x=>x.keeper).sort((a,b)=>roomText(a.room).localeCompare(roomText(b.room),'ja',{numeric:true}));
+}
+function shopRows(state,store){
+  if(!store)return [];
+  const active=state.items.filter(inPlay);
+  const limited=new Set(active.filter(x=>x.location==='catalog'&&x.eventOnly===true).flatMap(x=>[eventKey(x.name),eventKey(x.catalogKey)]).filter(Boolean));
+  const prices=new Map();
+  for(const x of active)if(hasPrice(x)&&!prices.has(tradeKey(x)))prices.set(tradeKey(x),Number(x.price));
+  return active.filter(x=>x.location==='shop'&&x.roomId===store.room.id&&x.shopKeeperId===store.keeper.id&&x.name&&
+    (isUnit(x)||(!limited.has(eventKey(x.name))&&!limited.has(eventKey(x.catalogKey))))).map(x=>({
+      x,key:tradeKey(x),fixed:prices.get(tradeKey(x)),unit:isUnit(x),bounds:firstRange(x.rank)
+    }));
+}
+function checkout(state,who,where,entries){
+  const actor=state.explorers.find(x=>x.id===who&&isExploring(x));
+  const store=stores(state).find(s=>s.keeper.id===where);
+  if(!actor||!store||actor.locationId!==store.room.id)throw Error('探索者の現在地と売買所を確認してください。');
+  const {room,keeper}=store;
+  const goods=new Map(shopRows(state,store).map(row=>[row.x.id,row]));
+  const balance=Number(actor.money||0),prices=new Map(),lines=[];
+  let total=0,count=0;
+  for(const {itemId,qty,price} of entries){
+    const row=goods.get(itemId);
+    if(!row)throw Error('商品の取り扱いが変わりました。');
+    goods.delete(itemId);
+    const {x,key,fixed,unit,bounds}=row;
+    if(!natural(qty)||!qty||(unit&&qty!==1))throw Error(x.name+'の数量を確認してください。'+(unit?'現品は1点限りです。':''));
+    if(!natural(price))throw Error(x.name+'の単価を万円単位の整数で入力してください。');
+    if((fixed!=null&&price!==fixed)||(hasPrice(x)&&price!==Number(x.price))||(prices.has(key)&&prices.get(key)!==price))throw Error(x.name+'の共通価格を確認してください。');
+    if(fixed==null&&bounds&&(price<bounds[0]||price>bounds[1]))throw Error(x.name+'は'+bounds.join('〜')+'万円の範囲で入力してください。');
+    prices.set(key,price);
+    count+=qty;total+=qty*price;
+    lines.push({itemId,name:x.name,qty,price,initial:fixed==null,unit,rank:x.rank,effect:x.effect,storedAmount:x.storedAmount,conditionNote:x.conditionNote,key});
+  }
+  if(!count)throw Error('購入する商品の数量を入力してください。');
+  if(!natural(total)||!natural(balance)||!natural(count)||(keeper.money!=null&&!Number.isSafeInteger(Number(keeper.money)+total)))throw Error('金額または数量を確認してください。');
+  if(total>balance)throw Error('所持金が'+fmt(total-balance)+'不足しています。');
+  if(count>10000)throw Error('一度に保存できる量を超えています。購入を分けてください。');
+  return {who,where,roomId:room.id,buyer:personText(actor),shop:roomText(room)+' / '+keeper.name,balance,total,count,lines};
+}
+// Build a single versioned patch without mutating the displayed world.
+function purchasePatch(state,order,transaction){
+  const {who,where,roomId,lines,total,balance,count}=order,at=time();
+  const actor={...state.explorers.find(x=>x.id===who),money:balance-total,updatedAt:at};
+  const keeper={...state.keepers.find(x=>x.id===where),updatedAt:at};
+  if(keeper.money!=null)keeper.money=Number(keeper.money)+total;
+  const prices=new Map(lines.map(line=>[line.key,line.price]));
+  const changed=new Map(),copies=[],sources=new Map(state.items.map(x=>[x.id,x]));
+  for(const x of state.items)if(inPlay(x)&&prices.has(tradeKey(x))&&!hasPrice(x))changed.set(x.id,{...x,price:prices.get(tradeKey(x))});
+  let size=0;
+  // The API accepts at most 1,500,000 characters per write.
+  const inventory=[...(keeper.inventory||[])],sold=new Set();
+  for(const {itemId,qty,price,unit,key} of lines){
+    const x={...sources.get(itemId),price,updatedAt:at};
+    changed.set(itemId,x);
+    const owned={location:'explorer',ownerId:who,roomId:'',obtainedFromKeeperId:where,boughtAt:at};
+    if(unit){
+      sold.add(x.id);delete x.shopKeeperId;Object.assign(x,owned);
+    }else{
+      if(!inventory.some(v=>(v?.id||v)===itemId))inventory.push(itemId);
+      for(let i=0;i<qty;i++){
+        const copy={id:id(),name:x.name,rank:x.rank,effect:x.effect,price,catalogKey:key,createdAt:at,...owned};
+        if(x.name==='貯金箱'&&x.storedAmount>0){copy.storedAmount=x.storedAmount;delete x.storedAmount}
+        size+=JSON.stringify(copy).length;
+        if(size>1500000)throw Error('保存データが大きすぎます。購入を分けてください。');
+        copies.push(copy);
+      }
+    }
+  }
+  keeper.inventory=inventory.filter(v=>!sold.has(v?.id||v));
+  const summary=lines.map(l=>l.name+' × '+l.qty+'（単価 '+fmt(l.price)+'）').join('、');
+  const important=m=>!m.spent&&['恩義','信頼','不信','約束'].includes(m.kind);
+  keeper.memories=[{id:id(),person:who,kind:'取引',text:(summary+'を販売した。').slice(0,240),at},...(keeper.memories||[])]
+    .sort((a,b)=>Number(important(b))-Number(important(a))).slice(0,80);
+  const details=order.buyer+' / '+order.shop+' / '+summary+' / 計 '+count+'点 '+fmt(total)+' / 所持金 '+fmt(balance)+' → '+fmt(actor.money);
+  const event={id:transaction,kind:'取引',title:'まとめ買い',description:details,at,amount:total,explorerId:who,roomId,keeperId:where,
+    purchases:lines.map(({itemId,name,qty,price})=>({itemId,name,qty,price}))};
+  const audit={id:id(),at,action:'まとめ買い',type:'explorer',label:actor.name,details,actor:$('#operator').textContent};
+  const body=JSON.stringify({_revision:state._revision,explorers:[actor],keepers:[keeper],items:[...changed.values(),...copies],events:[event],audit:[audit]});
+  if(body.length>1500000)throw Error('保存データが大きすぎます。購入を分けてください。');
+  return body;
+}
+let buying=null;
+const buyDialog=$('#bulk');
+const buyOption=(value,label)=>'<option value="'+esc(value)+'">'+esc(label)+'</option>';
+function startPurchase(where='',who=''){
+  const shops=stores(data);
+  buying={shops,rows:[],review:null,busy:false,transaction:id()};
+  $('#buyWho').innerHTML=buyOption('','探索者を選択')+data.explorers.filter(isExploring).map(a=>
+    buyOption(a.id,personText(a)+' / '+fmt(a.money||0)+' / '+roomText(data.rooms.find(r=>r.id===a.locationId)))).join('');
+  $('#buyWhere').innerHTML=buyOption('','売買所を選択')+shops.map(s=>buyOption(s.keeper.id,roomText(s.room)+' / '+s.keeper.name)).join('');
+  $('#buyWhere').value=shops.some(s=>s.keeper.id===where)?where:'';
+  $('#buyWho').value=who;
+  $('#buyEdit').hidden=false;$('#buyReview').hidden=true;
+  $('#buyBack').hidden=true;$('#buyNext').textContent='内容を確認';$('#buyTitle').textContent='まとめ買い';
+  displayStock(false);
+  if(!buyDialog.open)buyDialog.showModal();
+}
+function displayStock(fromActor){
+  const actor=data.explorers.find(x=>x.id===$('#buyWho').value);
+  if(fromActor&&actor)$('#buyWhere').value=buying.shops.find(s=>s.room.id===actor.locationId)?.keeper.id||'';
+  const store=buying.shops.find(s=>s.keeper.id===$('#buyWhere').value);
+  if(!fromActor&&actor&&actor.locationId!==store?.room.id)$('#buyWho').value='';
+  const presentIds=new Set(data.explorers.filter(a=>a.locationId===store?.room.id).map(a=>a.id));
+  for(const o of $('#buyWho').options){
+    o.hidden=o.disabled=!!(o.value&&store&&!fromActor&&!presentIds.has(o.value));
+  }
+  const eligible=store?data.explorers.filter(a=>isExploring(a)&&a.locationId===store.room.id):[];
+  $('#buyStatus').textContent=store?'滞在中 '+eligible.length+' 人　'+(eligible.length?'数量を入力してください。':'この部屋では精算できません。'):
+    !buying.shops.length?'売買所がありません。':actor?'現在の部屋に売買所がありません。':'探索者を選ぶと現在地の売買所が選ばれます。';
+  const keep=buying.where===store?.keeper.id&&buying.where;
+  buying.where=store?.keeper.id;
+  if(!keep){
+    buying.rows=shopRows(data,store);
+    $('#buyFind').value='';$('#buyFind').hidden=!buying.rows.length;
+    $('#buyEmpty').hidden=true;
+    $('#buyGoods').innerHTML=buying.rows.map(({x,fixed,bounds,unit},i)=>
+      '<div class="buy-row" data-line="'+i+'"><div class="buy-product"><strong>'+esc(x.name)+'</strong> '+statusBadge(x.rank||'未設定')+
+      (unit?' <span class="badge amber">現品1点</span>':'')+
+      '<small>'+esc([x.effect,x.conditionNote,unit?'識別 '+String(x.id).slice(-6):'',x.storedAmount>0?'中身 '+fmt(x.storedAmount):''].filter(Boolean).join(' · '))+'</small>'+
+      (fixed!=null?'<b>単価 '+fmt(fixed)+'</b>':'<label class="buy-price">初回単価 <input class="field" type="number" min="0" step="1" inputmode="numeric" data-price aria-label="'+esc(x.name)+'の初回単価"> 万円 '+(bounds?'（'+bounds.join('〜')+'）':'')+'</label>')+
+      '</div><div class="buy-qty"><button class="btn small" data-step="-1" aria-label="'+esc(x.name)+'を減らす">−</button><input type="number" class="field" inputmode="numeric" data-qty aria-label="'+esc(x.name)+'の数量" min="0" step="1" '+(unit?'max="1" ':'')+'value="0"><button class="btn small" data-step="1" aria-label="'+esc(x.name)+'を増やす">＋</button></div></div>'
+    ).join('')||(store?empty('取扱商品がありません','店員と商品の所在を確認してください。'):'');
+  }
+  recalcPurchase();
+}
+function readBasket(){
+  const entries=[];
+  for(const el of $('#buyGoods').children){
+    if(!el.hasAttribute('data-line'))continue;
+    const {x,fixed}=buying.rows[el.dataset.line];
+    const field=el.querySelector('[data-qty]'),qty=field.validity.badInput?NaN:Number(field.value);
+    if(qty===0)continue;
+    entries.push({itemId:x.id,qty,price:fixed??el.querySelector('[data-price]').valueAsNumber});
+  }
+  return entries;
+}
+function recalcPurchase(){
+  const who=$('#buyWho').value,entries=readBasket();
+  const available=buying.rows.length;
+  const balance=Number(data.explorers.find(a=>a.id===who)?.money||0);
+  const sum=entries.reduce((n,e)=>n+e.price*e.qty,0);
+  let order=null,error='';
+  if(entries.length)try{order=checkout(data,who,buying.where,entries)}catch(err){error=err.message}
+  $('#buyNotice').textContent=error;
+  $('#buyTotals').innerHTML=(entries.length&&natural(sum)?'<strong>'+(order?order.count+' 点 · ':'')+fmt(sum)+'</strong><br>':'')+
+    (who?'所持金 '+fmt(balance)+(order?' → '+fmt(balance-order.total):''):'探索者を選択してください');
+  $('#buyNext').disabled=!available||!order;
+  return order;
+}
+function reviewPurchase(order){
+  buying.review=order;
+  $('#buyEdit').hidden=!!order;$('#buyReview').hidden=!order;$('#buyBack').hidden=!order;
+  $('#buyNext').textContent=order?'精算を確定':'内容を確認';
+  $('#buyTitle').textContent=order?'購入内容の確認':'まとめ買い';
+  if(order)$('#buyReview').innerHTML='<strong>'+esc(order.buyer)+'</strong><p>'+esc(order.shop)+'</p>'+
+    order.lines.map(l=>'<div class="buy-line"><span>'+esc(l.name)+(l.unit?'（現品 '+esc(l.itemId.slice(-6))+'）':'')+'<small>'+fmt(l.price)+' × '+l.qty+' 点'+(l.initial?'　初回単価を全店に適用':'')+'</small></span><b>'+fmt(l.qty*l.price)+'</b></div>').join('')+
+    '<p class="footnote">確定すると所持金・所持品・売買所・取引履歴がまとめて更新されます。</p>';
+  $('#bulk .dialog-body').scrollTop=0;
+}
+function lockPurchase(busy){
+  buying.busy=busy;
+  for(const el of buyDialog.querySelectorAll('button'))el.disabled=busy;
+}
+async function submitPurchase(){
+  const {review,transaction}=buying;
+  lockPurchase(true);
+  $('#buyNotice').textContent='';
+  $('#buyNext').textContent='確認中…';
+  let submitted=false;
+  try{
+    const response=await fetch(API_BASE+'/api/state',{cache:'no-store'});
+    if(!response.ok)throw Error('最新の状態を取得できませんでした。');
+    let state=await response.json();
+    if(!state.events.some(x=>x.id===transaction)){
+      let current;
+      try{current=checkout(state,review.who,review.where,review.lines)}catch{}
+      if(JSON.stringify(current)!==JSON.stringify(review)){
+        data=state;render();lockPurchase(false);startPurchase(review.where,review.who);
+        $('#buyNotice').textContent='所持金、現在地、または商品が変わりました。精算していません。最新の内容で選び直してください。';
+        return;
+      }
+      const body=purchasePatch(state,review,transaction);
+      submitted=true;
+      const result=await fetch(API_BASE+'/api/state',{method:'POST',headers:{'content-type':'application/json'},body});
+      if(result.status===409)throw Error('別の操作で記録が更新されました。もう一度確認してください。');
+      if(!result.ok)throw Error('保存結果が不明です。');
+      state=(await result.json()).state;
+      if(!state?.events?.some(x=>x.id===transaction))throw Error('取引を確認できませんでした。');
+    }
+    data=state;render();
+    buying.done=true;
+    $('#buyBack').hidden=true;$('#buyTitle').textContent='精算が完了しました';
+    $('#buyNext').textContent='閉じる';
+  }catch(err){
+    $('#buyNotice').textContent=submitted?err.message+' 「結果を確認」で履歴を照合し、未反映の場合だけ再試行します。':err.message;
+    if(submitted)buying.uncertain=true;
+    $('#buyBack').hidden=!!buying.uncertain;
+    $('#buyNext').textContent=buying.uncertain?'結果を確認':'精算を確定';
+  }finally{
+    const disabled=!$('#buyEdit').hidden&&$('#buyNext').disabled;
+    lockPurchase(false);$('#buyNext').disabled=disabled;
+  }
+}
+document.addEventListener('click',e=>{
+  const open=e.target.closest('[data-bulk]');
+  if(open)startPurchase(open.dataset.bulk);
+});
+buyDialog.addEventListener('cancel',e=>{if(buying.busy)e.preventDefault()});
+$('#buyWho').onchange=()=>displayStock(true);
+$('#buyWhere').onchange=()=>displayStock(false);
+function findGoods(){
+  let hits=0;
+  for(const el of $('#buyGoods').querySelectorAll('[data-line]')){
+    const {x}=buying.rows[el.dataset.line];
+    el.hidden=!matchesWords($('#buyFind').value,[x.name,x.rank,x.effect,x.conditionNote]);
+    if(!el.hidden)hits++;
+  }
+  $('#buyEmpty').hidden=hits>0;
+}
+$('#buyFind').oninput=e=>{if(!e.isComposing)findGoods()};
+$('#buyFind').oncompositionend=findGoods;
+$('#buyGoods').onclick=e=>{
+  if(!e.target.dataset.step)return;
+  const field=e.target.parentElement.querySelector('[data-qty]');
+  field.value=Math.min(Number(field.max||Number.MAX_SAFE_INTEGER),Math.max(0,Number(field.value)+Number(e.target.dataset.step)));
+  recalcPurchase();
+};
+$('#buyGoods').oninput=e=>{
+  if(e.target.hasAttribute('data-price')){
+    const key=buying.rows[e.target.closest('[data-line]').dataset.line].key;
+    for(const field of $('#buyGoods').querySelectorAll('[data-price]')){
+      if(field!==e.target&&buying.rows[field.closest('[data-line]').dataset.line].key===key)field.value=e.target.value;
+    }
+  }
+  recalcPurchase();
+};
+$('#buyBack').onclick=()=>reviewPurchase(null);
+$('#buyNext').onclick=()=>{
+  if(buying.busy)return;
+  if(buying.done)return buyDialog.close();
+  if(buying.review)return submitPurchase();
+  const order=recalcPurchase();
+  if(order)reviewPurchase(order);
+};
 
 let itemRank='',itemPlace='';
 const searchKey = s => String(s??'').normalize('NFKC').toLocaleLowerCase('ja');
@@ -498,7 +959,7 @@ function matchesWords(words,values){
 }
 function filteredItems(){
   const owners=new Map(data.explorers.map(x=>[x.id,x.name]));
-  const rooms=new Map(data.rooms.map(x=>[x.id,[x.name,x.code].join(' ')]));
+  const rooms=new Map(data.rooms.map(x=>[x.id,roomText(x)]));
   const keepers=new Map(data.keepers.map(x=>[x.id,x.name]));
   const places={saving:'貯蓄 設置中',shop:'売買所',catalog:'採用済みアイテム',room:'部屋',explorer:'探索者の所持'};
   const restricted=limitedNames();
@@ -517,7 +978,7 @@ function updateItems(){
   query=$('#itemWords').value; itemRank=$('#itemRank').value; itemPlace=$('#itemPlace').value;
   const list=filteredItems();
   $('#itemCount').textContent=list.length+' 件';
-  $('#itemResults').innerHTML=itemRows(list);
+  $('#itemResults').innerHTML=itemLibrary(list);
   setupLists();
 }
 document.addEventListener('change',e=>{
@@ -892,10 +1353,10 @@ $('#safeForm').addEventListener('submit',async e=>{
 });
 $('#safeDialog').addEventListener('cancel',e=>{if($('#safeForm').querySelector('[data-close]').disabled)e.preventDefault()});
 
-function itemRows(list){const restricted=limitedNames();return (list.length?'<div class="table-wrap"><table><thead><tr><th>名称</th><th>ランク</th><th>価格</th><th>所在</th><th>所持者</th><th>操作</th></tr></thead><tbody>'+list.map(x=>'<tr><td class="name">'+esc(x.name)+(restricted.has(eventKey(x.name))?' <span class="badge green">イベント限定</span>':'')+(x.location==='shop'&&restricted.has(eventKey(x.name))&&!x.resale&&!x.recoveredBy&&!x.sourceEventId?' <span class="badge amber">通常販売停止</span>':'')+(x.resale?' <span class="badge">中古</span>':'')+(x.wornBy&&x.wornBy===x.ownerId?' <span class="badge green">着用中</span>':'')+(x.conditionNote?'<div class="muted">'+esc(x.conditionNote)+'</div>':'')+'</td><td>'+statusBadge(x.rank||'未設定')+'</td><td>'+((x.price===''||x.price==null)?'未確定':fmt(x.price))+'</td><td>'+esc(itemLocation(x))+'</td><td>'+esc(getName('explorer',x.ownerId))+'</td><td>'+storageItemAction(x)+'<button class="btn small" data-edit="item" data-id="'+x.id+'">編集</button></td></tr>').join('')+'</tbody></table></div>':empty('該当するアイテムはありません','検索条件を変えるか、条件をクリアしてください。'))}
-function items(){const list=filteredItems();return heading('アイテム','スペースで区切ると複数の条件で検索できます。',btn('＋ アイテムを登録','add-item','primary'))+itemSearch(list.length)+'<div class="split"><section id="itemResults">'+itemRows(list)+'</section><section class="card"><div class="card-head"><h2>ランク価格の参照</h2></div><div class="table-wrap"><table class="ref-table"><thead><tr><th>ランク</th><th>参考範囲（万円）</th></tr></thead><tbody>'+RANKS.map(x=>'<tr><td>'+x+'</td><td>'+RANK_RANGE[x]+'</td></tr>').join('')+'</tbody></table></div><p class="footnote">提案段階では名称・レアリティ・効果だけを決めます。初回購入時に店員AIが範囲内の価格を決め、成立時に確定価格を記録します。</p></section></div>'}
+function itemRows(list){const restricted=limitedNames();return (list.length?'<div class="table-wrap"><table><thead><tr><th>名称</th><th>ランク</th><th>価格</th><th>所在</th><th>所持者</th><th>操作</th></tr></thead><tbody>'+list.map(x=>'<tr><td class="name">'+esc(x.name)+((restricted.has(eventKey(x.name))||restricted.has(eventKey(x.catalogKey)))?' <span class="badge green">イベント限定</span>':'')+(x.location==='shop'&&(restricted.has(eventKey(x.name))||restricted.has(eventKey(x.catalogKey)))&&!x.resale&&!x.recoveredBy&&!x.sourceEventId?' <span class="badge amber">通常販売停止</span>':'')+(x.resale?' <span class="badge">中古</span>':'')+(x.wornBy&&x.wornBy===x.ownerId?' <span class="badge green">着用中</span>':'')+(x.conditionNote?'<div class="muted">'+esc(x.conditionNote)+'</div>':'')+'</td><td>'+statusBadge(x.rank||'未設定')+'</td><td>'+((x.price===''||x.price==null)?'未確定':fmt(x.price))+'</td><td>'+esc(itemLocation(x))+'</td><td>'+esc(getName('explorer',x.ownerId))+'</td><td>'+storageItemAction(x)+'<button class="btn small" data-edit="item" data-id="'+esc(x.id)+'">編集</button></td></tr>').join('')+'</tbody></table></div>':empty('該当するアイテムはありません','検索条件を変えるか、条件をクリアしてください。'))}
+function items(){const list=filteredItems();return heading('アイテム','スペースで区切ると複数の条件で検索できます。','<button class="btn primary" data-bulk="">まとめ買い</button>'+btn('＋ アイテムを登録','add-item'))+itemSearch(list.length)+'<div class="split"><section id="itemResults">'+itemLibrary(list)+'</section><section class="card"><div class="card-head"><h2>ランク価格の参照</h2></div><div class="table-wrap"><table class="ref-table"><thead><tr><th>ランク</th><th>参考範囲（万円）</th></tr></thead><tbody>'+RANKS.map(x=>'<tr><td>'+x+'</td><td>'+RANK_RANGE[x]+'</td></tr>').join('')+'</tbody></table></div><p class="footnote">提案段階では名称・レアリティ・効果だけを決めます。初回購入時に店員AIまたは運営が範囲内の価格を決め、成立時に確定価格を記録します。</p></section></div>'}
 function itemLocation(x){let keeper=data.keepers.find(k=>k.id===x.shopKeeperId);return x.location==='saving'?'設置中：'+getName('room',x.roomId):x.location==='room'?'部屋：'+getName('room',x.roomId):x.location==='explorer'?'探索者の所持':x.location==='shop'?'売買所：'+getName('room',x.roomId)+(keeper?' / '+keeper.name:'') :x.location==='catalog'?'採用済みアイテム':'未設定'}
-function economy(){let savings=data.savings.filter(x=>!x.voided&&!x.archived&&(!query||matchesWords(query,[x.name,x.kind,getName('room',x.roomId),getName('explorer',x.placedBy),x.status,x.notes,x.id]))),keepers=data.keepers.filter(x=>!x.voided&&!x.archived&&(!query||JSON.stringify(x).toLowerCase().includes(query.toLowerCase())));return heading('売買・貯蓄','店員の収支、取引、貯蓄と残留物を管理','<button class="btn primary" data-store="place">＋ 貯蓄を設置</button>'+btn('手動で記録','add-saving')+btn('＋ 店員','add-keeper'))+searchbar((savings.length+keepers.length)+' 件')+'<div class="grid dash-grid"><section class="card"><div class="card-head"><h2>貯蓄・残留物</h2><button class="link" data-store="place">設置</button></div>'+(savings.length?'<div class="quick-list">'+savings.map(x=>'<div class="quick-item saving-row"><div><strong>'+esc(x.name||x.kind)+' · '+esc(x.status||'未設定')+(installed(x)?' <span class="badge green">連携中</span>':'')+'</strong><small>'+esc(getName('room',x.roomId))+' · 設置者 '+esc(getName('explorer',x.placedBy))+' · '+fmt(x.amount)+(installed(x)?' · 品 '+esc(String(x.itemId).slice(-6)):'')+'</small></div><div class="safe-actions">'+storageActions(x)+'<button class="btn small" data-edit="saving" data-id="'+x.id+'">編集</button></div></div>').join('')+'</div>':empty('貯蓄の記録はありません','貯金箱・タンス・金庫・残留物を記録できます。'))+'</section><section class="card"><div class="card-head"><h2>店員</h2><button class="link" data-action="add-keeper">追加</button></div>'+(keepers.length?'<div class="quick-list">'+keepers.map(x=>'<div class="quick-item"><div><strong>'+esc(x.name)+'</strong><small>'+esc(getName('room',x.roomId))+' · 所持金 '+fmt(x.money)+'</small></div><button class="btn small" data-edit="keeper" data-id="'+x.id+'">編集</button></div>').join('')+'</div>':empty('店員の記録はありません','部屋ごとの店員と所持金を記録できます。'))+'</section></div><section class="card" style="margin-top:18px"><div class="card-head"><h2>身体部位の買取価格（参照・万円）</h2></div><div class="table-wrap"><table class="ref-table"><thead><tr><th>部位</th><th>価格</th></tr></thead><tbody>'+BUYBACK.map(x=>'<tr><td>'+x[0]+'</td><td>'+x[1]+'</td></tr>').join('')+'</tbody></table></div><p class="footnote">両目・両耳・両肺の一括価格は同時売却時のみ。腕・足の一括価格は指がすべて揃っている場合のみ。欠損部位は対象外です。店員の所持金は参考表示のみで、取引は自動確定しません。</p></section><section class="card" style="margin-top:18px"><div class="card-head"><h2>取引・イベント履歴</h2><button class="link" data-action="add-event">出来事を記録</button></div>'+eventPreview()+'</section>'}
+function economy(){let savings=data.savings.filter(x=>!x.voided&&!x.archived&&(!query||matchesWords(query,[x.name,x.kind,getName('room',x.roomId),getName('explorer',x.placedBy),x.status,x.notes,x.id]))),keepers=data.keepers.filter(x=>!x.voided&&!x.archived&&(!query||JSON.stringify(x).toLowerCase().includes(query.toLowerCase())));return heading('売買・貯蓄','店員の収支、取引、貯蓄と残留物を管理','<button class="btn primary" data-bulk="">まとめ買い</button><button class="btn" data-store="place">＋ 貯蓄を設置</button>'+btn('手動で記録','add-saving')+btn('＋ 店員','add-keeper'))+searchbar((savings.length+keepers.length)+' 件')+'<div class="grid dash-grid"><section class="card"><div class="card-head"><h2>貯蓄・残留物</h2><button class="link" data-store="place">設置</button></div>'+(savings.length?'<div class="quick-list">'+savings.map(x=>'<div class="quick-item saving-row"><div><strong>'+esc(x.name||x.kind)+' · '+esc(x.status||'未設定')+(installed(x)?' <span class="badge green">連携中</span>':'')+'</strong><small>'+esc(getName('room',x.roomId))+' · 設置者 '+esc(getName('explorer',x.placedBy))+' · '+fmt(x.amount)+(installed(x)?' · 品 '+esc(String(x.itemId).slice(-6)):'')+'</small></div><div class="safe-actions">'+storageActions(x)+'<button class="btn small" data-edit="saving" data-id="'+x.id+'">編集</button></div></div>').join('')+'</div>':empty('貯蓄の記録はありません','貯金箱・タンス・金庫・残留物を記録できます。'))+'</section><section class="card"><div class="card-head"><h2>店員</h2><button class="link" data-action="add-keeper">追加</button></div>'+(keepers.length?'<div class="quick-list">'+keepers.map(x=>'<div class="quick-item"><div><strong>'+esc(x.name)+'</strong><small>'+esc(getName('room',x.roomId))+' · 所持金 '+fmt(x.money)+'</small></div><button class="btn small" data-edit="keeper" data-id="'+x.id+'">編集</button></div>').join('')+'</div>':empty('店員の記録はありません','部屋ごとの店員と所持金を記録できます。'))+'</section></div><section class="card" style="margin-top:18px"><div class="card-head"><h2>身体部位の買取価格（参照・万円）</h2></div><div class="table-wrap"><table class="ref-table"><thead><tr><th>部位</th><th>価格</th></tr></thead><tbody>'+BUYBACK.map(x=>'<tr><td>'+x[0]+'</td><td>'+x[1]+'</td></tr>').join('')+'</tbody></table></div><p class="footnote">両目・両耳・両肺の一括価格は同時売却時のみ。腕・足の一括価格は指がすべて揃っている場合のみ。欠損部位は対象外です。店員の所持金は参考表示のみで、取引は自動確定しません。</p></section><section class="card" style="margin-top:18px"><div class="card-head"><h2>取引・イベント履歴</h2><button class="link" data-action="add-event">出来事を記録</button></div>'+eventPreview()+'</section>'}
 function eventPreview(){let list=data.events.filter(x=>!x.isEventTemplate).slice().sort((a,b)=>(b.at||'').localeCompare(a.at||'')).slice(0,6);return list.length?'<div class="timeline">'+list.map(eventLine).join('')+'</div>':empty('取引・イベントはありません','内容は運営が自由記述で記録します。')}
 function eventLine(e){return '<div class="event"><div class="event-dot"></div><div><p><strong>'+esc(e.title)+'</strong>　'+esc(e.kind||'記録')+'</p><p>'+esc(e.description||'')+'</p><small>'+new Date(e.at).toLocaleString('ja-JP')+' · '+esc(getName('explorer',e.explorerId))+' · '+esc(getName('room',e.roomId))+'</small></div></div>'}
 function history(){let items=rewardProducts(),a=data.audit,templates=data.events.filter(x=>x.isEventTemplate&&!x.archived&&!x.voided);return heading('履歴・イベント候補','発生履歴、固定イベント、任意イベントを管理',btn('＋ 出来事を記録','add-event','primary'))+'<section class="card"><div class="card-head"><h2>イベント候補リスト</h2><button class="link" data-action="add-template">候補を追加</button></div><p class="footnote">固定イベントは指定深度で条件を満たしたときに発生します。任意イベントは、扉の価格や状況を見てAIが選ぶ場合があり、何も起きず次の部屋へ進むこともあります。価格帯に固定の確率・判定式は設けません。</p>'+(templates.length?'<div class="quick-list">'+templates.map(x=>'<div class="quick-item"><div><strong>'+esc(x.title)+'</strong><small>'+esc(eventLabel(x,items))+'</small><small>'+esc(x.priceGuidance||'価格目安なし')+' · '+esc(x.description||'')+'</small></div><button class="btn small" data-edit="event" data-id="'+x.id+'">編集</button></div>').join('')+'</div>':empty('イベント候補はありません','必要になったときに候補を追加できます。'))+'</section>'+(a.length?'<div class="card" style="margin-top:18px"><div class="timeline">'+a.map(x=>'<div class="event"><div class="event-dot"></div><div><p><strong>'+esc(x.label)+'</strong>　'+statusBadge(x.type)+'</p><p>'+esc(x.action)+' · '+esc(x.details)+'</p><small>'+new Date(x.at).toLocaleString('ja-JP')+' · '+esc(x.actor||'運営者')+'</small></div></div>').join('')+'</div></div>':empty('変更履歴はまだありません','記録を保存すると履歴に残ります。'))+'<section class="card" style="margin-top:18px"><div class="card-head"><h2>発生した出来事・取引</h2><button class="link" data-action="add-event">記録を追加</button></div>'+eventPreview()+'</section>'}
