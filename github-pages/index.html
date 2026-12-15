@@ -731,7 +731,7 @@ function checkout(state,who,where,entries){
     if(!row)throw Error('商品の取り扱いが変わりました。');
     goods.delete(itemId);
     const {x,key,fixed,unit,bounds}=row;
-    if(!natural(qty)||!qty||(unit&&qty!==1))throw Error(x.name+'の数量を確認してください。'+(unit?'現品は1点限りです。':''));
+    if(!natural(qty)||!qty)throw Error(x.name+'の数量を確認してください。');
     if(!natural(price))throw Error(x.name+'の単価を万円単位の整数で入力してください。');
     if((fixed!=null&&price!==fixed)||(hasPrice(x)&&price!==Number(x.price))||(prices.has(key)&&prices.get(key)!==price))throw Error(x.name+'の共通価格を確認してください。');
     if(fixed==null&&bounds&&(price<bounds[0]||price>bounds[1]))throw Error(x.name+'は'+bounds.join('〜')+'万円の範囲で入力してください。');
@@ -761,27 +761,30 @@ function purchasePatch(state,order,transaction){
     const x={...sources.get(itemId),price,updatedAt:at};
     changed.set(itemId,x);
     const owned={location:'explorer',ownerId:who,roomId:'',obtainedFromKeeperId:where,boughtAt:at};
+    // The selected resale/recovered item changes hands once. Extra units use
+    // product attributes only, never the original's funds, wear or event history.
     if(unit){
       sold.add(x.id);delete x.shopKeeperId;Object.assign(x,owned);
-    }else{
-      if(!inventory.some(v=>(v?.id||v)===itemId))inventory.push(itemId);
-      for(let i=0;i<qty;i++){
-        const copy={id:id(),name:x.name,rank:x.rank,effect:x.effect,price,catalogKey:key,createdAt:at,...owned};
-        if(x.name==='貯金箱'&&x.storedAmount>0){copy.storedAmount=x.storedAmount;delete x.storedAmount}
-        size+=JSON.stringify(copy).length;
-        if(size>1500000)throw Error('保存データが大きすぎます。購入を分けてください。');
-        copies.push(copy);
-      }
+    }else if(!inventory.some(v=>(v?.id||v)===itemId)){
+      inventory.push(itemId);
+    }
+    const additional=unit?qty-1:qty;
+    for(let i=0;i<additional;i++){
+      const copy={id:id(),name:x.name,rank:x.rank,effect:x.effect,price,catalogKey:key,createdAt:at,...owned};
+      if(!unit&&x.name==='貯金箱'&&x.storedAmount>0){copy.storedAmount=x.storedAmount;delete x.storedAmount}
+      size+=JSON.stringify(copy).length;
+      if(size>1500000)throw Error('保存データが大きすぎます。購入を分けてください。');
+      copies.push(copy);
     }
   }
   keeper.inventory=inventory.filter(v=>!sold.has(v?.id||v));
-  const summary=lines.map(l=>l.name+' × '+l.qty+'（単価 '+fmt(l.price)+'）').join('、');
+  const summary=lines.map(l=>l.name+' × '+l.qty+'（単価 '+fmt(l.price)+(l.unit&&l.qty>1?'、追加 '+(l.qty-1)+'点':'')+'）').join('、');
   const important=m=>!m.spent&&['恩義','信頼','不信','約束'].includes(m.kind);
   keeper.memories=[{id:id(),person:who,kind:'取引',text:(summary+'を販売した。').slice(0,240),at},...(keeper.memories||[])]
     .sort((a,b)=>Number(important(b))-Number(important(a))).slice(0,80);
   const details=order.buyer+' / '+order.shop+' / '+summary+' / 計 '+count+'点 '+fmt(total)+' / 所持金 '+fmt(balance)+' → '+fmt(actor.money);
   const event={id:transaction,kind:'取引',title:'まとめ買い',description:details,at,amount:total,explorerId:who,roomId,keeperId:where,
-    purchases:lines.map(({itemId,name,qty,price})=>({itemId,name,qty,price}))};
+    purchases:lines.map(({itemId,name,qty,price,unit})=>({itemId,name,qty,price,...(unit?{additionalQty:qty-1}:{})}))};
   const audit={id:id(),at,action:'まとめ買い',type:'explorer',label:actor.name,details,actor:$('#operator').textContent};
   const body=JSON.stringify({_revision:state._revision,explorers:[actor],keepers:[keeper],items:[...changed.values(),...copies],events:[event],audit:[audit]});
   if(body.length>1500000)throw Error('保存データが大きすぎます。購入を分けてください。');
@@ -823,10 +826,10 @@ function displayStock(fromActor){
     $('#buyEmpty').hidden=true;
     $('#buyGoods').innerHTML=buying.rows.map(({x,fixed,bounds,unit},i)=>
       '<div class="buy-row" data-line="'+i+'"><div class="buy-product"><strong>'+esc(x.name)+'</strong> '+statusBadge(x.rank||'未設定')+
-      (unit?' <span class="badge amber">現品1点</span>':'')+
-      '<small>'+esc([x.effect,x.conditionNote,unit?'識別 '+String(x.id).slice(-6):'',x.storedAmount>0?'中身 '+fmt(x.storedAmount):''].filter(Boolean).join(' · '))+'</small>'+
+      (unit?' <span class="badge amber">現品</span>':'')+
+      '<small>'+esc([x.effect,x.conditionNote,unit?'識別 '+String(x.id).slice(-6):'',x.storedAmount>0?'中身 '+fmt(x.storedAmount):'',unit?'2点目からは新品を用意':''].filter(Boolean).join(' · '))+'</small>'+
       (fixed!=null?'<b>単価 '+fmt(fixed)+'</b>':'<label class="buy-price">初回単価 <input class="field" type="number" min="0" step="1" inputmode="numeric" data-price aria-label="'+esc(x.name)+'の初回単価"> 万円 '+(bounds?'（'+bounds.join('〜')+'）':'')+'</label>')+
-      '</div><div class="buy-qty"><button class="btn small" data-step="-1" aria-label="'+esc(x.name)+'を減らす">−</button><input type="number" class="field" inputmode="numeric" data-qty aria-label="'+esc(x.name)+'の数量" min="0" step="1" '+(unit?'max="1" ':'')+'value="0"><button class="btn small" data-step="1" aria-label="'+esc(x.name)+'を増やす">＋</button></div></div>'
+      '</div><div class="buy-qty"><button class="btn small" data-step="-1" aria-label="'+esc(x.name)+'を減らす">−</button><input type="number" class="field" inputmode="numeric" data-qty aria-label="'+esc(x.name)+'の数量" min="0" step="1" value="0"><button class="btn small" data-step="1" aria-label="'+esc(x.name)+'を増やす">＋</button></div></div>'
     ).join('')||(store?empty('取扱商品がありません','店員と商品の所在を確認してください。'):'');
   }
   recalcPurchase();
@@ -861,7 +864,7 @@ function reviewPurchase(order){
   $('#buyNext').textContent=order?'精算を確定':'内容を確認';
   $('#buyTitle').textContent=order?'購入内容の確認':'まとめ買い';
   if(order)$('#buyReview').innerHTML='<strong>'+esc(order.buyer)+'</strong><p>'+esc(order.shop)+'</p>'+
-    order.lines.map(l=>'<div class="buy-line"><span>'+esc(l.name)+(l.unit?'（現品 '+esc(l.itemId.slice(-6))+'）':'')+'<small>'+fmt(l.price)+' × '+l.qty+' 点'+(l.initial?'　初回単価を全店に適用':'')+'</small></span><b>'+fmt(l.qty*l.price)+'</b></div>').join('')+
+    order.lines.map(l=>'<div class="buy-line"><span>'+esc(l.name)+(l.unit?'（識別 '+esc(l.itemId.slice(-6))+'）':'')+'<small>'+fmt(l.price)+' × '+l.qty+' 点'+(l.unit&&l.qty>1?'（現品1点 ＋ 新品'+(l.qty-1)+'点）':'')+(l.initial?'　初回単価を全店に適用':'')+'</small></span><b>'+fmt(l.qty*l.price)+'</b></div>').join('')+
     '<p class="footnote">確定すると所持金・所持品・売買所・取引履歴がまとめて更新されます。</p>';
   $('#bulk .dialog-body').scrollTop=0;
 }
