@@ -32,7 +32,7 @@ function fixture(t) {
     localAiModel: "test", localAiBaseUrl: "http://test.invalid", aiTimeoutMs: 60000 };
   const rooms = [], channels = new Map(), personal = [], followups = [], prompts = [], invites = [];
   const client = { user: { id: "99" } };
-  const guild = { id: "10", client, members: { fetch: async (id) => ({ user: { id } }) }, channels: {
+  const guild = { id: "10", client, roles:{fetch:async()=>null}, members: { fetch: async (id) => ({ user: { id } }) }, channels: {
     fetch: async (id) => channels.get(id),
     create: async ({ permissionOverwrites }) => {
       const cache = new Map(permissionOverwrites.map(({ id, allow, deny }) => [id, { id, allow: new Set(allow), deny: new Set(deny) }]));
@@ -57,7 +57,7 @@ function fixture(t) {
     deferReply: async () => {}, editReply: async () => {}, followUp: async (p) => followups.push(p),
   });
   const f = {
-    state, channels, personal, rooms, followups, prompts, invites, panel, guild, db, config,
+    state, channels, personal, rooms, followups, prompts, invites, panel, guild, db, config, inputs:[], interaction,
     memo: async (uid, input) => {
       const i = interaction(uid, "memo");
       i.options = { getString: () => input };
@@ -78,6 +78,7 @@ function fixture(t) {
   t.mock.method(globalThis, "fetch", async (url, opts) => {
     assert.equal(url, "http://test.invalid/chat/completions");
     const input = JSON.parse(opts.body).messages.at(-1).content;
+    f.inputs.push(input);
     const data = input.includes("イベント候補: ") ? { generate:true,input } : JSON.parse(input.split("\n").at(-1));
     prompts.push(data);
     const content = JSON.stringify(await f.respond(data));
@@ -943,4 +944,139 @@ test("floor pickup is temporary and a helper carrying furniture cannot follow",a
   await f.act("22","entry","<@21> 1番 手を引く");
   assert.match(f.rooms.at(-1),/未設置/);
   assert.ok(f.state.explorers.every(x=>x.money===10&&x.locationId==="start"));
+});
+
+async function rule(f, appliesTo, extra={}, ticket=f.state.botHandoffs[0]) {
+  const msg = f.interaction("operator","operator");
+  f.config.operatorRoleIds=["admin"];
+  msg.member={roles:["admin"]};
+  msg.operatorAction=true;
+  const values={handoff_id:ticket.id, ruling:"輪郭のみ伝える", rationale:"非公開の裁定理由", appliesTo, ...extra};
+  msg.options={getSubcommand:()=>"resolve",getString:k=>values[k]};
+  msg.editReply=async p=>p;
+  return handleCommand(msg,f.db,f.config);
+}
+
+test("once resumes interrupted narration privately, without leaking the ruling to /look or executing twice",async t=>{
+  const f=fixture(t);
+  await f.register("21");
+  f.state.explorers[0].missingParts=["両目"];
+  f.respond=()=>({needs_operator:true,uncertainty:"輪郭は分かるか"});
+  await handleCommand(f.interaction("21","look"),f.db,f.config);
+  const count=f.guides().length;
+  f.respond=()=>({reply:"手に凹凸を感じた。"});
+  assert.match(await rule(f,"once"),/再描写を送りました/);
+  assert.equal(f.guides().length,count+1);
+  assert.match(f.inputs.at(-1),/輪郭のみ伝える/);
+  assert.match(f.inputs.at(-1),/非公開の裁定理由/);
+  assert.doesNotMatch(JSON.stringify([f.rooms,f.personal]),/非公開の裁定理由/);
+  assert.doesNotMatch(JSON.stringify(f.rooms),/凹凸|輪郭のみ/);
+  assert.match(await rule(f,"once"),/未対応/);
+  assert.equal(f.guides().length,count+1);
+  await handleCommand(f.interaction("21","look"),f.db,f.config);
+  assert.doesNotMatch(f.inputs.at(-1),/輪郭のみ伝える|非公開の裁定理由/);
+});
+
+test("reusable explorer decision follows the same explorer and only applies while carrying the named item",async t=>{
+  const f=fixture(t);
+  f.respond=()=>({needs_operator:true});
+  await f.register("21");
+  const actor=f.state.explorers[0];
+  const item={id:"stick",name:"白杖",ownerId:actor.id,location:"explorer"};
+  f.state.items.push(item);
+  f.respond=()=>({reply:"個別案内"});
+  assert.match(await rule(f,"explorer",{required_item:"白杖",condition:"足元を探るとき"}),/再描写を送りました/);
+  await f.register("22");
+  assert.doesNotMatch(f.inputs.at(-1),/輪郭のみ伝える/);
+  await handleCommand(f.interaction("21","look"),f.db,f.config);
+  assert.match(f.inputs.at(-1),/足元を探るとき/);
+  f.state.items.find(x=>x.id===item.id).location="room";
+  await handleCommand(f.interaction("21","look"),f.db,f.config);
+  assert.doesNotMatch(f.inputs.at(-1),/輪郭のみ伝える/);
+});
+
+test("re-entry at the same location cancels stale narration; disabled decisions stop applying",async t=>{
+  const f=fixture(t);
+  f.respond=()=>({needs_operator:true});
+  await f.register("21");
+  f.state.explorers[0].arrivalId="new-visit";
+  const before=f.inputs.length;
+  assert.match(await rule(f,"room"),/見送り/);
+  assert.equal(f.inputs.length,before);
+  f.respond=()=>({reply:"OK"});
+  await f.register("22");
+  assert.match(f.inputs.at(-1),/輪郭のみ伝える/);
+  f.state.aiRulings[0].status="disabled";
+  await handleCommand(f.interaction("22","look"),f.db,f.config);
+  assert.doesNotMatch(f.inputs.at(-1),/輪郭のみ伝える/);
+});
+
+test("action rulings need an explicit matching request and cannot authorize a different user or a second attempt",async t=>{
+  const f=fixture(t);
+  await f.register("21");await f.register("22");
+  f.respond=()=>({action:"handoff",needs_operator:true});
+  const input="杖の先でそっと足元を探ります";
+  await f.act("21","entry",input);
+  const id=f.state.botHandoffs[0].id,again="再開 "+id+" ";
+  const before=f.prompts.length;
+  await rule(f,"once");
+  await f.act("21","entry",again+"2番の扉を開ける");
+  await f.act("22","entry",again+input);
+  assert.equal(f.prompts.length,before);
+  f.respond=()=>({action:"chat",allowed:true,reply:"凹凸がある。"});
+  await f.act("21","entry",again+input);
+  assert.equal(f.prompts.length,before+1);
+  assert.match(f.inputs.at(-1),/非公開の裁定理由/);
+  await f.act("21","entry",again+input);
+  assert.equal(f.prompts.length,before+1);
+  await f.act("21","entry",input);
+  assert.doesNotMatch(f.inputs.at(-1),/非公開の裁定理由|輪郭のみ伝える/);
+});
+
+test("legacy reusable records, exact scopes and private case notes",async()=>{
+  const {judgmentText}=await import("../src/rulings.js");
+  const rows=[{reusable:true,ruling:"共通の裁定"},{reusable:false,ruling:"以前の一回"},
+    {appliesTo:"explorer",explorerId:"old",ruling:"別人の秘密"},
+    {appliesTo:"room",roomId:"elsewhere",ruling:"別室の秘密"},
+    {appliesTo:"room",roomId:"here",ruling:"当室の裁定"},
+    {appliesTo:"unknown",ruling:"範囲不明"}];
+  const state={aiRulings:rows.map(r=>({...r,status:"approved",caseSummary:"私信",uncertainPoint:"運営メモ"}))};
+  const txt=judgmentText({state,room:{id:"here"},explorer:{id:"new"},query:"無関係"});
+  assert.match(txt,/共通の裁定/);assert.match(txt,/当室の裁定/);
+  assert.doesNotMatch(txt,/別人の秘密|別室の秘密|私信|運営メモ|以前の一回|範囲不明/);
+});
+
+test("a private DM narration resumes only in DM and stops when disabled during generation",async t=>{
+  const {introduce}=await import("../src/commands.js");
+  const f=fixture(t),dm=[];
+  await f.register("21");
+  const actor=f.state.explorers[0],i=f.interaction("21","look");
+  i.client.users={fetch:async uid=>({send:async p=>dm.push([uid,p.content])})};
+  const interrupt=async()=>{
+    f.respond=()=>({needs_operator:true});
+    await introduce(i,f.db,f.config,actor.id,"start",i.user,{scope:"dm",deliver:async()=>{}});
+  };
+  await interrupt();
+  f.respond=()=>({reply:"秘密の細い線"});
+  assert.match(await rule(f,"once"),/再描写を送りました/);
+  assert.match(dm.at(-1)[1],/秘密の細い線/);
+  assert.equal(dm.at(-1)[0],"21");
+  assert.doesNotMatch(JSON.stringify([f.rooms,f.personal]),/秘密の細い線|輪郭のみ伝える/);
+  await interrupt();
+  f.respond=()=>{f.state.aiRulings[0].status="disabled";return {reply:"禁止された再描写"}};
+  assert.match(await rule(f,"once"),/再描写できません/);
+  assert.doesNotMatch(JSON.stringify(dm),/禁止された再描写/);
+});
+
+test("legacy pending guide can resume if its original arrival predates the ticket",async t=>{
+  const f=fixture(t);
+  f.respond=()=>({needs_operator:true});
+  await f.register("21");
+  const h=f.state.botHandoffs[0];
+  delete h.visit;
+  h.createdAt="2026-12-01T00:00:00Z";
+  f.state.explorers[0].arrivalId=String(BigInt(Date.parse("2026-11-30T23:59:00Z")-1420070400000)<<22n);
+  f.respond=()=>({reply:"再描写しました"});
+  assert.match(await rule(f,"once"),/再描写を送りました/);
+  assert.match(f.inputs.at(-1),/輪郭のみ伝える/);
 });

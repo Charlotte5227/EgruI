@@ -55,7 +55,7 @@ export async function dialogue(ctx) {
     if (dialogues.size >= 256) dialogues.delete(dialogues.keys().next().value);
     dialogues.set(key, rows);
   }
-  const prior = rows.filter((r) => r.messageId !== ctx.id && !r.memoryCommand);
+  const prior = rows.filter((r) => r.messageId !== ctx.id && !r.memoryCommand && r.speaker !== "運営");
   const last = prior.at(-1);
   const summary = prior.findLast((r) => r.speaker === "Bot" && r.summary)?.summary || "";
   const history = prior.slice(-20).map(({ speaker, text }) => ({ speaker, text: text.slice(0, 480) }));

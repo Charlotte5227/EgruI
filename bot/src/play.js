@@ -1,4 +1,5 @@
 import { ChannelType } from "discord.js";
+import { actionHash, selectRulings, visitKey } from "./rulings.js";
 import { askAI, buildKnowledgeContext, rulebookStatus } from "./ai.js";
 import { applyEventDeath, createAiHandoff, findRoomForThread, introduce, moveByText } from "./commands.js";
 import { moveExplorerChannelToGraveyard } from "./discord-world.js";
@@ -72,7 +73,7 @@ async function moveWithHelp(ctx, plan) {
   const stop = placementBlock(state,explorer) || (people.length>1 && placementBlock(state,helper,true));
   if (stop) return ctx.reply(stop);
   if (loads.some(view=>view.totalItems)) {
-    const raw = await askAI({config, task:"progress", role:"progress", operatorSettings:settings(state),
+    const raw = await askAI({config, task:"progress", role:"progress", operatorSettings:settings(state), judgment:{...ctx,query:"協力 移動 運搬 荷物"},
       timeoutMs:config.aiTimeoutMs, input:carryFacts+"\nこの協力で全員と荷物が一緒に扉を通れるか。先頭は移動する本人、二人目がいれば協力者。肩代わりは支払いだけ。手段が要る場合はask、裁定が必要ならreview。JSONのみ {\"carry\":\"ok|ask|review\"}\n"+
         JSON.stringify({support:support.kind, bodies:loads})});
     const verdict = JSON.parse(raw.slice(raw.indexOf("{"),raw.lastIndexOf("}")+1));
@@ -111,14 +112,14 @@ async function interpret(ctx) {
   const methodOnly = /^(?:(?:紙|ノート|メモ帳|手帳)に(?:かく|書く|書きます|かきます|書いて見せる)|筆談(?:で|する|します)?|身振り(?:で|で伝える)?)$/u.test(text.replace(/[\s()。、!]/gu, ""));
   const resume = methodOnly && stated && ["sell", "buy"].includes(pending?.action) ? pending : null;
   const simple = resume || ((condition.mute || communicating) && simpleSale(text, explorer));
-  if (methodOnly && !resume && !quote && !condition.bodyNotes && !condition.blind) {
+  if (!ctx.resumeId && methodOnly && !resume && !quote && !condition.bodyNotes && !condition.blind) {
     if (issue) return { action: "chat", reply: issue };
     if (communicating && !history.some((r) => r.speaker === "探索者" && /売|買|交渉|値引/u.test(r.text))) {
       return { action: "chat", learn: stated, allowed: true, reply: stated === "writing" ?
         "店員はあなたの手元に視線を落とし、書き込まれる言葉を待っている。" : "店員はこちらの身振りに目を向けた。" };
     }
   }
-  if (simple && simple.action!=="buy" && !condition.bodyNotes && !condition.blind && !condition.deaf) {
+  if (!ctx.resumeId && simple && simple.action!=="buy" && !condition.bodyNotes && !condition.blind && !condition.deaf) {
     if (communicating) return { ...simple, learn: stated || (!memory.communication && historic) };
     if (issue || (condition.mute && !memory.habits.length && !history.length && !condition.carried.some((x) => /代弁|音声合成|発声/u.test(x.effect)) && !stated)) return askMethod(ctx, simple, issue);
   }
@@ -149,10 +150,10 @@ async function interpret(ctx) {
     "身体状態と手段に照らして実行できる場合だけallowed=true。目がなく番号を言っただけでは扉を特定できない。aidには使う携帯品名、methodには今回の手段または継続中の手段を書く。summaryには成立した手段と未解決の質問だけを短く要約。取引成立や行動完了を推測しない。",
     "replyは知覚できる反応のみ。店員には店員として返答。取引、移動、itemChange以外の所持品の変更を確定したと書かない。対応外の状態変更や判断に迷えばneeds_operator=true。運営用記録を出さない。",
     '該当する場合は上記の任意キーも同じJSONに追加する。痕跡が残る時はperformed:trueとtraceを必ず含める。購入・売却のときは通常の口調で短い挨拶をshopLineに入れてもよい。金額や取引条件、特別対応は入れない。JSONのみ {"carry":"ok","carryMethod":"","action":"chat","allowed":true,"door":null,"target":"","price":null,"method":"","aid":"","reply":"","summary":"","needs_operator":false,"uncertainty":"","death_reason":""}',
-    "ルールと判断例\n" + buildKnowledgeContext(text + " 身体 欠損 進行 運搬 所持品", state.aiRulings || []),
+    "ルール\n" + buildKnowledgeContext(text + " 身体 欠損 進行 運搬 所持品"),
     "状況\n" + JSON.stringify(context),
   ];
-  const raw = await askAI({ config, task: role, role, operatorSettings: settings(state), timeoutMs: config.aiTimeoutMs, input: instructions.join("\n") });
+  const raw = await askAI({ judgment:{...ctx, kind:role, query:role==="keeper"?"店員 売買 交渉":"行動 進行"}, config, task: role, role, operatorSettings: settings(state), timeoutMs: config.aiTimeoutMs, input: instructions.join("\n") });
   const plan = JSON.parse(raw.slice(raw.indexOf("{"), raw.lastIndexOf("}") + 1));
   delete plan.learn;
   if (typeof plan.summary === "string") ctx.summary = plan.summary.slice(0, 400);
@@ -245,7 +246,7 @@ function makeContext(message, guild, channel, state, room, explorer, text, scope
       cancelTrade({ ...ctx, scope: scope === "room" ? "dm" : "room" });
     }
     const sent = await introduce(ctx, stateClient, config, explorer.id, roomId, user, {
-      event, ...(scope === "dm" ? { scope, deliver: (payload) => message.guild ? user.send(payload) : message.reply(payload) } : {}),
+      event, ...(ctx.resumeId && roomId===room.id ? { resumeId:ctx.resumeId, expectedVisit:visitKey(explorer,room) } : {}), ...(scope === "dm" ? { scope, deliver: (payload) => message.guild ? user.send(payload) : message.reply(payload) } : {}),
     });
     if (!sent) return ctx.reply("個別の案内を届けられませんでした。/look で再確認できます。");
     if (scope !== "dm" && roomId === room.id) return ctx.reply("部屋の描写は探索者専用チャンネルに届きました。/look でも確認できます。");
@@ -365,7 +366,9 @@ export async function processRoomMessage(message, stateClient, config) {
   const request = clean(original);
   const explicit = /^(?:DMで(?:返答|返信|回答)?|DM[:：]|非公開で)[、,。:\s]*/iu;
   const scope = dm || explicit.test(request) ? "dm" : "room";
-  const text = request.replace(explicit, "").trim();
+  const requestText = request.replace(explicit, "").trim();
+  const resume = requestText.match(/^再開\s+([a-f0-9]{8})\s+([\s\S]+)$/iu);
+  const text = resume ? resume[2].trim() : requestText;
   const initial = await stateClient.read();
   const explorers = (initial.explorers || []).filter((x) => living(x, message.author.id));
   const origin = dm ? initial.rooms?.find((x) => active(x) && x.id === explorers[0]?.locationId) : findRoomForThread(initial, message.channel.id);
@@ -390,8 +393,33 @@ export async function processRoomMessage(message, stateClient, config) {
     const explorer = state.explorers?.find((x) => living(x, message.author.id) && x.id === explorers[0].id);
     if (!room || room.id !== origin.id || !explorer || explorer.locationId !== room.id) return message.reply("現在地が変わりました。/status を確認してください。");
     if (state.botReceipts?.some((x) => x.actionId === message.id)) return;
-    const ctx = makeContext(message, guild, channel, state, room, explorer, text, scope, stateClient, config);
-    ctx.original=original.replace(explicit,"").trim();
+    if (!resume && /^再開(?:\s|$)/u.test(requestText)) return message.reply("「再開 受付番号 元の行動文」の順で入力してください。");
+    if (resume) {
+      const ticket = resume[1].toLowerCase();
+      const claim = await stateClient.transact("resume:"+ticket, draft => {
+        const h = draft.botHandoffs?.find(x=>x.id===ticket && x.status==="resolved" && !x.resumedBy);
+        const actor = draft.explorers?.find(x=>x.id===explorer.id && living(x,message.author.id));
+        const here = findRoomForThread(draft,channel.id);
+        if (!h || !actor || !here || settings(draft).gameMode==="paused" || h.scope!==scope ||
+            h.requesterDiscordId!==message.author.id || h.explorerId!==actor.id || h.roomId!==here.id ||
+            actor.locationId!==here.id || h.visit!==visitKey(actor,here) || h.actionHash!==actionHash(text) ||
+            !selectRulings({state:draft, explorer:actor, room:here, resumeId:ticket}).some(x=>x.sourceHandoffId===ticket))
+          return {changed:false};
+        h.resumedBy = message.id;
+        return {changed:true,value:{claimed:true}};
+      });
+      if (claim.duplicate || !claim.value?.claimed) return message.reply("再開できません。受付番号・元の行動文・場所・条件を確認してください。再開は1回限りです。");
+      state = claim.state;
+    }
+    const liveRoom = findRoomForThread(state,channel.id);
+    const actor = state.explorers?.find(x=>x.id===explorer.id && living(x,message.author.id));
+    if (!liveRoom || liveRoom.id!==room.id || !actor || actor.locationId!==room.id || actor.arrivalId!==explorer.arrivalId)
+      return message.reply("現在地が変わりました。/status を確認してください。");
+    const ctx = makeContext(message, guild, channel, state, liveRoom, actor, text, scope, stateClient, config);
+    ctx.resumeId = resume?.[1].toLowerCase();
+    if (ctx.resumeId && !selectRulings(ctx).some(x=>x.sourceHandoffId===ctx.resumeId))
+      return message.reply("判断の適用条件が変わったため、再開を見送りました。");
+    ctx.original=resume ? text : original.replace(explicit,"").trim();
     try {
       const privateAnswer = dm && (/^購入を確定 [a-f0-9]{8}$/u.test(text) ||
         (currentQuote(ctx)?.codeWord && /^(?:購入を確定|キャンセル|取消|取り消し)[。！!]?$/u.test(text)));

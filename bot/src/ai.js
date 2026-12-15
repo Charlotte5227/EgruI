@@ -1,3 +1,4 @@
+import { judgmentText } from "./rulings.js";
 import { readFile } from "node:fs/promises";
 
 export const AI_ROLES = {
@@ -45,20 +46,13 @@ function relevance(text, query) {
   return terms.reduce((score, term) => score + (lower.includes(term) ? Math.min(3, Math.floor(lower.split(term).length / 2)) : 0), 0);
 }
 
-export function buildKnowledgeContext(query, rulings = [], maxChars = 18000) {
+export function buildKnowledgeContext(query, maxChars = 18000) {
   const ranked = splitKnowledge(ruleText)
     .map((text) => ({ text, score: relevance(text, query) }))
     .filter((item) => item.score > 0)
     .sort((a, b) => b.score - a.score)
     .slice(0, 8);
-  const rulingText = rulings
-    .filter((item) => item.status === "approved" && item.reusable !== false)
-    .map((item) => ({ item, score: relevance([item.caseSummary, item.ruling, item.rationale].join(" "), query) }))
-    .filter((row) => row.score > 0)
-    .sort((a, b) => b.score - a.score)
-    .slice(0, 5)
-    .map(({ item }) => "### 運営判断例\n事例: " + item.caseSummary + "\n判断: " + item.ruling + "\n理由・適用条件: " + item.rationale);
-  const sections = [...ranked.map((item) => item.text), ...rulingText];
+  const sections = ranked.map(item => item.text);
   let output = "";
   for (const section of sections) {
     const addition = (output ? "\n\n" : "") + section;
@@ -145,7 +139,8 @@ async function requestProvider({ provider, model, baseUrl, apiKey, systemPrompt,
   return text.trim();
 }
 
-export async function askAI({ config, task, role, operatorSettings, timeoutMs, system, input, category }) {
+export async function askAI({ config, task, role, operatorSettings, timeoutMs, system, input, category, judgment }) {
+  input = judgmentText(judgment) + input;
   let usage, failed = true;
   const selected = providerSettings(config, task || role || "chores", operatorSettings);
   const persona = AI_ROLES[role] || AI_ROLES.chores;

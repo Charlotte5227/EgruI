@@ -202,9 +202,38 @@
   #main .item-search{gap:4px}
   .folder-bar{margin-bottom:7px}
 }
+.ruling-list{display:grid;gap:12px;align-content:start}
+.ruling-card{min-width:0;overflow-wrap:anywhere;line-height:1.65}
+.ruling-card header,.ruling-card footer{display:flex;flex-wrap:wrap;gap:9px;align-items:center}
+.ruling-card footer{border-top:1px solid #e3eae4;padding-top:12px;margin-top:14px}
+.ruling-card footer small{margin-right:auto;color:#53675e}
+.ruling-card p{white-space:pre-wrap;margin:12px 0;font-weight:650}
+.ruling-card dl{display:grid;grid-template-columns:6em minmax(0,1fr);gap:5px 10px;font-size:14px;margin:0}
+.ruling-card dt{color:#52665d}.ruling-card dd{margin:0;white-space:pre-wrap}
+.ruling-card .badge.on{color:#146046;background:#e3f5eb}
+#rulingForm label{display:block;min-width:0;grid-column:1/-1}
+#rulingForm [hidden]{display:none}
+#rulingForm :is(select,textarea,input){width:100%;min-width:0}
+#rulingForm .dialog-body{display:grid;gap:14px}
+#rulingForm .dialog-foot{flex-wrap:wrap;gap:8px}
+#rulingNotice{color:#98382e;font-size:13px;flex:1;min-width:120px}
 </style></head><body>
 <div class="shell"><aside><div class="brand"><div class="brand-mark">E</div><div><strong>エグルアイ</strong><small>運営室</small></div></div><nav id="sideNav" class="nav"></nav><div class="aside-foot">共有ダンジョン管理<br>運営記録を手動で管理します</div></aside><div class="work"><header class="topbar"><div class="crumb">管理コンソール　/　<span id="crumb">ダッシュボード</span></div><div class="operator"><div class="avatar">運</div><span id="operator">運営者</span></div></header><main id="main" class="content"></main></div></div><nav id="mobileNav" class="mobile-nav"></nav>
 <dialog id="editor" class="dialog"><form id="editForm" class="dialog-inner"><div class="dialog-head"><h2 id="dialogTitle">記録を追加</h2><button type="button" class="x" data-close aria-label="閉じる">×</button></div><div id="dialogBody" class="dialog-body"></div><div class="dialog-foot"><div id="dialogLeft"></div><div class="actions"><button type="button" class="btn" data-close>キャンセル</button><button type="submit" class="btn primary">保存する</button></div></div></form></dialog><dialog id="confirm" class="dialog"><div class="dialog-inner"><div class="dialog-head"><h2>処理内容の確認</h2><button class="x" data-close aria-label="閉じる">×</button></div><div id="confirmBody" class="dialog-body"></div><div class="dialog-foot"><button class="btn" data-close>戻る</button><button id="confirmDo" class="btn danger">確認して実行</button></div></div></dialog><dialog id="references" class="dialog"><div class="dialog-inner"><div class="dialog-head"><h2 id="referencesTitle">利用箇所</h2><button class="x" data-close aria-label="閉じる">×</button></div><div id="referencesBody" class="dialog-body"></div><div class="dialog-foot"><button class="btn" data-close>閉じる</button></div></div></dialog><input id="backupFile" type="file" accept="application/json,.json" hidden>
+<dialog class="dialog" id="rulingEditor" aria-labelledby="rulingTitle">
+<form id="rulingForm" class="dialog-inner">
+<div class="dialog-head"><h2 id="rulingTitle">運営判断の編集</h2><button class="x" type="button" data-close aria-label="閉じる">×</button></div>
+<div class="dialog-body">
+<label><span class="field-label">適用範囲</span><select name="appliesTo" required></select></label>
+<label id="rulingTarget"><span class="field-label">対象</span><select name="target"></select></label>
+<label><span class="field-label">判断</span><textarea name="ruling" required rows="3" maxlength="700" placeholder="例　杖が触れた段差の形だけ描写する"></textarea></label>
+<label><span class="field-label">判断理由</span><textarea name="rationale" required rows="3" maxlength="1000" placeholder="例　手に伝わる感触から段差を把握できるため"></textarea></label>
+<label><span class="field-label">適用条件（任意・AIが照合）</span><textarea name="condition" rows="2" maxlength="400" placeholder="例　足元を杖で探っているとき"></textarea></label>
+<label><span class="field-label">必須の携帯品名（任意・1つを指定）</span><input class="field" name="requiredItem" maxlength="100" placeholder="例　白杖"></label>
+<small>部屋や共通の判断には個人の秘密を含めないでください。保存しても過去の回答の再送やゲームの操作は行いません。</small>
+</div>
+<div class="dialog-foot"><div id="rulingNotice" role="alert"></div><div class="actions"><button type="button" class="btn" data-close>キャンセル</button><button class="btn primary" type="submit">保存</button></div></div>
+</form></dialog>
 <dialog class="dialog" id="storageDialog"><form class="dialog-inner" id="storageForm" autocomplete="off">
 <div class="dialog-head"><h2 id="stTitle">貯蓄を設置</h2><button class="x" type="button" data-close id="stClose" aria-label="閉じる">×</button></div>
 <div class="dialog-body">
@@ -252,7 +281,7 @@
 </div>
 </dialog>
 <script>
-const NAV=[['dashboard','⌂','ダッシュボード'],['explorers','◉','探索者'],['rooms','▦','ダンジョン'],['items','◇','アイテム'],['economy','￥','売買・貯蓄'],['lore','◎','記憶・痕跡'],['history','≋','履歴・イベント候補'],['usage','◷','AI利用量'],['maintenance','⚙','運営保全'],['void','!','void処理']];
+const NAV=[['dashboard','⌂','ダッシュボード'],['explorers','◉','探索者'],['rooms','▦','ダンジョン'],['items','◇','アイテム'],['economy','￥','売買・貯蓄'],['lore','◎','記憶・痕跡'],['rulings','§','運営判断'],['history','≋','履歴・イベント候補'],['usage','◷','AI利用量'],['maintenance','⚙','運営保全'],['void','!','void処理']];
 const RANKS=['リター','ジャンク','コモン','レア','エピック','リリック','スティグマ'];
 const RANK_RANGE={'リター':'0〜5万円','ジャンク':'3〜50万円','コモン':'50〜500万円','レア':'500〜1,000万円','エピック':'1,000〜100,000万円','リリック':'価格未定義','スティグマ':'価格未定義'};
 const BUYBACK=[['片目','1,000'],['両目（同時）','2,500'],['片耳','800'],['両耳（同時）','2,000'],['鼻','500'],['口','700'],['心臓','5,000'],['脳味噌','5,000 + 通過扉数 × 100'],['片肺','1,000'],['両肺（同時）','3,000'],['片腕','600'],['片腕（指が全て揃っている）','1,500'],['片足','600'],['片足（指が全て揃っている）','1,500'],['指1本','100'],['髪','20']];
@@ -262,7 +291,7 @@ const $=s=>document.querySelector(s), esc=s=>String(s==null?'':s).replace(/[&<>"
 function log(action,type,label,details){data.audit.unshift({id:id(),at:time(),action,type,label,details:details||'',actor:$('#operator').textContent});data.audit=data.audit.slice(0,500)}
 async function load(){let r=await fetch(API_BASE+'/api/state');if(!r.ok)throw Error('保存データを読み込めませんでした');data=await r.json();for(const k of ['explorers','rooms','items','savings','keepers','events','audit'])if(!Array.isArray(data[k]))data[k]=[];if(!Number.isInteger(data._revision))data._revision=0;$('#operator').textContent=document.querySelector('meta[name="operator"]')?.content||'運営者';}
 async function persist(){let r=await fetch(API_BASE+'/api/state',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({...data,operatorSettings:data.operatorSettings?.filter(x=>!usageRow(x))})});if(r.status===409)throw Error('同じ記録が別の操作で先に変更されました。入力内容はこの画面に残っています。内容を控えてから再読み込みし、最新記録を確認してください。');if(!r.ok)throw Error('保存できませんでした。通信を確認してもう一度お試しください');let result=await r.json();data=result.state||data;data._revision=result.revision;}
-function nav(){let html=NAV.map(n=>'<button data-page="'+n[0]+'" class="'+(page===n[0]?'active':'')+'"><span class="ico">'+n[1]+'</span>'+n[2]+'</button>').join('');$('#sideNav').innerHTML=html;$('#mobileNav').innerHTML=NAV.filter(n=>['dashboard','explorers','rooms','items','economy','lore','maintenance','void','usage','history'].includes(n[0])).map(n=>'<button data-page="'+n[0]+'" class="'+(page===n[0]?'active':'')+'"><span class="ico">'+n[1]+'</span>'+n[2]+'</button>').join('');$('#crumb').textContent=NAV.find(n=>n[0]===page)?.[2]||''}
+function nav(){let html=NAV.map(n=>'<button data-page="'+n[0]+'" class="'+(page===n[0]?'active':'')+'"><span class="ico">'+n[1]+'</span>'+n[2]+'</button>').join('');$('#sideNav').innerHTML=html;$('#mobileNav').innerHTML=NAV.filter(n=>['dashboard','explorers','rooms','items','economy','lore','rulings','maintenance','void','usage','history'].includes(n[0])).map(n=>'<button data-page="'+n[0]+'" class="'+(page===n[0]?'active':'')+'"><span class="ico">'+n[1]+'</span>'+n[2]+'</button>').join('');$('#crumb').textContent=NAV.find(n=>n[0]===page)?.[2]||''}
 function heading(title,sub,actions){return '<div class="heading"><div><p class="eyebrow">EGRUI · OPERATIONS</p><h1>'+title+'</h1><p class="sub">'+sub+'</p></div><div class="actions">'+(actions||'')+'</div></div>'}
 function btn(label,action,kind){return '<button class="btn '+(kind||'')+'" data-action="'+action+'">'+label+'</button>'}
 function empty(title,sub){return '<div class="empty"><strong>'+title+'</strong>'+sub+'</div>'}
@@ -507,7 +536,106 @@ document.addEventListener('click',async e=>{
   if(a==='cancel')$('#loreForm').innerHTML='';
   if(a==='remove')saveLore(b.dataset.i,null);
 });
+const rulingScopes={once:'今回限り',explorer:'探索者固有',room:'部屋固有',global:'共通判断基準'};
+const rulingScope=x=>x.appliesTo??(x.reusable===false?'once':'global');
+const rulingOn=x=>x.status==='approved'&&!x.disabled;
+const rulingOpts=(entries,selected)=>entries.map(([k,v])=>'<option value="'+esc(k)+'" '+(k===selected?'selected':'')+'>'+esc(v)+'</option>').join('');
+let rulingFilter='',rulingStatus='',editingRuling,rulingBusy=false;
+function rulingList(){
+  const cases=new Map((data.botHandoffs||[]).map(x=>[x.id,x]));
+  const actors=new Map(data.explorers.map(x=>[x.id,personText(x)])),rooms=new Map(data.rooms.map(x=>[x.id,roomText(x)]));
+  const rows=[];
+  for(const x of data.aiRulings||[]){
+    if(x.archived||x.voided||!['approved','disabled'].includes(x.status))continue;
+    const scope=rulingScope(x),on=rulingOn(x),h=cases.get(x.sourceHandoffId)||{};
+    if((rulingFilter&&scope!==rulingFilter)||(rulingStatus&&on!==(rulingStatus==='on')))continue;
+    const a=x.explorerId||h.explorerId,r=x.roomId||h.roomId;
+    const actor=actors.get(a)||a,room=rooms.get(r)||r;
+    const target=scope==='explorer'?actor:scope==='room'?room:scope==='once'?[actor,room].filter(Boolean).join(' ／ '):'全体';
+    if(!matchesWords(query,[x.sourceHandoffId,x.ruling,x.rationale,x.condition,x.requiredItem,actor,room,a,r,rulingScopes[scope]]))continue;
+    const stamp=x.updatedAt||x.createdAt;
+    const when=stamp?new Date(stamp).toLocaleString('ja-JP',{timeZone:'Asia/Tokyo'}):'';
+    const field=(name,value)=>value?'<dt>'+name+'</dt><dd>'+esc(value)+'</dd>':'';
+    rows.push({at:Date.parse(stamp)||0,html:'<article class="card ruling-card"><header><span class="badge '+(on?'on':'')+'">'+(on?(scope==='once'?'今回限り':'有効'):'無効')+'</span>'+
+      (scope!=='once'||!on?'<span class="badge">'+esc(rulingScopes[scope])+'</span>':'')+'<strong>'+esc(target||'対象未設定')+'</strong></header>'+
+      '<p>'+esc(x.ruling)+'</p><dl>'+field('理由',x.rationale)+field('適用条件',x.condition)+field('必須携帯品',x.requiredItem)+'</dl>'+
+      '<footer><small>'+esc(x.sourceHandoffId?'受付 '+x.sourceHandoffId:'運営室で登録')+'　'+esc(when)+'</small>'+
+      '<button class="btn small" data-ruling-edit="'+esc(x.id)+'">編集</button><button class="btn small" data-ruling-switch="'+esc(x.id)+'">'+(on?'無効化':'再有効化')+'</button></footer></article>'});
+  }
+  return {n:rows.length,html:rows.sort((a,b)=>b.at-a.at).map(x=>x.html).join('')||'<div class="card">該当する運営判断がありません。</div>'};
+}
+function rulingsPage(){
+  const list=rulingList();
+  return heading('運営判断','今回限りの判断は、その受付の再開時だけAIが参照します。','<button class="btn primary" data-ruling-new>＋ 判断を追加</button>')+
+    '<section class="item-search"><input class="field" type="search" aria-label="運営判断を検索" id="rulingWords" placeholder="受付番号・探索者・部屋・判断内容" value="'+esc(query)+'">'+
+    '<select id="rulingScopeFilter" aria-label="適用範囲">'+rulingOpts([['','全範囲'],...Object.entries(rulingScopes)],rulingFilter)+'</select>'+
+    '<select id="rulingStatus" aria-label="有効状態">'+rulingOpts([['','すべての状態'],['on','有効（今回限りを含む）'],['off','無効']],rulingStatus)+'</select>'+
+    '<button class="btn small" id="rulingReset">条件をクリア</button><span id="rulingCount" aria-live="polite">'+list.n+' 件</span></section>'+
+    '<div class="ruling-list">'+list.html+'</div>';
+}
+function refreshRulings(){
+  query=$('#rulingWords').value;rulingFilter=$('#rulingScopeFilter').value;rulingStatus=$('#rulingStatus').value;
+  const list=rulingList();$('#rulingCount').textContent=list.n+' 件';$('.ruling-list').innerHTML=list.html;$('.ruling-list').scrollTop=0;setupLists();
+}
+const rForm=$('#rulingForm'),rDialog=$('#rulingEditor');
+function chooseRulingTarget(){
+  const scope=rForm.elements.appliesTo.value,person=scope==='explorer',needed=person||scope==='room';
+  const h=data.botHandoffs?.find(x=>x.id===editingRuling.sourceHandoffId);
+  const key=person?'explorerId':'roomId',target=rForm.elements.namedItem('target');
+  $('#rulingTarget').hidden=!needed;target.disabled=!needed;target.required=needed;
+  target.innerHTML=rulingOpts([['','対象を選択'],...(person?data.explorers:data.rooms).filter(x=>!x.archived&&!x.voided).map(x=>[x.id,person?personText(x):roomText(x)])],editingRuling[key]||h?.[key]);
+}
+function openRuling(row){
+  editingRuling=row||{id:id(),status:'approved',createdAt:time(),appliesTo:'explorer'};
+  $('#rulingTitle').textContent=row?'運営判断の編集':'運営判断の追加';
+  $('#rulingNotice').textContent='';
+  rForm.elements.appliesTo.innerHTML=rulingOpts(Object.entries(rulingScopes).filter(([k])=>k!=='once'||row?.sourceHandoffId),rulingScope(editingRuling));
+  for(const key of ['ruling','rationale','condition','requiredItem'])rForm.elements[key].value=editingRuling[key]||'';
+  chooseRulingTarget();rDialog.showModal();
+}
+async function storeRuling(row,action){
+  if(rulingBusy)return;
+  rulingBusy=true;
+  for(const el of rForm.querySelectorAll('button'))el.disabled=true;
+  try{
+    const audit={id:id(),at:time(),action,type:'運営判断',label:row.sourceHandoffId||row.id,details:rulingScopes[rulingScope(row)],actor:$('#operator').textContent};
+    const res=await fetch(API_BASE+'/api/state',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({aiRulings:[{...row,updatedAt:time()}],audit:[audit],_revision:data._revision})});
+    if(!res.ok)throw Error(res.status===409?'他の操作で更新されています。入力を控え、最新に更新してください。':'保存を確認できませんでした。最新に更新してください。');
+    const result=await res.json();if(result.state)data=result.state;else await load();
+    rDialog.close();if(page==='rulings')render();
+  }catch(e){if(rDialog.open)$('#rulingNotice').textContent=e.message;else alert(e.message)}
+  finally{rulingBusy=false;for(const el of rForm.querySelectorAll('button'))el.disabled=false}
+}
+rDialog.addEventListener('cancel',e=>{if(rulingBusy)e.preventDefault()});
+rForm.elements.appliesTo.addEventListener('change',chooseRulingTarget);
+rForm.addEventListener('submit',e=>{
+  e.preventDefault();
+  const v=Object.fromEntries(new FormData(rForm)),scope=v.appliesTo;
+  const row={...editingRuling,appliesTo:scope,reusable:scope!=='once'};
+  for(const k of ['ruling','rationale','condition','requiredItem'])row[k]=v[k].trim();
+  if(!row.ruling||!row.rationale)return $('#rulingNotice').textContent='判断と理由を入力してください。';
+  if(scope==='explorer')row.explorerId=v.target;
+  if(scope==='room')row.roomId=v.target;
+  if(scope==='once'){
+    const h=data.botHandoffs?.find(x=>x.id===row.sourceHandoffId);
+    if(h){row.explorerId=h.explorerId;row.roomId=h.roomId}
+  }
+  storeRuling(row,editingRuling._version?'運営判断を編集':'運営判断を追加');
+});
+document.addEventListener('change',e=>{if(e.target.matches('#rulingScopeFilter,#rulingStatus'))refreshRulings()});
+document.addEventListener('click',e=>{
+  const el=e.target.closest('[data-ruling-edit],[data-ruling-new],[data-ruling-switch],#rulingReset');
+  if(!el||rulingBusy)return;
+  if(el.id==='rulingReset'){$('#rulingWords').value=$('#rulingStatus').value=$('#rulingScopeFilter').value='';refreshRulings();return}
+  if(el.hasAttribute('data-ruling-new'))return openRuling();
+  const row=data.aiRulings?.find(x=>x.id===(el.dataset.rulingEdit||el.dataset.rulingSwitch));
+  if(!row)return;
+  if(el.dataset.rulingEdit)return openRuling(row);
+  const disable=rulingOn(row),action=disable?'無効化':'再有効化';
+  if(confirm('この運営判断を'+action+'しますか？'))storeRuling({...row,status:disable?'disabled':'approved',disabled:disable},'運営判断を'+action);
+});
 const listHosts={
+  rulings:['.ruling-list'],
   explorers:[':scope > .table-wrap'], items:['#itemResults > .table-wrap','#itemResults > .library'], rooms:[':scope > .cards3',':scope > .library'],
   economy:['.dash-grid .quick-list'], maintenance:['.quick-list','.filter-row + .table-wrap'],
   history:['.quick-list','.timeline'], lore:['.lore-records'], dashboard:['.dash-grid .table-wrap','.dash-grid .quick-list']
@@ -584,7 +712,7 @@ function render(){
   const saved=main.dataset.scope===scope?[...main.querySelectorAll('.record-scroll')].map(box=>({x:box.scrollLeft,y:box.scrollTop})):[];
   nav();
   folderBodies.clear();
-  const view=({lore:lorePage,usage:usage,dashboard:dashboard,explorers:explorers,rooms:rooms,items:items,economy:economy,history:history,maintenance:maintenance,void:voidPage})[page]||dashboard;
+  const view=({rulings:rulingsPage,lore:lorePage,usage:usage,dashboard:dashboard,explorers:explorers,rooms:rooms,items:items,economy:economy,history:history,maintenance:maintenance,void:voidPage})[page]||dashboard;
   main.dataset.view=page;
   main.innerHTML=view();
   main.dataset.scope=listScope();
@@ -1587,11 +1715,12 @@ document.addEventListener('submit',async e=>{
 document.addEventListener('click',e=>{let el=e.target.closest('[data-record]');if(!el)return;let [action,kind,key]=el.dataset.record.split(':');if(action==='reload'){load().then(render).catch(err=>alert(err.message));return}manageRecord(action,kind,key)});
 document.addEventListener('click',e=>{let inspect=e.target.closest('[data-refs]');if(inspect){openReferences(inspect.dataset.refs,inspect.dataset.id);return}let edit=e.target.closest('[data-reference-edit]');if(edit){let map={explorer:'explorers',room:'rooms',item:'items',saving:'savings',keeper:'keepers',event:'events'};$('#references').close();openEditor(edit.dataset.referenceEdit,data[map[edit.dataset.referenceEdit]]?.find(x=>x.id===edit.dataset.id))}});
 // Keep the live input mounted so IME composition, selection and mobile focus survive filtering.
-const searchFields='[data-search],[data-maint-search],#itemWords';
+const searchFields='[data-search],[data-maint-search],#itemWords,#rulingWords';
 const composingFields=new WeakSet();
 function refreshSearch(input){
   if(!input.isConnected||!input.matches(searchFields)||composingFields.has(input))return;
   if(input.id==='itemWords'){updateItems();return}
+  if(input.id==='rulingWords'){refreshRulings();return}
   const maintenanceSearch=input.hasAttribute('data-maint-search');
   if(!maintenanceSearch)query=input.value;
   const view=({explorers,rooms,economy,maintenance})[page];

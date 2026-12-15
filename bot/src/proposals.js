@@ -130,9 +130,9 @@ async function generate(kind, request, state, config) {
   const item = kind === "item";
   const task = item ? "item" : "chores";
   const input = [item ? itemPrompt(state) : eventPrompt(state),
-    "運営資料\n" + buildKnowledgeContext(request, state.aiRulings || []),
+    "運営資料\n" + buildKnowledgeContext(request),
     "運営の要望\n" + request].join("\n");
-  const raw = await askAI({ config, task, role: task, category: kind, operatorSettings: settingsOf(state), timeoutMs: config.aiTimeoutMs, input });
+  const raw = await askAI({ judgment: { state, query:request, kind }, config, task, role: task, category: kind, operatorSettings: settingsOf(state), timeoutMs: config.aiTimeoutMs, input });
   const row = JSON.parse(raw.slice(raw.indexOf("{"), raw.lastIndexOf("}") + 1));
   if (row.needs_operator === true) throw new Error(String(row.uncertainty || "AIが判断に迷いました。").slice(0, 350));
   const rationale = String(row.rationale || "").slice(0, 800);
