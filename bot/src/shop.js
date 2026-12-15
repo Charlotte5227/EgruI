@@ -1,4 +1,5 @@
 import { limitedKeys,isLimited,physical,forSale } from "./catalog.js";
+import { rememberCarry } from "./carrying.js";
 import { randomUUID } from "node:crypto";
 import { trackLook } from "./appearance.js";
 import { askAI } from "./ai.js";
@@ -131,6 +132,7 @@ export function currentQuote(ctx) {
 async function present(ctx, offer, text) {
   const key = quoteKey(ctx);
   const quote = { ...offer, userId:ctx.user.id, arrival:ctx.explorer.arrivalId, until: Date.now() + 900000, thread: ctx.room.discordThreadId,
+    carryMethod: offer.carryMethod || ctx.carryMethod,
     condition: JSON.stringify(body(ctx.state, ctx.explorer)) };
   cancelTrade(ctx);
   const prompt = offer.kind === "sell" ? "売却を確定" : "購入を確定"+(offer.codeWord?" "+offer.codeWord:"");
@@ -319,6 +321,7 @@ async function confirm(ctx, quote) {
       createdAt: now(), boughtAt: now() });
     }
     if (keeper?.money != null) keeper.money = Number(keeper.money || 0) + offer.price;
+    rememberCarry(actor, body(draft,actor), quote.carryMethod, ctx.scope==="dm");
     remember(keeper,actor,"取引",item.name+"を販売した。");
     if(offer.codeWord){
       bond(keeper,actor).favor.spent=now();
@@ -400,6 +403,7 @@ export async function takeItem(ctx, name) {
     const current = draft.items?.find((x) => active(x) && x.id === item.id && x.roomId === room.id && x.location === "room" && x.name === item.name);
     if (!current) return { changed: false, value: { error: "その品はすでにありません。" } };
     current.location = "explorer"; current.ownerId = actor.id; current.pickedUpFromRoomId = room.id; current.roomId = ""; current.pickedUpAt = now();
+    rememberCarry(actor, body(draft,actor), ctx.carryMethod, ctx.scope==="dm");
     audit(draft, "部屋の品を拾得", actor.name, actor.name + " が「" + item.name + "」を拾った。", ctx.user.id,
       { explorerId: actor.id, roomId: room.id, itemId: current.id });
     return { changed: true, value: { text: actor.name + " が「" + item.name + "」を拾いました。" } };

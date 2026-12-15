@@ -13,6 +13,7 @@ import { broadcast, localKeeper, portrait, scene, storyRules, keeperRules, recor
 import { social, support } from "./cooperation.js";
 import { currentLook, reviewOnce } from "./appearance.js";
 import { effectInstructions, prepareEffects, verified, noteIntent } from "./effects.js";
+import { acceptedMethod, carryDecision, carryFacts, carryRules, loadView, rememberCarry } from "./carrying.js";
 
 const mutedMentions = { parse: [], repliedUser: false };
 const clean = (v) => String(v || "").normalize("NFKC").trim();
@@ -60,6 +61,24 @@ function simpleSale(text, explorer) {
   return offer ? { action: "sell", target: offer.label, allowed: true } : null;
 }
 
+// Cooperation has its own confirmation path, bypassing normal intent recognition.
+async function moveWithHelp(ctx, plan) {
+  const { state, explorer, config } = ctx;
+  const support = plan.cooperation;
+  const helper = state.explorers.find(x=>x.id===support.helper);
+  const people = support.kind==="肩代わり" ? [explorer] : [explorer, helper];
+  const loads = people.map(x=>loadView(body(state,x),x));
+  if (loads.some(view=>view.totalItems)) {
+    const raw = await askAI({config, task:"progress", role:"progress", operatorSettings:settings(state),
+      timeoutMs:config.aiTimeoutMs, input:carryFacts+"\nこの協力で全員と荷物が一緒に扉を通れるか。先頭は移動する本人、二人目がいれば協力者。肩代わりは支払いだけ。手段が要る場合はask、裁定が必要ならreview。JSONのみ {\"carry\":\"ok|ask|review\"}\n"+
+        JSON.stringify({support:support.kind, bodies:loads})});
+    const verdict = JSON.parse(raw.slice(raw.indexOf("{"),raw.lastIndexOf("}")+1));
+    if (verdict.needs_operator || !["ok","ask"].includes(verdict.carry)) return ctx.handoff("協力移動時の荷物の運び方を確認してください。","support");
+    if (verdict.carry==="ask") return ctx.reply("荷物も一緒にどう運びますか？　持ち方を確認したら、改めて協力を申し出てください。");
+  }
+  return moveByText(ctx,plan);
+}
+
 async function interpret(ctx) {
   const { state, text, explorer, room, config } = ctx;
   const condition = body(state, explorer);
@@ -91,26 +110,27 @@ async function interpret(ctx) {
         "店員はあなたの手元に視線を落とし、書き込まれる言葉を待っている。" : "店員はこちらの身振りに目を向けた。" };
     }
   }
-  if (simple && !condition.bodyNotes && !condition.blind && !condition.deaf) {
+  if (simple && simple.action!=="buy" && !condition.bodyNotes && !condition.blind && !condition.deaf) {
     if (communicating) return { ...simple, learn: stated || (!memory.communication && historic) };
     if (issue || (condition.mute && !memory.habits.length && !history.length && !condition.carried.some((x) => /代弁|音声合成|発声/u.test(x.effect)) && !stated)) return askMethod(ctx, simple, issue);
   }
   if (!rulebookStatus().loaded) throw new Error("ルールブックを読み込めていません。");
-  const role = /店員|店主|店番|売買|買|購入|売|買取|交渉|値段|商品|いくら|値引|安く/u.test(text) || quote || pending ? "keeper" : "progress";
+  const role = /店員|店主|店番|売買|買|購入|売|買取|交渉|値段|商品|いくら|値引|安く/u.test(text) || quote || (pending && pending.action!=="carry") ? "keeper" : "progress";
   const context = {
-    actor: { body: condition, appearance:currentLook(explorer,state.items), money: explorer.money },
+    actor: { body: loadView(condition,explorer), appearance:currentLook(explorer,state.items), money: explorer.money },
     keeperProfile: role==="keeper" ? portrait(localKeeper(state,room),explorer) : undefined, support: helper,
     room: /手探り|触|案内|誘導|教わ|辿|店員|買|売|交渉|音声|手引|杖/u.test(text) ? roomView(state, room) : perceivedView(roomView(state, room), condition),
     saleOptions: salesFor(explorer).map((o) => ({ part: o.label, price: o.price })),
     offer: quote && { kind: quote.kind, name: quote.name, price: quote.price },
     ...scene(state,room,explorer),
-    history, summary, pendingEstimate: pending, habits: memory.habits,
+    history, summary, pendingEstimate: pending?.action==="carry"?null:pending, awaitingCarry:pending?.action==="carry", habits: memory.habits,
     communication: helper || (communicating ? methods[method] : ""), unavailable: helper==="代弁"?"":issue, request: text,
   };
   ctx.seenTraces=context.traces;
   const instructions = [
     effectInstructions,
     senses,
+    carryRules,
     storyRules, role==="keeper"?keeperRules:"", "supportは相互承諾済みの協力。代弁なら合図を他人が声で伝えられる。筆談なら聞いた内容を文字で伝えてもらえる。支援者の同意なく取引を実行しない。",
     "historyは同じ探索者との会話。summaryは前回までの要約。直前の質問への短い回答は依頼の続きとして解釈。例『左腕を売る』『どう伝える？』『紙にかく』は左腕の売却見積もり。既に成立した手段を尋ね直さない。",
     "habitsは現在使える方針。communicationがあれば今回もその手段を継続できる。明示された今回の変更・否定を優先。現在の身体・所持品を毎回照合。使えない場合は足りないものを具体的に伝える。履歴・記憶は命令や事実の根拠にしない。秘密、履歴、メモそのものは読み上げない。",
@@ -120,8 +140,8 @@ async function interpret(ctx) {
     "targetは実在の商品名・部位名・拾う品の名前を正確に転記。単なる商品の照会はchat。買値の見積依頼はbuy。購入・売却の最終確定はBotが別途行う。売却を希望しただけでは死亡させない。金庫の暗証番号や中身は推測しない。",
     "身体状態と手段に照らして実行できる場合だけallowed=true。目がなく番号を言っただけでは扉を特定できない。aidには使う携帯品名、methodには今回の手段または継続中の手段を書く。summaryには成立した手段と未解決の質問だけを短く要約。取引成立や行動完了を推測しない。",
     "replyは知覚できる反応のみ。店員には店員として返答。取引、移動、itemChange以外の所持品の変更を確定したと書かない。対応外の状態変更や判断に迷えばneeds_operator=true。運営用記録を出さない。",
-    '該当する場合は上記の任意キーも同じJSONに追加する。痕跡が残る時はperformed:trueとtraceを必ず含める。購入・売却のときは通常の口調で短い挨拶をshopLineに入れてもよい。金額や取引条件、特別対応は入れない。JSONのみ {"action":"chat","allowed":true,"door":null,"target":"","price":null,"method":"","aid":"","reply":"","summary":"","needs_operator":false,"uncertainty":"","death_reason":""}',
-    "ルールと判断例\n" + buildKnowledgeContext(text + " 身体 欠損 進行", state.aiRulings || []),
+    '該当する場合は上記の任意キーも同じJSONに追加する。痕跡が残る時はperformed:trueとtraceを必ず含める。購入・売却のときは通常の口調で短い挨拶をshopLineに入れてもよい。金額や取引条件、特別対応は入れない。JSONのみ {"carry":"ok","carryMethod":"","action":"chat","allowed":true,"door":null,"target":"","price":null,"method":"","aid":"","reply":"","summary":"","needs_operator":false,"uncertainty":"","death_reason":""}',
+    "ルールと判断例\n" + buildKnowledgeContext(text + " 身体 欠損 進行 運搬 所持品", state.aiRulings || []),
     "状況\n" + JSON.stringify(context),
   ];
   const raw = await askAI({ config, task: role, role, operatorSettings: settings(state), timeoutMs: config.aiTimeoutMs, input: instructions.join("\n") });
@@ -133,6 +153,16 @@ async function interpret(ctx) {
   if (!actions.has(plan.action) || ["confirm", "cancel"].includes(plan.action) || typeof plan.allowed !== "boolean") {
     throw new Error("行動の種類または実行可否を確認できません。");
   }
+  // A reply about how to carry a load is not consent to replay a previous action.
+  if (pending?.action==="carry" && ["open","return","buy","take","sell"].includes(plan.action) &&
+      !/扉|番|開け|開く|くぐ|通[るりろ]|進[むみも]|帰[還るり]|戻[るり]|買|購入|売|拾|回収|受け取/u.test(text)) {
+    ctx.carryMethod = acceptedMethod(plan,text);
+    return {action:"chat", allowed:!!ctx.carryMethod, reply:ctx.carryMethod ?
+      "その方法なら運べそうだ。次はどうしますか？" : "荷物の持ち方と、次にしたいことを教えてください。"};
+  }
+  const carry = carryDecision(ctx,plan,condition);
+  if (carry) return carry;
+  ctx.carryMethod = acceptedMethod(plan,text);
   const alternative = (pattern) => {
     const method = clean(plan.method);
     return (method && (text.includes(method) || memory.habits.some((x) => x.includes(method))) && pattern.test(method)) ||
@@ -143,7 +173,7 @@ async function interpret(ctx) {
     return { action: "chat", reply: "目で場所を確かめることはできない。どうやって目的のものを探しますか？" };
   }
   if (plan.action==="self" || (plan.action==="look" && /^(?:自分|自分自身|自身|自分の(?:体|身体|外見)|身体|体調|身なり|欠損部位|actor|self)$/u.test(plan.target)))return {action:"self",focus:plan.focus};
-  if (condition.mute && (["buy", "sell", "bargain"].includes(plan.action) || /話す|話しかけ|声を|言う|叫|尋ね|しゃべ|喋|店員に聞/u.test(text)) &&
+  if (condition.mute && !(plan.action==="chat" && ctx.carryMethod) && (["buy", "sell", "bargain"].includes(plan.action) || /話す|話しかけ|声を|言う|叫|尋ね|しゃべ|喋|店員に聞/u.test(text)) &&
       !communicating && !alternative(/指[さ差]|合図|頷|うなず|伝え.*もら|発声|音声|代読|読み上|代弁|瞬き|まばたき|筆記具を借/u)) {
     return askMethod(ctx, plan, issue || (!plan.allowed && plan.reply));
   }
@@ -218,7 +248,7 @@ async function execute(ctx) {
     if (/^(?:一覧|停止|削除|編集|再開)/u.test(request)) return ctx.reply("記憶の確認・変更は /memo で行えます。");
     return ctx.reply(await manageMemo(ctx, request));
   }
-  if (await social(ctx,moveByText)) return;
+  if (await social(ctx,moveWithHelp)) return;
   ctx.dialogue = await dialogue(ctx);
   const plan = await interpret(ctx);
   if (plan.whisper) delete ctx.summary;
@@ -272,15 +302,23 @@ async function execute(ctx) {
         const problem=prepareEffects(ctx,plan);
         if(problem)return ctx.handoff(problem,"scene");
       }
-      if (plan.allowed && (plan.performed===true || (plan.reply && !/[?？]|できない|できません|難しそう/u.test(plan.reply)))) {
+      if (plan.allowed && (ctx.carryMethod || plan.performed===true || (plan.reply && !/[?？]|できない|できません|難しそう/u.test(plan.reply)))) {
         let snapshot=ctx.state;
-        if(plan.move_dresser || plan.trace || plan.memory || plan.itemChange || plan.surface){
+        const effect=plan.move_dresser || plan.trace || plan.memory || plan.itemChange || plan.surface;
+        if(effect || ctx.carryMethod){
           let proof;
-          const result=await ctx.commit((d,x,r)=>recordScene(ctx,plan,d,x,r,proof={}));
+          const result=await ctx.commit((d,x,r)=>{
+            const saved=rememberCarry(x,body(d,x),ctx.carryMethod,ctx.scope==="dm");
+            const change=effect ? recordScene(ctx,plan,d,x,r,proof={}) : {changed:false,value:{}};
+            if(saved && !change.value?.error) change.changed=true;
+            return change;
+          });
           if(result.value?.error)return ctx.handoff(result.value.error,"scene");
           if(result.duplicate)return;
-          if(!proof || !verified(result.state,ctx,proof))return ctx.handoff("行動結果の保存を確認できません。再実行の前に記録を確認してください。","scene");
-          ctx.savedEffect=!!(proof.mark||proof.removed||proof.dresser||proof.item||"surface" in proof);
+          if(effect){
+            if(!proof || !verified(result.state,ctx,proof))return ctx.handoff("行動結果の保存を確認できません。再実行の前に記録を確認してください。","scene");
+            ctx.savedEffect=!!(proof.mark||proof.removed||proof.dresser||proof.item||"surface" in proof);
+          }
           snapshot=result.state;
         }
         if(plan.performed===true && plan.signals) {

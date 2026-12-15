@@ -744,3 +744,127 @@ test("a DM preference, personal narration and chat from another explorer are abs
   assert.equal(f.prompts.at(-1).communication, "");
   assert.doesNotMatch(f.rooms.join("\n"), /合言葉|DM限定/);
 });
+
+test("a bulk order already in inventory is weighed before passage, without charging or generating a room", async t=>{
+  const f=fixture(t);
+  await f.register("21");
+  const actor=f.state.explorers[0],room=f.state.rooms[0];
+  room.doors[0]={price:2,destinationId:"r5"};
+  f.state.rooms.push({id:"r5",name:"旧室",depth:5,discordThreadId:"next",doors:[]});
+  const owned={name:"タンス",ownerId:actor.id,location:"explorer",effect:"木製",rank:"コモン"};
+  for(let i=0;i<12;i++)f.state.items.push({...owned,id:"box-"+i,obtainedFromKeeperId:"shop"});
+  f.state.items.push({...owned,id:"wear",name:"外套",wornBy:actor.id},
+    {...owned,id:"bank",name:"貯金箱",storedAmount:812},
+    {...owned,id:"cart",name:"荷車",effect:"数十台の家具をまとめて運べる"},
+    {...owned,id:"outside",location:"room"},{...owned,id:"lost",voided:true},
+    {...owned,id:"old",archived:true},{...owned,id:"stored",location:"saving"},
+    {...owned,id:"other",ownerId:"different"});
+  const guide=f.respond,method="荷車に全部積んで引く";
+  f.respond=()=>({action:"open",door:1,allowed:true,carry:"ask",performed:true,reply:"進みました"});
+  await f.act("21","entry","1番の扉を開ける");
+  const load=f.prompts.at(-1).actor.body;
+  assert.equal(load.totalItems,15);
+  assert.equal(load.carried.length,4);
+  assert.equal(load.carried.find(x=>x.name==="タンス").quantity,12);
+  assert.equal(load.carried.find(x=>x.name==="外套").worn,true);
+  assert.equal(load.carried.find(x=>x.name==="貯金箱").filled,true);
+  assert.doesNotMatch(JSON.stringify(load),/812/);
+  assert.match(f.rooms.at(-1),/どうやって運び/);
+  assert.doesNotMatch(f.rooms.at(-1),/タンス|進みました/);
+  assert.equal(actor.money,10);
+  assert.equal(f.state.explorers[0].locationId,"start");
+  assert.equal(f.state.explorers[0].money,10);
+  assert.equal(f.state.rooms.length,2);
+  assert.equal(f.state.botHandoffs,undefined);
+  f.respond=()=>({action:"chat",allowed:true,carry:"ok",carryMethod:method,reply:"荷車に収まった。"});
+  await f.act("21","entry",method);
+  assert.equal(f.prompts.at(-1).awaitingCarry,true);
+  assert.equal(f.state.explorers[0].carryPlan.method,method);
+  assert.equal(f.state.explorers[0].locationId,"start");
+  f.state.items.reverse();
+  f.respond=data=>data.actor?{action:"open",allowed:true,carry:"ok",door:1}:guide(data);
+  await f.act("21","entry","1番の扉を開ける");
+  assert.equal(f.prompts.at(-2).actor.body.confirmedCarry,method);
+  assert.equal(f.state.explorers[0].locationId,"r5");
+  assert.equal(f.state.explorers[0].money,8);
+  assert.equal(f.prompts.at(-1).body.confirmedCarry,method);
+  f.state.items.find(x=>x.id==="cart").conditionNote="車輪が外れた";
+  f.respond=()=>({action:"return",allowed:true,carry:"ask"});
+  await f.act("21","next","帰還する");
+  assert.equal(f.prompts.at(-1).actor.body.confirmedCarry,undefined);
+  assert.equal(f.state.explorers[0].locationId,"r5");
+});
+
+test("no fixed item cap, pickup and shop pause when asked, operator review on uncertainty",async t=>{
+  const f=fixture(t);
+  await f.register("21");
+  const who=f.state.explorers[0].id;
+  for(let n=0;n<80;n++)f.state.items.push({id:"pen-"+n,name:"鉛筆",location:"explorer",ownerId:who});
+  f.state.items.push({id:"card",name:"紙",roomId:"start",location:"room"});
+  f.respond=()=>({action:"take",allowed:true,target:"紙",carry:"ask"});
+  await f.act("21","entry","紙を拾う");
+  assert.equal(f.state.items.find(x=>x.id==="card").location,"room");
+  f.respond=()=>({action:"take",allowed:true,target:"紙",carry:"ok"});
+  await f.act("21","entry","紙を拾う");
+  assert.equal(f.state.items.find(x=>x.id==="card").ownerId,who);
+  f.respond=()=>({action:"buy",allowed:true,target:"タンス",carry:"ask"});
+  await f.act("21","entry","タンスを買いたい");
+  assert.match(f.rooms.at(-1),/店員.*どうやって/);
+  assert.equal(f.state.explorers[0].money,10);
+  f.respond=()=>({action:"open",door:1,allowed:true,carry:"review",uncertainty:"特殊な運搬道具の効果"});
+  await f.act("21","entry","1番の扉を開ける");
+  assert.equal(f.state.botHandoffs.length,1);
+  assert.match(f.state.botHandoffs[0].uncertainPoint,/運搬道具/);
+  assert.equal(f.state.explorers[0].money,10);
+});
+
+test("only grounded methods persist and a different body, load or person invalidates them", async ()=>{
+  const {acceptedMethod,rememberCarry,loadView}=await import("../src/carrying.js");
+  const method="ロープでまとめる";
+  const plan={carry:"ok",allowed:true,carryMethod:method};
+  assert.equal(acceptedMethod(plan,"何もしない"),"");
+  assert.equal(acceptedMethod(plan,"もし"+method+"なら？"),"");
+  assert.equal(acceptedMethod(plan,method),method);
+  const actor={id:"a"},info={missingParts:[],carried:[{name:"ロープ"},{name:"布"}]};
+  rememberCarry(actor,info,method,true);
+  assert.doesNotMatch(JSON.stringify(actor),/ロープ/);
+  assert.match(loadView(info,actor).confirmedCarry,/非公開/);
+  assert.equal(loadView({...info,missingParts:["右腕"]},actor).confirmedCarry,undefined);
+  assert.equal(loadView({...info,carried:[{name:"布"}]},actor).confirmedCarry,undefined);
+  assert.equal(loadView(info,{...actor,id:"b"}).confirmedCarry,undefined);
+});
+
+test("cooperative travel also checks the helper's existing load before charging either person",async t=>{
+  const f=fixture(t);
+  await f.register("21");
+  await f.register("22");
+  f.state.rooms[0].doors[0]={price:1,destinationId:"dest"};
+  const helper=f.state.explorers.find(x=>x.discordUserId==="21");
+  f.state.items.push({id:"box",name:"大きな箱",ownerId:helper.id,location:"explorer"});
+  f.respond=()=>({carry:"ask"});
+  await f.act("21","entry","<@22> 1番 背負う");
+  const text=f.rooms.at(-1);
+  const code=text.match(/協力承諾 ([0-9a-f]{6})/u)?.[1];
+  assert.ok(code,text);
+  await f.act("22","entry","協力承諾 "+code);
+  assert.match(f.rooms.at(-1),/荷物も一緒に/);
+  assert.equal(f.prompts.at(-1).bodies[1].carried[0].name,"大きな箱");
+  assert.ok(f.state.explorers.every(x=>x.locationId==="start" && x.money===10));
+});
+
+test("an explanation cannot replay an earlier request, and reducing a load is still possible",async t=>{
+  const f=fixture(t);
+  await f.register("21");
+  const actor=f.state.explorers[0];
+  f.state.items.push({id:"large",name:"大箱",location:"explorer",ownerId:actor.id,price:10});
+  f.respond=()=>({action:"open",door:1,carry:"ask",allowed:true});
+  await f.act("21","entry","1番の扉を開ける");
+  f.respond=()=>({action:"open",door:1,carry:"ok",allowed:true});
+  await f.act("21","entry","両手で持つ");
+  assert.equal(f.state.explorers[0].money,10);
+  assert.equal(f.state.explorers[0].locationId,"start");
+  assert.equal(f.state.rooms.length,1);
+  f.respond=()=>({action:"sell",target:"大箱",carry:"ask",allowed:true});
+  await f.act("21","entry","大箱を店員に売る");
+  assert.match(f.rooms.at(-1),/売却を確定/);
+});
