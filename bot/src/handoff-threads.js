@@ -102,9 +102,89 @@ export function ensureHandoffThread(client,db,config,id,detail="") {
   });
 }
 
+const closedLimit = 20;
+const finished = ticket => ["resolved","handled"].includes(ticket?.status);
+function sameClosedTicket(live,ticket) {
+  return finished(live) && live.operatorThreadId===ticket.operatorThreadId &&
+    live.operatorStarterId===ticket.operatorThreadId && live.operatorParentId===ticket.operatorParentId &&
+    live.resolvedAt===ticket.resolvedAt && !live.operatorThreadRemovedAt;
+}
+
+async function markThread(db,ticket,field) {
+  await db.transact(["handoff",field,ticket.id,ticket.operatorThreadId].join(":"),draft=>{
+    const live=find(draft,ticket.id);
+    if (!sameClosedTicket(live,ticket) || live[field]) return {changed:false};
+    live[field]=new Date().toISOString();
+    return {changed:true};
+  });
+}
+
+async function ownedThread(client,config,ticket) {
+  const thread=await fetchKnown(()=>client.channels.fetch(ticket.operatorThreadId,{force:true}));
+  if (!thread) return null;
+  if (!thread.isThread?.() || thread.type!==ChannelType.PublicThread || thread.ownerId!==client.user.id ||
+      thread.id!==ticket.operatorStarterId || thread.parentId!==ticket.operatorParentId ||
+      (ticket.guildId && thread.guildId!==ticket.guildId) || (config.guildId && thread.guildId!==config.guildId))
+    throw Error("受付記録とBotが作成した運営スレッドが一致しません。");
+  const starter=await thread.parent.messages.fetch({message:thread.id,force:true});
+  if (starter.author.id!==client.user.id || starter.content!=="運営確認 "+ticket.id)
+    throw Error("受付番号と親チャンネルの開始メッセージが一致しません。");
+  return thread;
+}
+
+// Count only existing, verified operator threads. Automatic Discord archival of an
+// unanswered case must never count toward retention.
+export function maintainClosedThreads(client,db,config,verifyExisting=false) {
+  return runRoomSerial("closed-operator-threads",async()=>{
+    const state=await db.read();
+    const rows=(state.botHandoffs || []).filter(h=>finished(h) && h.operatorThreadId &&
+      h.operatorStarterId===h.operatorThreadId && !h.operatorThreadRemovedAt &&
+      Number.isFinite(Date.parse(h.resolvedAt)) && (!config.guildId || !h.guildId || h.guildId===config.guildId));
+    if (!verifyExisting && rows.length<=closedLimit && rows.every(h=>h.operatorThreadClosedAt)) return;
+    const byGuild=new Map();
+    for (const ticket of rows) {
+      try {
+        const thread=await runRoomSerial("handoff-thread:"+ticket.id,async()=>{
+          const thread=await ownedThread(client,config,ticket);
+          if (!thread) { await markThread(db,ticket,"operatorThreadRemovedAt"); return null; }
+          if (!thread.archived) await thread.setArchived(true,"運営対応完了");
+          if (!ticket.operatorThreadClosedAt) await markThread(db,ticket,"operatorThreadClosedAt");
+          return thread;
+        });
+        if (!thread) continue;
+        if (!byGuild.has(thread.guildId)) byGuild.set(thread.guildId,[]);
+        byGuild.get(thread.guildId).push(ticket);
+      } catch(error) { await recordRuntimeError("完了スレッドを閉じられません",error,{id:ticket.id}); }
+    }
+    for (const tickets of byGuild.values()) {
+      tickets.sort((a,b)=>Date.parse(a.resolvedAt)-Date.parse(b.resolvedAt) || a.id.localeCompare(b.id));
+      const remaining=new Set(tickets.map(h=>h.operatorThreadId));
+      for (const ticket of tickets) {
+        if (remaining.size<=closedLimit) break;
+        try {
+          const fresh=await db.read();
+          const closed=new Set((fresh.botHandoffs||[]).filter(h=>finished(h) && !h.operatorThreadRemovedAt).map(h=>h.operatorThreadId));
+          for (const id of remaining) if (!closed.has(id)) remaining.delete(id);
+          if (remaining.size<=closedLimit) break;
+          if (!sameClosedTicket(find(fresh,ticket.id),ticket)) continue;
+          const thread=await ownedThread(client,config,ticket);
+          if (thread && !thread.archived) break;
+          if (thread) await thread.delete("完了した運営スレッドを新しい20件まで保存");
+          await markThread(db,ticket,"operatorThreadRemovedAt");
+          remaining.delete(ticket.operatorThreadId);
+        } catch(error) {
+          await recordRuntimeError("完了スレッドを整理できません",error,{id:ticket.id});
+          break;
+        }
+      }
+    }
+  });
+}
+
 export async function syncHandoffThreads(client,db,config,verifyExisting=false) {
   return runRoomSerial("sync-operator-threads",async()=>{
     const state=await db.read();
+    await maintainClosedThreads(client,db,config,verifyExisting);
     if (!settings(state).operatorChannelId && !config.operatorChannelId) return;
     for (const h of state.botHandoffs || []) {
       if (h.status!=="open" || (!verifyExisting && h.operatorNoticeId)) continue;

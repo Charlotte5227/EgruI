@@ -15,7 +15,7 @@ import { placementBlock, pendingFurniture, kindOf } from "./savings.js";
 import { exportConversation, logScopes, logTurn, selectConversation } from "./conversation-log.js";
 import { readRuntimeErrors, recordRuntimeError } from "./runtime-log.js";
 import { memoCommand, recall } from "./memory.js";
-import { ensureHandoffThread, syncHandoffThreads, parseRuling, rulingTemplate } from "./handoff-threads.js";
+import { ensureHandoffThread, syncHandoffThreads, maintainClosedThreads, parseRuling, rulingTemplate } from "./handoff-threads.js";
 import { nextDoorPrice } from "./door-prices.js";
 import { helpModal, helpAnswer } from "./player-help.js";
 import { initKeeper, passage, remember, keeperPrompt } from "./story.js";
@@ -1322,8 +1322,13 @@ export async function handleHandoffReply(message,stateClient,config) {
       await respond("裁定は次の形式で送ってください。裁定は700字、理由は1000字までです。\n"+rulingTemplate+"\n一覧から外すだけなら「対応済み」と送れます。");
     return true;
   }
-  await resolveHandoff({id:message.id,user:message.author,member:message.member,guild:message.guild,client:message.client},
-    stateClient,config,{...decision,id:h.id,threadId:message.channel.id},respond);
+  try {
+    await runRoomSerial("handoff-thread:"+h.id,()=>resolveHandoff(
+      {id:message.id,user:message.author,member:message.member,guild:message.guild,client:message.client},
+      stateClient,config,{...decision,id:h.id,threadId:message.channel.id},respond));
+  } finally {
+    await maintainClosedThreads(message.client,stateClient,config,true);
+  }
   return true;
 }
 

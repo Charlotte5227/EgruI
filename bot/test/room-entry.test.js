@@ -1126,13 +1126,14 @@ test("existing open cases receive one thread, survive partial creation, and acce
   const starters=new Map(), threads=new Map(), notices=[];
   let failure=true,seq=0;
   const client=f.guild.client, parent={id:"ops",guildId:f.guild.id,type:ChannelType.GuildText,
-    messages:{fetch:async id=>starters.get(id)},
+    messages:{fetch:async key=>starters.get(key.message||key)},
     send:async payload=>{
       assert.equal(payload.content.includes("段差"),false);
       const id="s"+(++seq);
-      const msg={id,startThread:async()=>{
+      const msg={id,author:client.user,content:payload.content,startThread:async()=>{
         if(failure){failure=false;throw Error("temporary failure")}
-        const thread={id,parentId:parent.id,type:ChannelType.PublicThread,isThread:()=>true,
+        const thread={id,parent,parentId:parent.id,guildId:f.guild.id,ownerId:client.user.id,type:ChannelType.PublicThread,isThread:()=>true,
+          setArchived:async value=>{thread.archived=value},
           messages:{fetch:async()=>({first:()=>null})},send:async p=>{notices.push(p);return {id:"n"+id}}};
         threads.set(id,thread);return thread;
       }};
@@ -1157,11 +1158,13 @@ test("existing open cases receive one thread, survive partial creation, and acce
   assert.equal(f.state.botHandoffs[0].status,"open");
   const sent=f.personal.length;
   assert.match(await answer("a","対応済み"),/未対応一覧/);
+  assert.equal(threads.get(f.state.botHandoffs[0].operatorThreadId).archived,true);
   assert.equal(f.personal.length,sent);assert.equal(f.state.aiRulings?.length||0,0);
   assert.match(await answer("a","今後の判断に使う\n裁定：通れる\n理由：段差が低い"),/未対応の引き継ぎ/);
   assert.match(await answer("b","今後の判断に使う\n裁定：通れる\n理由：段差が低い"),/記録しました/);
   assert.equal(f.state.aiRulings.length,1);assert.equal(f.state.aiRulings[0].appliesTo,"global");
   assert.equal(f.state.aiRulings[0].sourceHandoffId,"b");
+  assert.equal(threads.get(f.state.botHandoffs.find(x=>x.id==="b").operatorThreadId).archived,true);
   assert.equal(f.state.botHandoffs.filter(x=>x.status==="open").length,0);
 });
 
@@ -1171,4 +1174,44 @@ test("thread rulings support one-off descriptions, scoped conditions and discuss
   assert.deepEqual(parseRuling("適用：探索者固有\n裁定：段差が分かる\n理由：杖の感触\n条件：前を探る\n必須携帯品：白杖"),
     {appliesTo:"explorer",ruling:"段差が分かる",rationale:"杖の感触",condition:"前を探る",requiredItem:"白杖"});
   for(const text of ["相談中","今回のみ\n理由：まだ不明","対応済みにしようか？"])assert.equal(parseRuling(text),null);
+});
+
+test("archive and retain the twenty newest actual closed operator threads per guild",async t=>{
+  const {maintainClosedThreads}=await import("../src/handoff-threads.js");
+  const f=fixture(t), channels=new Map(),deleted=[],bot={id:"bot"};
+  const client={user:bot,channels:{fetch:async id=>channels.get(id)}};
+  f.state.botHandoffs=[];f.state.aiRulings=[{id:"keep-decision"}];
+  function add(n,overrides={}) {
+    const id="ticket-"+n, threadId="thread-"+n;
+    const ticket={id,status:n%2?"resolved":"handled",operatorParentId:"ops",operatorStarterId:threadId,operatorThreadId:threadId,
+      resolvedAt:new Date(Date.UTC(2026,0,1)+n*1000).toISOString(),...overrides};
+    f.state.botHandoffs.unshift(ticket);
+    const thread={id:threadId,ownerId:"bot",guildId:"guild",parentId:"ops",isThread:()=>true,type:ChannelType.PublicThread,archived:false,
+      parent:{messages:{fetch:async()=>({author:bot,content:"運営確認 "+id})}},
+      setArchived:async value=>{thread.archived=value},delete:async()=>{assert.equal(thread.archived,true);deleted.push(n);channels.delete(threadId)}};
+    channels.set(threadId,thread);
+    return thread;
+  }
+  for(let n=0;n<20;n++)add(n);
+  await maintainClosedThreads(client,f.db,f.config);
+  assert.equal(deleted.length,0);
+  const open=add(25,{status:"open"});open.archived=true;
+  add(26).ownerId="someone-else";
+  add(27).type=ChannelType.PrivateThread;
+  add(28).guildId="another-guild";
+  add(29);channels.delete("thread-29");
+  add(20);add(21);add(22);
+  const original=channels.get("thread-0").delete;
+  channels.get("thread-0").delete=async()=>{throw Error("missing permission")};
+  await maintainClosedThreads(client,f.db,f.config);
+  assert.deepEqual(deleted,[]);
+  channels.get("thread-0").delete=original;
+  await Promise.all([maintainClosedThreads(client,f.db,f.config),maintainClosedThreads(client,f.db,f.config)]);
+  assert.deepEqual(deleted,[0,1,2]);
+  assert.equal(channels.get("thread-3").archived,true);
+  assert.equal(channels.get("thread-26").archived,false);
+  assert.equal(channels.get("thread-27").archived,false);
+  assert.equal(f.state.botHandoffs.find(h=>h.id==="ticket-25").status,"open");
+  assert.ok(f.state.botHandoffs.find(h=>h.id==="ticket-0").operatorThreadRemovedAt);
+  assert.deepEqual(f.state.aiRulings,[{id:"keep-decision"}]);
 });
