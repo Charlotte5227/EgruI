@@ -17,10 +17,15 @@ export function personality(k) {
   if (short(k.persona)) return short(k.persona, 280);
   // Stable fallback even for existing rooms. A generated profile takes precedence.
   const seed = createHash("sha256").update(String(k.id)).digest();
-  return [["無愛想","人懐こい","照れ屋","小心者","お調子者","几帳面"],
-    ["古風な敬語","短くぶっきらぼう","静かな口調","軽口が多い","早口で話す"],
+  return [["好奇心旺盛","人懐こい","照れ屋","小心者","お調子者","几帳面","気まぐれ","夢想家","負けず嫌い","皮肉屋","のんびり屋","芝居好き"],
+    ["古風な敬語","短くぶっきらぼう","静かな口調","軽口が多い","早口で話す","脱線しがち","大げさに驚く","妙なたとえ話を好む"],
     ["規則を破らない","受けた恩は返す","貸し借りを作りたくない","自分の利益を優先","不器用だが人情に厚い"]]
     .map((a,i)=>a[seed[i]%a.length]).join("。");
+}
+export function keeperPrompt(seed) {
+  const traits = personality({ id: seed });
+  return "keeper_personaには次の人物像をもとに、この店員らしい接客を120字以内で創作する。「" + traits +
+    "」初めて客に声を掛けるときの口癖や、品物を手にしたときの仕草をひとつ具体化する。性格を規則の解説に置き換えない。過去の面識や他室の記憶は作らない。";
 }
 export function initKeeper(k, persona) {
   k.persona = short(persona,280) || personality(k);
