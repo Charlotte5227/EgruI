@@ -1080,3 +1080,37 @@ test("legacy pending guide can resume if its original arrival predates the ticke
   assert.match(await rule(f,"once"),/再描写を送りました/);
   assert.match(f.inputs.at(-1),/輪郭のみ伝える/);
 });
+
+test("a keeper's spontaneous gift settles exactly once alongside dialogue",async t=>{
+  const f=fixture(t);
+  await f.register("21");
+  const actor=f.state.explorers[0], keeper=f.state.keepers[0];
+  actor.missingParts=["左腕","左目","右足"];
+  keeper.persona="世話焼きで困った客には財布のひもがゆるい";
+  keeper.money=3;
+  const balance=actor.money;
+  f.respond=()=>({action:"chat",allowed:true,reply:"ちょっと座っていくかい？",pocketMoney:true});
+  await f.act("21","entry","店員に会釈する");
+  assert.equal(f.state.explorers[0].money,balance+1);
+  assert.equal(f.state.keepers[0].money,2);
+  assert.match(f.rooms.at(-1),/お小遣いを1万円受け取った/);
+  assert.ok(f.state.events.some(e=>e.keeperId===keeper.id && e.explorerId===actor.id && e.amount===1));
+  f.respond=()=>({action:"chat",allowed:true,reply:"ゆっくりしていきな。",pocketMoney:true});
+  await f.act("21","entry","店員にお礼を言う");
+  assert.equal(f.state.explorers[0].money,balance+1);
+  assert.doesNotMatch(f.rooms.at(-1),/1万円/);
+});
+
+test("pocket money requires a recorded injury and respects a tracked keeper balance", async()=>{
+  const {givePocketMoney}=await import("../src/story.js");
+  const actor={id:"a",name:"葵",money:1};
+  const keeper={id:"k",name:"店員",money:2};
+  const state={},room={id:"r"};
+  assert.equal(givePocketMoney(state,keeper,actor,room),false);
+  actor.bodyNotes="全身に深い傷"; keeper.money=0;
+  assert.equal(givePocketMoney(state,keeper,actor,room),false);
+  assert.equal(actor.money,1);
+  delete keeper.money;
+  assert.equal(givePocketMoney(state,keeper,actor,room),true);
+  assert.equal(keeper.money,undefined);
+});

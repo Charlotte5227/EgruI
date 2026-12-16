@@ -10,7 +10,7 @@ import { dialogue, logTurn } from "./conversation-log.js";
 import { explicitMethod, manageMemo, methods, negated, recall, rememberRequest, unavailable } from "./memory.js";
 import { recordRuntimeError } from "./runtime-log.js";
 import { storageMessage } from "./storage-dm.js";
-import { broadcast, localKeeper, portrait, scene, storyRules, keeperRules, recordScene } from "./story.js";
+import { broadcast, localKeeper, givePocketMoney, portrait, scene, storyRules, keeperRules, recordScene } from "./story.js";
 import { social, support } from "./cooperation.js";
 import { currentLook, reviewOnce } from "./appearance.js";
 import { effectInstructions, prepareEffects, verified, noteIntent } from "./effects.js";
@@ -124,7 +124,8 @@ async function interpret(ctx) {
     if (issue || (condition.mute && !memory.habits.length && !history.length && !condition.carried.some((x) => /代弁|音声合成|発声/u.test(x.effect)) && !stated)) return askMethod(ctx, simple, issue);
   }
   if (!rulebookStatus().loaded) throw new Error("ルールブックを読み込めていません。");
-  const role = /店員|店主|店番|売買|買|購入|売|買取|交渉|値段|商品|いくら|値引|安く/u.test(text) || quote || (pending && pending.action!=="carry") ? "keeper" : "progress";
+  const greeting = /^(?:こんにちは|こんばんは|おはよう|やあ|どうも|ありがとう)[。！!〜～\s]*$/u.test(text);
+  const role = greeting || /店員|店主|店番|売り子|お店の人|売買|買|購入|売|買取|交渉|値段|商品|いくら|値引|安く/u.test(text) || quote || (pending && pending.action!=="carry") ? "keeper" : "progress";
   const context = {
     actor: { body: loadView(condition,explorer), appearance:currentLook(explorer,state.items), money: explorer.money },
     keeperProfile: role==="keeper" ? portrait(localKeeper(state,room),explorer) : undefined, support: helper,
@@ -155,6 +156,9 @@ async function interpret(ctx) {
   ];
   const raw = await askAI({ judgment:{...ctx, kind:role, query:role==="keeper"?"店員 売買 交渉":"行動 進行"}, config, task: role, role, operatorSettings: settings(state), timeoutMs: config.aiTimeoutMs, input: instructions.join("\n") });
   const plan = JSON.parse(raw.slice(raw.indexOf("{"), raw.lastIndexOf("}") + 1));
+  // The model may suggest a gesture, but the ledger decides whether it happens.
+  plan.pocketMoney = plan.pocketMoney === true && role === "keeper" &&
+    plan.action === "chat" && plan.allowed === true && context.keeperProfile?.canGivePocketMoney === true;
   delete plan.learn;
   if (typeof plan.summary === "string") ctx.summary = plan.summary.slice(0, 400);
   if (["open","return"].includes(plan.action)) {
@@ -316,14 +320,23 @@ async function execute(ctx) {
         const problem=prepareEffects(ctx,plan);
         if(problem)return ctx.handoff(problem,"scene");
       }
-      if (plan.allowed && (ctx.carryMethod || plan.performed===true || (plan.reply && !/[?？]|できない|できません|難しそう/u.test(plan.reply)))) {
+      if (plan.allowed && (plan.pocketMoney || ctx.carryMethod || plan.performed===true || (plan.reply && !/[?？]|できない|できません|難しそう/u.test(plan.reply)))) {
         let snapshot=ctx.state;
         const effect=plan.move_dresser || plan.trace || plan.memory || plan.itemChange || plan.surface;
-        if(effect || ctx.carryMethod){
+        if(effect || ctx.carryMethod || plan.pocketMoney){
           let proof;
           const result=await ctx.commit((d,x,r)=>{
             const saved=rememberCarry(x,body(d,x),ctx.carryMethod,ctx.scope==="dm");
             const change=effect ? recordScene(ctx,plan,d,x,r,proof={}) : {changed:false,value:{}};
+            if (!change.value?.error && plan.pocketMoney) {
+              const keeper = localKeeper(d,r);
+              const original = localKeeper(ctx.state,ctx.room);
+              if (keeper && keeper.id === original?.id && keeper.persona === original.persona &&
+                  givePocketMoney(d,keeper,x,r)) {
+                change.changed = true;
+                change.value = { ...change.value, pocketMoney:true };
+              }
+            }
             if(saved && !change.value?.error) change.changed=true;
             return change;
           });
@@ -332,6 +345,9 @@ async function execute(ctx) {
           if(effect){
             if(!proof || !verified(result.state,ctx,proof))return ctx.handoff("行動結果の保存を確認できません。再実行の前に記録を確認してください。","scene");
             ctx.savedEffect=!!(proof.mark||proof.removed||proof.dresser||proof.item||"surface" in proof);
+          }
+          if (result.value?.pocketMoney) {
+            plan.reply = [plan.reply, "店員からお小遣いを1万円受け取った。"].filter(Boolean).join("\n");
           }
           snapshot=result.state;
         }
