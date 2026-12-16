@@ -1,6 +1,7 @@
 import { Client, Events, GatewayIntentBits, MessageFlags, Partials } from "discord.js";
 import { loadConfig } from "./config.js";
-import { handleCommand, handleComponent, handleModal, BASE_ITEMS } from "./commands.js";
+import { handleCommand, handleComponent, handleModal, handleHandoffReply, BASE_ITEMS } from "./commands.js";
+import { syncHandoffThreads } from "./handoff-threads.js";
 import { StateClient } from "./state-client.js";
 import { createMeter } from "./usage.js";
 import { backfillRoomCodes } from "./room-codes.js";
@@ -48,6 +49,10 @@ client.once(Events.ClientReady, (readyClient) => {
   console.info("EgruI Bot ready as " + readyClient.user.tag);
   const status = rulebookStatus();
   console.info("Rulebook status", status);
+  const sync = verify => syncHandoffThreads(readyClient,stateClient,config,verify)
+    .catch(error=>recordRuntimeError("運営スレッドの同期",error));
+  void sync(true);
+  setInterval(()=>void sync(false), 5 * 60_000).unref();
   stateClient.read().then((state) => retireRoomButtons(readyClient, state, config))
     .catch((error) => recordRuntimeError("Room panel migration", error));
 });
@@ -76,6 +81,7 @@ client.on(Events.InteractionCreate, async (interaction) => {
 
 client.on(Events.MessageCreate, async (message) => {
   try {
+    if (await handleHandoffReply(message,stateClient,config)) return;
     if (await processProposalMessage(message, stateClient, config)) return;
     await processRoomMessage(message, stateClient, config);
   } catch (error) {

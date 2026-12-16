@@ -15,6 +15,7 @@ import { placementBlock, pendingFurniture, kindOf } from "./savings.js";
 import { exportConversation, logScopes, logTurn, selectConversation } from "./conversation-log.js";
 import { readRuntimeErrors, recordRuntimeError } from "./runtime-log.js";
 import { memoCommand, recall } from "./memory.js";
+import { ensureHandoffThread, syncHandoffThreads, parseRuling, rulingTemplate } from "./handoff-threads.js";
 import { nextDoorPrice } from "./door-prices.js";
 import { helpModal, helpAnswer } from "./player-help.js";
 import { initKeeper, passage, remember, keeperPrompt } from "./story.js";
@@ -37,13 +38,12 @@ const operatorActions = [
   { value: "logs", label: "エラーログ", description: "直近のBotエラーを見る" },
   { value: "pause", label: "ゲームを一時停止", description: "ゲーム操作を止める" },
   { value: "resume", label: "ゲームを再開", description: "一時停止を解除" },
-  { value: "handoffs", label: "運営判断待ち", description: "AIやプレイヤーからの引き継ぎを見る" },
+  { value: "handoffs", label: "運営判断待ち", description: "案件スレッドを開いて裁定・対応済みを返信" },
   { value: "room-inspect", label: "部屋を確認", description: "店員・商品・扉の記録を見る" },
   { value: "room-link", label: "部屋を再接続", description: "部屋のプライベートスレッドを作成・接続" },
   { value: "rebuild-room", label: "部屋を再配置", description: "一部屋のチャンネル・スレッドを修正" },
   { value: "rebuild-all", label: "全ての部屋を再配置", description: "全体を点検し、位置や参加者を修正" },
   { value: "keeper-repair", label: "店員・商品を修復", description: "部屋の店員と商品記録を確認・配置" },
-  { value: "resolve", label: "運営判断を記録", description: "判断・理由と適用範囲を保存し、個別描写を再開" },
   { value: "item-channel", label: "アイテム追加チャンネル", description: "Botに要望を送り、返信でアイテム案を審査する場所" },
   { value: "event-channel", label: "イベント追加チャンネル", description: "Botに要望を送り、返信でイベント案を審査する場所" },
   { value: "conversation-log", label: "会話ログを取得", description: "探索者や対象グループ、日時を指定してJSONを受け取る" },
@@ -157,7 +157,7 @@ async function beginOperatorAction(i, action, stateClient, config) {
     return i.reply({ content: "どの探索者の会話を取得しますか？\n対象を選ぶと、期間を日本時間で指定できます。",
       components: [operatorStringMenu("er:logs:scope", "取得対象を選択", logScopes)], ...ephemeral });
   }
-  if (["room-inspect", "room-link", "rebuild-room", "keeper-repair", "resolve", "layer-channel", "pause"].includes(action)) {
+  if (["room-inspect", "room-link", "rebuild-room", "keeper-repair", "layer-channel", "pause"].includes(action)) {
     const fields = {
       "room-inspect": [{ id: "room_id", label: "部屋識別コード（空欄なら現在の部屋）", required: false, maxLength: 100 }],
       "room-link": [{ id: "room_id", label: "部屋識別コード", required: true, maxLength: 100 }],
@@ -165,13 +165,6 @@ async function beginOperatorAction(i, action, stateClient, config) {
       "keeper-repair": [
         { id: "room_id", label: "部屋識別コード（空欄なら現在の部屋）", required: false, maxLength: 100 },
         { id: "keeper_id", label: "既存店員ID（移動時のみ。通常は空欄）", required: false, maxLength: 100 },
-      ],
-      resolve: [
-        { id: "handoff_id", label: "受付番号", required: true, maxLength: 100 },
-        { id: "ruling", label: "運営判断（依頼元にも送信）", required: true, paragraph: true, maxLength: 700 },
-        { id: "rationale", label: "判断理由（運営・AI向け）", required: true, paragraph: true, maxLength: 1000 },
-        { id: "condition", label: "適用条件（任意・AIが照合）", placeholder: "例　両目を失い、杖で足元を探っているとき", paragraph: true, maxLength: 400 },
-        { id: "required_item", label: "必須の携帯品名（任意・1つを指定）", placeholder: "手放すと適用されません。例　白杖", maxLength: 100 },
       ],
       "layer-channel": [{ id: "layer", label: "深度名（入口 または 第1層）", required: true, maxLength: 40 }],
       pause: [{ id: "reason", label: "停止理由（任意）", required: false, maxLength: 500 }],
@@ -446,7 +439,7 @@ async function registerExplorerLocked(i, stateClient, config) {
 
 async function addHandoff(i, stateClient, config, item) {
   const id = randomUUID().slice(0, 8);
-  const handoff = { id, status: "open", scope: i.scope || (item.roomThreadId ? "room" : "personal"), kind: item.kind || "judgment", requesterDiscordId: i.user.id,
+  const handoff = { id, guildId:i.guild?.id || config.guildId || "", status: "open", scope: i.scope || (item.roomThreadId ? "room" : "personal"), kind: item.kind || "judgment", requesterDiscordId: i.user.id,
     explorerId: item.explorerId || "", roomId: item.roomId || "", roomThreadId: item.roomThreadId || "",
     caseSummary: item.caseSummary || "", uncertainPoint: item.uncertainPoint || "",
     aiReason: item.aiReason || "", createdAt: now() };
@@ -464,22 +457,8 @@ async function addHandoff(i, stateClient, config, item) {
     writeAudit(s, "運営へ引き継ぎ", "要確認", "引き継ぎ " + id, handoff.caseSummary + " / " + handoff.uncertainPoint, i.user.id);
     return { changed: true, value: { id } };
   });
-  const state = await stateClient.read();
-  const settings = settingsOf(state);
-  const channelId = settings.operatorChannelId || config.operatorChannelId;
-  const roleId = settings.operatorRoleId || config.operatorRoleIds[0];
-  const channel = channelId ? await i.client.channels.fetch(channelId).catch(() => null) : null;
-  if (channel?.isTextBased()) {
-    await channel.send({
-      content: ((roleId ? "<@&" + roleId + ">" : "運営") + " **エグルアイ運営確認 " + id + "**\n" +
-        "場所: " + (handoff.roomThreadId ? "<#" + handoff.roomThreadId + ">" : handoff.roomId || "未特定") +
-        "\n実行者: <@" + i.user.id + ">\n状況: " + handoff.caseSummary +
-        "\nAIが迷った点: " + handoff.uncertainPoint + (handoff.aiReason ? "\n理由: " + handoff.aiReason : "") +
-        (item.privateDetail && channel.id !== item.roomThreadId ? "\nDMでの依頼（運営限り）\n" + item.privateDetail : "") +
-        "\n対応後は /operator の『運営判断を記録』で判断と理由を記録してください。").slice(0, 1950),
-      allowedMentions: { roles: roleId ? [roleId] : [], users: [] },
-    }).catch((error) => recordRuntimeError("Handoff notification", error, { id }));
-  }
+  await ensureHandoffThread(i.client,stateClient,config,id,item.privateDetail)
+    .catch(error=>recordRuntimeError("運営スレッドの作成",error,{id}));
   return id;
 }
 
@@ -930,6 +909,12 @@ export async function handleCommand(i, stateClient, config) {
       const channel = await i.guild.channels.fetch(configId).catch(() => null);
       const categoryExpected = ["explorer-category", "layer-category", "graveyard-category"].includes(sub);
       if (!channel || (categoryExpected ? channel.type !== ChannelType.GuildCategory : channel.type !== ChannelType.GuildText)) return i.editReply(categoryExpected ? "指定したIDはサーバーカテゴリではありません。" : "指定したIDはサーバーのテキストチャンネルではありません。");
+      if (sub==="ops-channel" && channel.permissionsFor && i.guild.members.me) {
+        const perms=channel.permissionsFor(i.guild.members.me);
+        if (!perms?.has([PermissionFlagsBits.ViewChannel,PermissionFlagsBits.SendMessages,PermissionFlagsBits.ReadMessageHistory,
+          PermissionFlagsBits.CreatePublicThreads,PermissionFlagsBits.SendMessagesInThreads]))
+          return i.editReply("Botに閲覧・履歴閲覧・送信・公開スレッド作成・スレッド内送信を許可してください。");
+      }
       if (proposalChannels[sub] && channel.permissionsFor && i.guild.members.me) {
         const permissions = channel.permissionsFor(i.guild.members.me);
         if (!permissions?.has([PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages, PermissionFlagsBits.ReadMessageHistory])) {
@@ -958,6 +943,9 @@ export async function handleCommand(i, stateClient, config) {
       return { changed: true, value: { sub } };
     });
     if (saved.value?.error) return i.editReply(saved.value.error);
+    if (sub==="ops-channel") {
+      void syncHandoffThreads(i.client,stateClient,config).catch(error=>recordRuntimeError("運営通知先の更新",error));
+    }
     if (proposalChannel) {
       return i.editReply(proposalChannel.label + "の受付先を <#" + configId + "> に設定しました。\nBotにメンションして要望を送ってください。案への返信は「採用　理由」または「不採用　理由」です。");
     }
@@ -1238,74 +1226,105 @@ export async function handleCommand(i, stateClient, config) {
     return i.editReply(paused ? "ゲーム進行を一時停止しました。BotのDiscord接続は維持しています。" : "ゲーム進行を再開しました。");
   }
   if (sub === "handoffs") {
-    const list = (state.botHandoffs || []).filter((x) => x.status === "open").slice(0, 12);
-    return i.editReply(list.length ? list.map((x) => "• **" + x.id + "** · " + x.kind + "\n  状況: " + x.caseSummary + "\n  迷った点: " + x.uncertainPoint).join("\n").slice(0, 1850) : "未対応の引き継ぎはありません。");
+    await syncHandoffThreads(i.client,stateClient,config,true);
+    const refreshed=await stateClient.read();
+    const list = (refreshed.botHandoffs || []).filter((x) => x.status === "open").slice(0, 12);
+    return i.editReply(list.length ? list.map((x) => "• **" + x.id + "** · " + x.kind + (x.operatorThreadId ? " <#"+x.operatorThreadId+">" : "（スレッド作成待ち）") + "\n  状況: " + x.caseSummary + "\n  迷った点: " + x.uncertainPoint).join("\n").slice(0, 1850) : "未対応の引き継ぎはありません。");
   }
-  if (sub === "resolve") {
-    const id = target, ruling = value;
-    const rationale = reason, appliesTo = i.options.getString("appliesTo") || "once";
-    const condition = i.options.getString("condition") || "", requiredItem = i.options.getString("required_item") || "";
-    if (!id || !ruling || !rationale || !["once","explorer","room","global"].includes(appliesTo)) return i.editReply("受付番号・判断・理由と適用範囲を確認してください。");
-    const result = await stateClient.transact(i.id, (draft) => {
-      const h = (draft.botHandoffs || []).find((x) => x.id === id && x.status === "open");
-      if (!h) return { changed: false, value: { error: "未対応の引き継ぎが見つかりません。" } };
-      if (!isOperator(i,draft,config.operatorRoleIds)) return {changed:false,value:{error:"運営ロール専用です。"}};
-      if ((appliesTo==="explorer" && !draft.explorers?.some(x=>x.id===h.explorerId && !x.voided && !x.archived)) ||
-          (appliesTo==="room" && !draft.rooms?.some(x=>x.id===h.roomId && !x.voided && !x.archived)))
-        return {changed:false,value:{error:"適用先が見つかりません。範囲を選び直してください。"}};
-      // Older narration tickets lack a visit key. Only recover when the current
-      // Discord arrival predates the request, never after a later re-entry.
-      if (h.kind==="narration" && !h.visit) {
-        const actor = draft.explorers?.find(x=>x.id===h.explorerId && x.locationId===h.roomId && x.discordUserId===h.requesterDiscordId);
-        const room = draft.rooms?.find(x=>x.id===h.roomId);
-        const arrival = String(actor?.arrivalId || "").match(/^(\d{17,20})(?:-helper)?$/u);
-        if (room?.discordThreadId && arrival && Number(BigInt(arrival[1]) >> 22n)+1420070400000 <= Date.parse(h.createdAt))
-          h.visit = visitKey(actor,room);
-      }
-      h.status = "resolved"; h.ruling = ruling; h.operatorRationale = rationale; h.resolvedAt = now(); h.resolvedByDiscordId = i.user.id;
-      draft.aiRulings ||= [];
-      draft.aiRulings.unshift({ id: randomUUID(), sourceHandoffId: id, status: "approved", reusable: appliesTo !== "once",
-        appliesTo, condition, requiredItem, kind:h.kind, explorerId:h.explorerId, roomId:h.roomId,
-        caseSummary: h.caseSummary, uncertainPoint: h.uncertainPoint, ruling, rationale, createdAt: now(), createdByDiscordId: i.user.id });
-      writeAudit(draft, "運営判断を記録", "AI判断例", id, ruling + " / " + rationale, i.user.id);
-      return { changed: true, value: { id } };
-    });
-    if (result.value?.error) return i.editReply(result.value.error);
-    if (result.duplicate) return i.editReply("この判断は記録済みです。");
-    const resolved = result.state?.botHandoffs?.find(x => x.id === id);
-    if (!resolved) return i.editReply("判断の保存後に受付記録を確認できませんでした。");
-    const narration = resolved.kind === "narration";
-    const resolutionText = "運営からの回答（" + id + "）\n" + ruling +
-      (resolved.actionHash ? "\nまだ実行していません。続ける場合はこの場でBotに「再開 " + id + " 元の行動文」と送ってください。現在の状態で再判定します。" : "");
-    let delivered = false, resumed = false;
-    try {
-      const explorer = result.state.explorers?.find((x) => x.id === resolved?.explorerId && x.discordUserId === resolved.requesterDiscordId);
-      const room = result.state.rooms?.find((r) => r.id === resolved?.roomId);
-      const scope = resolved?.scope || (resolved?.roomThreadId ? "room" : "personal");
-      let destination;
-      if (scope === "dm") destination = await i.client.users.fetch(resolved.requesterDiscordId);
-      else if (scope === "personal" && explorer) destination = await characterChannel(i.guild, explorer, result.state, config);
-      else if (scope === "room" && resolved?.roomThreadId && room?.discordThreadId === resolved.roomThreadId) {
-        const thread = await i.guild.channels.fetch(resolved.roomThreadId);
-        if (thread?.type === ChannelType.PrivateThread) destination = thread;
-      }
-      if (narration && (!explorer || !room || !resolved.visit || resolved.visit !== visitKey(explorer,room) ||
-          explorer.locationId !== room.id || explorer.status !== "探索中" || explorer.voided || explorer.archived ||
-          room.voided || room.archived || scope === "room" || settingsOf(result.state).gameMode === "paused"))
-        return i.editReply("記録しました。元の入室状況を確認できないか停止中のため、再描写は見送りました。必要に応じて /look をご案内ください。");
-      if (destination) {
-        await destination.send({ content: resolutionText.slice(0, 1950), allowedMentions: { parse: [] } });
-        delivered = true;
-        if (explorer && room) await logTurn({ guild: i.guild, room, explorer, scope, id: i.id }, "運営", resolutionText);
-        if (narration) resumed = await describeRoom({ guild:i.guild, user:{id:resolved.requesterDiscordId}, roomId:room.id,
-          explorerId:explorer.id, id:i.id, stateClient, config, recall, scope, resumeId:id, expectedVisit:resolved.visit,
-          event:resolved.event || "", ...(scope==="dm" ? {deliver:payload=>destination.send(payload)} : {}) });
-      }
-    } catch (error) { await recordRuntimeError("Handoff delivery failed", error, { id }); }
-    if (narration && delivered) return i.editReply(resumed ? "判断を記録し、本人に回答と再描写を送りました。" :
-      "回答は送信済みです。条件・現在地の変化または生成エラーで再描写できませんでした。今回限りの判断は次の /look には適用されません。");
-    return i.editReply("判断と理由を記録しました。" + (delivered ? "依頼元にも回答を送りました。" : "依頼元に送信できませんでした。送信先を確認してください。"));
+  if (sub === "resolve") return resolveHandoff(i,stateClient,config,{id:target,ruling:value,rationale:reason,
+    appliesTo:i.options.getString("appliesTo") || "once", condition:i.options.getString("condition") || "",
+    requiredItem:i.options.getString("required_item") || ""},text=>i.editReply(text));
+}
+
+async function resolveHandoff(i,stateClient,config,{id,ruling,rationale,appliesTo,condition="",requiredItem="",threadId,closeOnly},respond) {
+  if (!id || (!closeOnly && (!ruling || !rationale || !["once","explorer","room","global"].includes(appliesTo)))) return respond("受付番号・判断・理由と適用範囲を確認してください。");
+  const result = await stateClient.transact(i.id, (draft) => {
+    const h = (draft.botHandoffs || []).find((x) => x.id === id && x.status === "open");
+    if (!h) return { changed: false, value: { error: "未対応の引き継ぎが見つかりません。" } };
+    if (!isOperator(i,draft,config.operatorRoleIds)) return {changed:false,value:{error:"運営ロール専用です。"}};
+    if (threadId && h.operatorThreadId!==threadId) return {changed:false,value:{error:"この受付のスレッドが変わりました。"}};
+    if (closeOnly) {
+      h.status="handled"; h.resolvedAt=now(); h.resolvedByDiscordId=i.user.id;
+      writeAudit(draft,"対応済みに変更","運営操作",id,"裁定の登録なし",i.user.id);
+      return {changed:true,value:{closed:true}};
+    }
+    if ((appliesTo==="explorer" && !draft.explorers?.some(x=>x.id===h.explorerId && !x.voided && !x.archived)) ||
+        (appliesTo==="room" && !draft.rooms?.some(x=>x.id===h.roomId && !x.voided && !x.archived)))
+      return {changed:false,value:{error:"適用先が見つかりません。範囲を選び直してください。"}};
+    // Older narration tickets lack a visit key. Only recover when the current
+    // Discord arrival predates the request, never after a later re-entry.
+    if (h.kind==="narration" && !h.visit) {
+      const actor = draft.explorers?.find(x=>x.id===h.explorerId && x.locationId===h.roomId && x.discordUserId===h.requesterDiscordId);
+      const room = draft.rooms?.find(x=>x.id===h.roomId);
+      const arrival = String(actor?.arrivalId || "").match(/^(\d{17,20})(?:-helper)?$/u);
+      if (room?.discordThreadId && arrival && Number(BigInt(arrival[1]) >> 22n)+1420070400000 <= Date.parse(h.createdAt))
+        h.visit = visitKey(actor,room);
+    }
+    h.status = "resolved"; h.ruling = ruling; h.operatorRationale = rationale; h.resolvedAt = now(); h.resolvedByDiscordId = i.user.id;
+    draft.aiRulings ||= [];
+    draft.aiRulings.unshift({ id: randomUUID(), sourceHandoffId: id, status: "approved", reusable: appliesTo !== "once",
+      appliesTo, condition, requiredItem, kind:h.kind, explorerId:h.explorerId, roomId:h.roomId,
+      caseSummary: h.caseSummary, uncertainPoint: h.uncertainPoint, ruling, rationale, createdAt: now(), createdByDiscordId: i.user.id });
+    writeAudit(draft, "運営判断を記録", "AI判断例", id, ruling + " / " + rationale, i.user.id);
+    return { changed: true, value: { id } };
+  });
+  if (result.value?.error) return respond(result.value.error);
+  if (result.duplicate) return respond("この判断は記録済みです。");
+  if (result.value?.closed) return respond("対応済みにしました。未対応一覧から外しました。");
+  const resolved = result.state?.botHandoffs?.find(x => x.id === id);
+  if (!resolved) return respond("判断の保存後に受付記録を確認できませんでした。");
+  const narration = resolved.kind === "narration";
+  const resolutionText = "運営からの回答（" + id + "）\n" + ruling +
+    (resolved.actionHash ? "\nまだ実行していません。続ける場合はこの場でBotに「再開 " + id + " 元の行動文」と送ってください。現在の状態で再判定します。" : "");
+  let delivered = false, resumed = false;
+  try {
+    const explorer = result.state.explorers?.find((x) => x.id === resolved?.explorerId && x.discordUserId === resolved.requesterDiscordId);
+    const room = result.state.rooms?.find((r) => r.id === resolved?.roomId);
+    const scope = resolved?.scope || (resolved?.roomThreadId ? "room" : "personal");
+    let destination;
+    if (scope === "dm") destination = await i.client.users.fetch(resolved.requesterDiscordId);
+    else if (scope === "personal" && explorer) destination = await characterChannel(i.guild, explorer, result.state, config);
+    else if (scope === "room" && resolved?.roomThreadId && room?.discordThreadId === resolved.roomThreadId) {
+      const thread = await i.guild.channels.fetch(resolved.roomThreadId);
+      if (thread?.type === ChannelType.PrivateThread) destination = thread;
+    }
+    if (narration && (!explorer || !room || !resolved.visit || resolved.visit !== visitKey(explorer,room) ||
+        explorer.locationId !== room.id || explorer.status !== "探索中" || explorer.voided || explorer.archived ||
+        room.voided || room.archived || scope === "room" || settingsOf(result.state).gameMode === "paused"))
+      return respond("記録しました。元の入室状況を確認できないか停止中のため、再描写は見送りました。必要に応じて /look をご案内ください。");
+    if (destination) {
+      await destination.send({ content: resolutionText.slice(0, 1950), allowedMentions: { parse: [] } });
+      delivered = true;
+      if (explorer && room) await logTurn({ guild: i.guild, room, explorer, scope, id: i.id }, "運営", resolutionText);
+      if (narration) resumed = await describeRoom({ guild:i.guild, user:{id:resolved.requesterDiscordId}, roomId:room.id,
+        explorerId:explorer.id, id:i.id, stateClient, config, recall, scope, resumeId:id, expectedVisit:resolved.visit,
+        event:resolved.event || "", ...(scope==="dm" ? {deliver:payload=>destination.send(payload)} : {}) });
+    }
+  } catch (error) { await recordRuntimeError("Handoff delivery failed", error, { id }); }
+  if (narration && delivered) return respond(resumed ? "判断を記録し、本人に回答と再描写を送りました。" :
+    "回答は送信済みです。条件・現在地の変化または生成エラーで再描写できませんでした。今回限りの判断は次の /look には適用されません。");
+  return respond("判断と理由を記録しました。" + (delivered ? "依頼元にも回答を送りました。" : "依頼元に送信できませんでした。送信先を確認してください。"));
+}
+
+export async function handleHandoffReply(message,stateClient,config) {
+  if (!message.guild || !message.channel?.isThread?.() || message.channel.type!==ChannelType.PublicThread || message.author.bot || message.webhookId ||
+      (config.guildId && message.guild.id!==config.guildId)) return false;
+  const state=await stateClient.read();
+  const h=state.botHandoffs?.find(x=>x.operatorThreadId===message.channel.id && x.operatorParentId===message.channel.parentId);
+  if (!h || (h.guildId && h.guildId!==message.guild.id)) return false;
+  const respond=content=>message.reply({content,allowedMentions:{parse:[],repliedUser:false}});
+  if (!isOperator(message,state,config.operatorRoleIds)) {
+    await respond("裁定できるのは運営ロールを持つ方です。"); return true;
   }
+  const decision=parseRuling(message.content);
+  if (!decision) {
+    if (message.reference || /^(今回|今後|適用|範囲|探索者固有|部屋固有|裁定|理由)/u.test(message.content.trim()))
+      await respond("裁定は次の形式で送ってください。裁定は700字、理由は1000字までです。\n"+rulingTemplate+"\n一覧から外すだけなら「対応済み」と送れます。");
+    return true;
+  }
+  await resolveHandoff({id:message.id,user:message.author,member:message.member,guild:message.guild,client:message.client},
+    stateClient,config,{...decision,id:h.id,threadId:message.channel.id},respond);
+  return true;
 }
 
 export async function handleComponent(i, stateClient, config) {
@@ -1342,11 +1361,6 @@ export async function handleComponent(i, stateClient, config) {
     const session = operatorSessions.get(operatorSessionKey(i)) || {};
     if (!session.aiTask) return i.reply({ content: "設定手順が見つかりません。/operatorを開き直してください。", ...ephemeral });
     return executeOperatorUi(i, "ai-provider", { task: session.aiTask, provider: i.values[0] }, stateClient, config);
-  }
-  if (i.isStringSelectMenu?.() && i.customId.startsWith("er:operator:resolve-scope:")) {
-    const session = operatorSessions.get(operatorSessionKey(i));
-    if (!session?.resolve || i.customId !== session.menuId) return i.reply({ content:"古い選択画面です。最新のメニューを使用してください。", ...ephemeral });
-    return executeOperatorUi(i, "resolve", { ...session.resolve, appliesTo:i.values[0] }, stateClient, config);
   }
   if (i.isChannelSelectMenu?.() && i.customId.startsWith("er:operator:channel:")) {
     const action = i.customId.slice("er:operator:channel:".length);
@@ -1405,22 +1419,6 @@ export async function handleModal(i, stateClient, config) {
     const values = {};
     if (["room-inspect", "room-link", "rebuild-room", "keeper-repair"].includes(action)) values.room_id = read("room_id");
     if (action === "keeper-repair") values.keeper_id = read("keeper_id");
-    if (action === "resolve") {
-      values.handoff_id = read("handoff_id"); values.ruling = read("ruling"); values.rationale = read("rationale");
-      values.condition = read("condition"); values.required_item = read("required_item");
-      const h = state.botHandoffs?.find(x=>x.id===values.handoff_id && x.status==="open");
-      if (!h) return i.reply({content:"未対応の受付番号が見つかりません。", ...ephemeral});
-      const actor = state.explorers?.find(x=>x.id===h.explorerId && !x.voided && !x.archived);
-      const room = state.rooms?.find(x=>x.id===h.roomId && !x.voided && !x.archived);
-      const choices = [{label:"今回限り", value:"once",description:"この受付だけに適用。以後の判断には使いません"}];
-      if (actor) choices.push({label:"探索者固有", value:"explorer",description:("この探索者のみ　"+actor.name).slice(0,90)});
-      if (room) choices.push({label:"部屋固有", value:"room",description:("この部屋の全員　"+(room.code||"")+" "+room.name).slice(0,90)});
-      choices.push({label:"共通判断基準", value:"global",description:"条件を満たす全探索者・全部屋で参照"});
-      const menuId="er:operator:resolve-scope:"+i.id;
-      operatorSessions.set(operatorSessionKey(i), { resolve:values, menuId });
-      return i.reply({ content:"受付 "+h.id+" の適用範囲を選ぶと保存し、判断を依頼元へ送ります。部屋・共通には個人の秘密を含めないでください。",
-        components:[operatorStringMenu(menuId,"適用範囲を選択",choices)],...ephemeral });
-    }
     if (!operatorActions.some(entry => entry.value === action)) {
       return i.reply({ content: "運営メニューを更新しました。/operator を開き直してください。", ...ephemeral });
     }

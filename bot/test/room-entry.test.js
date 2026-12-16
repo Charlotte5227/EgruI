@@ -1114,3 +1114,61 @@ test("pocket money requires a recorded injury and respects a tracked keeper bala
   assert.equal(givePocketMoney(state,keeper,actor,room),true);
   assert.equal(keeper.money,undefined);
 });
+
+test("existing open cases receive one thread, survive partial creation, and accept operator replies there", async t=>{
+  const {syncHandoffThreads}=await import("../src/handoff-threads.js");
+  const {handleHandoffReply}=await import("../src/commands.js");
+  const f=fixture(t);
+  await f.register("21");
+  const actor=f.state.explorers[0];
+  f.state.botHandoffs=["a","b","old"].map(id=>({id,status:id==="old"?"resolved":"open",scope:"personal",
+    kind:"player-question",explorerId:actor.id,roomId:actor.locationId,requesterDiscordId:"21",caseSummary:"段差の相談"}));
+  const starters=new Map(), threads=new Map(), notices=[];
+  let failure=true,seq=0;
+  const client=f.guild.client, parent={id:"ops",guildId:f.guild.id,type:ChannelType.GuildText,
+    messages:{fetch:async id=>starters.get(id)},
+    send:async payload=>{
+      assert.equal(payload.content.includes("段差"),false);
+      const id="s"+(++seq);
+      const msg={id,startThread:async()=>{
+        if(failure){failure=false;throw Error("temporary failure")}
+        const thread={id,parentId:parent.id,type:ChannelType.PublicThread,isThread:()=>true,
+          messages:{fetch:async()=>({first:()=>null})},send:async p=>{notices.push(p);return {id:"n"+id}}};
+        threads.set(id,thread);return thread;
+      }};
+      starters.set(id,msg);return msg;
+    }};
+  client.channels={fetch:async id=>id==="ops"?parent:threads.get(id)};
+  f.config.operatorChannelId="ops"; f.config.operatorRoleIds=["operator"];
+  await syncHandoffThreads(client,f.db,f.config,true);
+  await syncHandoffThreads(client,f.db,f.config,true);
+  await syncHandoffThreads(client,f.db,f.config,true);
+  assert.equal(starters.size,2);assert.equal(threads.size,2);assert.equal(notices.length,2);
+  assert.ok(notices.every(n=>n.content.includes("<@&operator>") && n.content.includes("段差の相談")));
+  const answer=async(id,content,roles=["operator"])=>{
+    let reply;
+    const ticket=f.state.botHandoffs.find(h=>h.id===id);
+    await handleHandoffReply({guild:f.guild,client,id:"msg"+(++seq),member:{roles},author:{id:"staff"},
+      channel:threads.get(ticket.operatorThreadId),content,reply:async payload=>{reply=payload.content}},f.db,f.config);
+    return reply;
+  };
+  assert.match(await answer("a","対応済み",[]),/運営ロール/);
+  assert.match(await answer("a","今回のみ\n裁定：通れる"),/形式/);
+  assert.equal(f.state.botHandoffs[0].status,"open");
+  const sent=f.personal.length;
+  assert.match(await answer("a","対応済み"),/未対応一覧/);
+  assert.equal(f.personal.length,sent);assert.equal(f.state.aiRulings?.length||0,0);
+  assert.match(await answer("a","今後の判断に使う\n裁定：通れる\n理由：段差が低い"),/未対応の引き継ぎ/);
+  assert.match(await answer("b","今後の判断に使う\n裁定：通れる\n理由：段差が低い"),/記録しました/);
+  assert.equal(f.state.aiRulings.length,1);assert.equal(f.state.aiRulings[0].appliesTo,"global");
+  assert.equal(f.state.aiRulings[0].sourceHandoffId,"b");
+  assert.equal(f.state.botHandoffs.filter(x=>x.status==="open").length,0);
+});
+
+test("thread rulings support one-off descriptions, scoped conditions and discussion",async()=>{
+  const {parseRuling}=await import("../src/handoff-threads.js");
+  assert.deepEqual(parseRuling("今回のみ\n触れた物は分かる\n指先の感触"),{appliesTo:"once",ruling:"触れた物は分かる",rationale:"指先の感触"});
+  assert.deepEqual(parseRuling("適用：探索者固有\n裁定：段差が分かる\n理由：杖の感触\n条件：前を探る\n必須携帯品：白杖"),
+    {appliesTo:"explorer",ruling:"段差が分かる",rationale:"杖の感触",condition:"前を探る",requiredItem:"白杖"});
+  for(const text of ["相談中","今回のみ\n理由：まだ不明","対応済みにしようか？"])assert.equal(parseRuling(text),null);
+});

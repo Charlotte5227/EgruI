@@ -23,7 +23,10 @@ function fixture(t, kind) {
   const ops = [], dm = [], room = [], prompts = [], replies = [], guild = { id: "10" };
   const thread = id => ({ type: ChannelType.PrivateThread, guild, id, members: { fetch: async uid => ({ uid }) } });
   const client = { user: { id: "99" }, channels: { fetch: async id => id === "ops" ?
-    { id, isTextBased: () => true, send: async p => ops.push(p) } : thread(id) } };
+    { id, guildId:guild.id,type:ChannelType.GuildText, send:async()=>({id:"starter",startThread:async()=>({
+      id:"starter",parentId:"ops",messages:{fetch:async()=>({first:()=>null})},
+      send:async p=>{ops.push(p);return {id:"notice"}}
+    })}) } : id==="starter" ? null : thread(id) } };
   const user = id => ({ id, send: async p => dm.push(p) });
   const db = { read: async () => structuredClone(state), transact: async (id, fn) => {
     const draft = structuredClone(state), result = await fn(draft);
