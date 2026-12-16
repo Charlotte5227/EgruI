@@ -38,6 +38,7 @@ function itemPrompt(state) {
 }
 
 // The preview and the accepted event use the same validated values.
+const chanceNames = {cheapChance:"最安の出現率", normalChance:"普通の出現率", highChance:"最高の出現率"};
 const numbers = {
   fixedDepth: "固定深度", minDepth: "最低深度", maxDepth: "最高深度",
   minPrice: "扉の最低額（万円）", maxPrice: "扉の最高額（万円）",
@@ -59,7 +60,7 @@ const options = {
 function eventPrompt(state) {
   return [
     "運営の要望に沿ったダンジョンのイベント候補を1件作成。基本は任意発生。出来事、起こりうる影響と雰囲気を短く描く。扉価格は目安。既存案との重複を避ける。",
-    "eventRulesには運営が明示した設定だけを入れる。指定がなければ {}。数値は整数。文字列の一覧は読点区切り。固定ならtrigger=fixedとfixedDepthを指定。",
+    "eventRulesには運営が明示した設定だけを入れる。指定がなければ {}。扉の価格帯ごとの出現率はcheapChance（最安）、normalChance（普通・中央）、highChance（最高）に0〜100の数値で指定。小数可。全価格帯を指定する要望なら3欄すべてに入れる。省略した価格帯は従来のAI判断。固定と出現率は併用不可。その他の数値は整数。文字列の一覧は読点区切り。固定ならtrigger=fixedとfixedDepthを指定。",
     "報酬指定時はreward=items、rewardNamesに採用済みの品名を配列で最大4種類。未採用品は要確認。部位を指定する時はbodyMode=set。ワープの制約はwarp=existingかnewと併用。",
     JSON.stringify({ 数値: numbers, 一覧: lists, 選択肢: options }),
     "報酬に使える品名 " + JSON.stringify(catalogItems(state).map(item => item.name)),
@@ -74,7 +75,9 @@ function readRules(input, state) {
   if (!input || typeof input !== "object" || Array.isArray(input)) invalid();
   for (const [key, value] of Object.entries(input)) {
     if (value == null || value === "") continue;
-    if (Object.hasOwn(numbers, key)) {
+    if (Object.hasOwn(chanceNames, key)) {
+      if (!Number.isFinite(value) || value < 0 || value > 100) invalid();
+    } else if (Object.hasOwn(numbers, key)) {
       const max = /depth|distance|warp/i.test(key) ? 10000 : 100000000;
       if (!Number.isSafeInteger(value) || Math.abs(value) > max || (key !== "moneyDelta" && value < 0)) invalid();
     } else if (Object.hasOwn(lists, key)) {
@@ -88,6 +91,7 @@ function readRules(input, state) {
   }
   if (rules.fixedDepth != null) rules.trigger = "fixed";
   rules.trigger ||= "optional";
+  if (rules.trigger === "fixed" && Object.keys(chanceNames).some(k=>rules[k]!=null)) invalid();
   if (rules.trigger === "fixed" && (!rules.fixedDepth || rules.minDepth != null || rules.maxDepth != null)) invalid();
   for (const [lo, hi] of [["minDepth","maxDepth"],["minPrice","maxPrice"],["minMoney","maxMoney"],["warpMin","warpMax"]]) {
     if (rules[lo] > rules[hi]) invalid();
@@ -115,7 +119,8 @@ function ruleSummary(rules, state) {
     if (key === "rewardIds") {
       const products = catalogItems(state);
       fields.push("報酬　" + value.map(id => products.find(item => item.id === id)?.name || "要確認").join("、"));
-    } else if (options[key]) fields.push(options[key][value]);
+    } else if (Object.hasOwn(chanceNames,key)) fields.push(chanceNames[key]+" "+value+"%");
+    else if (options[key]) fields.push(options[key][value]);
     else fields.push((numbers[key] || lists[key]) + " " + value);
   }
   return fields.join(" ／ ");

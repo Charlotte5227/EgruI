@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { activeRow,catalogItems,itemKey } from "./catalog.js";
 
 const depth=r=>r.isInitial?0:Number(r.depth);
@@ -24,20 +25,40 @@ function matches(state,actor,at,price,event){
 }
 
 // Eligibility uses the prospective floor before any warp, and the balance before paying.
-export function eventsForDoor(state,actor,source,price){
+export const rateKeyForDoor = price => price <= 200 ? "cheapChance" : price <= 1000 ? "normalChance" : "highChance";
+
+// Two independent draws per event. A retry or a DB conflict uses the same door's draw.
+function doorRoll(roomId, doorNumber, eventId, purpose) {
+  const seed = JSON.stringify([roomId,doorNumber,eventId,purpose]);
+  return createHash("sha256").update(seed).digest().readUInt32BE() / 2**32;
+}
+
+export function eventsForDoor(state,actor,source,price,doorNumber=1){
   const at=depth(source)+1;
   const candidates=(state.events||[]).filter(e=>matches(state,actor,at,price,e));
   const fixed=candidates.filter(e=>e.eventRules?.trigger==="fixed");
   if(fixed.length>1)throw Error("同じ深度で固定イベントの条件が重複しています。");
-  const choices=fixed.length?fixed:candidates;
+  const key = rateKeyForDoor(price);
+  const unconfigured = [];
+  let winner, best = Infinity;
+  if (!fixed.length) for (const event of candidates) {
+    const rate = event.eventRules?.[key];
+    if (rate == null || rate === "") { unconfigured.push(event); continue; }
+    if (!Number.isFinite(rate) || rate < 0 || rate > 100) throw Error("イベント「"+event.title+"」の出現率を確認してください。");
+    if (doorRoll(source.id,doorNumber,event.id,"chance") >= rate / 100) continue;
+    const priority = doorRoll(source.id,doorNumber,event.id,"tie");
+    if (priority < best || (priority === best && event.id < winner.id)) { best = priority; winner = event; }
+  }
+  const required = fixed[0] || winner;
+  const choices = required ? [required] : unconfigured;
   const items=new Map(catalogItems(state).map(i=>[i.id,i]));
   const catalog=choices.map(e=>{
     const r=e.eventRules||{};
     return {id:e.id,title:e.title,description:e.description||"",priceGuidance:e.priceGuidance||"価格の目安なし",
-      fixed:!!fixed.length, reward:r.reward==="items"?(r.rewardIds||[]).map(id=>items.get(id)?.name||"設定要確認"):r.reward||"ai",
+      fixed:!!fixed.length, drawn:e===winner, reward:r.reward==="items"?(r.rewardIds||[]).map(id=>items.get(id)?.name||"設定要確認"):r.reward||"ai",
       money:r.moneyDelta,body:r.bodyMode,lose:r.lose,restore:r.restore,warp:r.warp||"ai",death:r.death||"ai"};
   });
-  return {choices,fixed:fixed[0],catalog,at};
+  return {choices,fixed:fixed[0],required,catalog,at};
 }
 
 function warpTarget(state,source,at,r,suggested){
@@ -87,7 +108,7 @@ export function resolveEvent(state,source,event,proposed,ordinary){
 }
 
 export const eventInstructions=[
-  "イベント候補にfixed:trueがあれば必ずその1件を選ぶ。その他は任意。候補外のイベントは不可。",
+  "イベント候補にfixed:trueまたはdrawn:trueがあれば必ずその1件を選ぶ。その他は任意。候補外のイベントは不可。",
   "rewardが品名配列ならBotがその品だけを置く。noneなら報酬なし。aiなら通常品一覧から説明に沿って選ぶ。限定報酬をstockやobjectsに含めない。",
   "指定のmoney・身体変化・死亡・ワープはBotが処理する。warpがexistingならBotが既存の部屋に転送する。移動先を創作しない。指定のない結果だけを説明に沿って判断する。",
 ].join("\n");

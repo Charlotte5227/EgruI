@@ -117,3 +117,35 @@ test("old pending proposals survive channel changes and can only be reviewed on 
   assert.equal(f.state.itemProposals[0].status, "rejected");
   assert.equal(f.state.itemProposals[0].reviewReason, "似た品がある");
 });
+
+test("proposal previews and approvals preserve zero, fractional and omitted door rates", async t=>{
+  const f=fixture(t);
+  await f.configure("event",events);
+  f.answers.push({title:"雨",description:"天井から雨が降る",eventRules:{cheapChance:0,highChance:12.5}});
+  const post=await f.send(events,"<@99> 最安0%、最高12.5%で雨");
+  assert.match(post.content,/最安の出現率 0%/);
+  assert.match(post.content,/最高の出現率 12.5%/);
+  await f.send(events,"採用：天井の変化",post);
+  assert.deepEqual(f.state.events[0].eventRules,{cheapChance:0,highChance:12.5,trigger:"optional"});
+});
+
+test("individual door rates, fixed priority and stable selection during revalidation", async()=>{
+  const {eventsForDoor}=await import("../src/event-rules.js");
+  const event=(id,rules)=>({id,title:id,isEventTemplate:true,eventRules:rules});
+  const state={events:[event("rain",{cheapChance:0,highChance:100}),event("old",{})]};
+  const run=(amount,door=1)=>eventsForDoor(state,{id:"p",money:5000},{id:"room",depth:4},amount,door);
+  assert.deepEqual(run(200).choices.map(e=>e.id),["old"]);
+  assert.deepEqual(run(500).choices.map(e=>e.id),["rain","old"]);
+  assert.equal(run(2000).required.id,"rain");
+  state.events.push(event("hail",{highChance:100}));
+  const winner=run(2000).required.id;
+  state.events.reverse();
+  assert.equal(run(2000).required.id,winner);
+  assert.equal(run(2000).choices.length,1);
+  state.events.push(event("fixed",{trigger:"fixed",fixedDepth:5}));
+  assert.equal(run(2000).required.id,"fixed");
+  state.events=[event("rain",{normalChance:25})];
+  let hits=0;
+  for(let n=0;n<4000;n++)if(run(700,n).required)hits++;
+  assert.ok(hits>860 && hits<1140);
+});
