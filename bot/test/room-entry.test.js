@@ -602,13 +602,21 @@ test("AI cannot stock restricted items or grant optional rewards on an uneventfu
     return result;
   });
   f.respond=data=>data.actor?{action:"open",allowed:true,door:1}:data.generate?
-    {name:"廊下",description:"石造り",stock:[{name:"鉛筆"}],event_id:"",event_effects:{money_delta:99,item_rewards:["鉛筆"]}}:narrate(data);
+    {name:"劇場の回廊",description:"幕間には壁の灯りが落ちる",keeper_name:"シキ",keeper_role:"古い制服を着た劇場の案内係",
+      stock:[{name:"鉛筆"}],event_id:"",event_effects:{money_delta:99,item_rewards:["鉛筆"]}}:narrate(data);
   await f.act("21","entry","1番の扉を開ける");
   assert.equal(f.state.explorers[0].money,9);
   assert.equal(f.state.rooms.length,2);
   assert.equal(f.state.rooms[0].depth,1);
   assert.equal(f.state.items.filter(x=>x.name==="鉛筆").length,1);
   assert.ok(f.state.items.some(x=>x.roomId===f.state.rooms[0].id&&x.location==="shop"));
+  const keeper=f.state.keepers.find(x=>x.roomId===f.state.rooms[0].id);
+  assert.equal(keeper.role,"古い制服を着た劇場の案内係");
+  assert.equal(f.prompts.at(-1).room.keeper.role,keeper.role);
+  f.respond=()=>({action:"chat",allowed:true,reply:"いらっしゃい。"});
+  await f.act("21","next","店員に挨拶する");
+  assert.equal(f.prompts.at(-1).keeperProfile.role,keeper.role);
+  assert.equal(f.prompts.at(-1).keeperProfile.persona,keeper.persona);
 });
 
 test("no warp target with operator policy does not charge, consume an event or create a room",async t=>{
