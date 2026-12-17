@@ -1,7 +1,7 @@
 import { limitedKeys,isLimited,physical,forSale } from "./catalog.js";
 import { rememberCarry } from "./carrying.js";
 import { stationary, placementNote } from "./savings.js";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { trackLook } from "./appearance.js";
 import { askAI } from "./ai.js";
 import { active, body, settings } from "./perception.js";
@@ -117,6 +117,16 @@ const priced = (item) => item.price !== "" && item.price != null && Number.isFin
 const fixedPrice = (state, item) => (state.items || []).find((x) => active(x) && keyOf(x) === keyOf(item) && priced(x));
 const sameName = (a, b) => String(a).normalize("NFKC").trim() === String(b).normalize("NFKC").trim();
 
+export function initialItemPrice(item) {
+  const bounds = rankPriceBounds(item.rank);
+  if (!bounds) return undefined;
+  const [low, high] = bounds;
+  // Use one provisional roll per catalog entry. Repeating a quote or
+  // asking another store cannot re-roll the first negotiating price.
+  const roll = createHash("sha256").update("initial-item-price:" + keyOf(item)).digest().readUInt32BE(0);
+  return low + Math.floor(roll / 2**32 * (high-low+1));
+}
+
 export function cancelTrade(ctx) {
   shopActivity(ctx,false);
   pending.delete(quoteKey(ctx));
@@ -221,15 +231,8 @@ function transferable(item,actor){
 async function quoteItem(ctx,keeper,item,pricePlan,selling){
   const {state}=ctx;
   const fixed = fixedPrice(state, item);
-  let price = Number(fixed?.price);
-  if (!fixed) {
-    const bounds = rankPriceBounds(item.rank);
-    if (!bounds) return ctx.handoff("「" + item.name + "」の価格帯が未定義です。");
-    const prompt = "この店員として、商品の初回販売価格を提示します。ランク価格の範囲内から具体的な万円価格をひとつ決めてください。レアリティ基準: リター=使い道不明で身体代替不可、ジャンク=使えるが普通より劣る、コモン=有用な補助で完全代替不可、レア=ありがたく機能をほぼ代用、エピック=最高級で部位機能の代用に加え強化。商品効果を見て範囲内の妥当な価格を選び、未確定であることを理由に運営へ回さないでください。価格を値下げする交渉は別の行動です。JSONのみ: {\"price\": number, \"reply\": \"店員の提示\", \"rationale\": \"短い根拠\"}\n商品: " + JSON.stringify({ name: item.name, rank: item.rank, effect: item.effect, min: bounds[0], max: bounds[1] });
-    const parsed = await decide(ctx, prompt);
-    price = parsed.price;
-    if (!Number.isSafeInteger(price) || price < bounds[0] || price > bounds[1]) throw new Error("店員の提示が価格帯外です。");
-  }
+  const price = fixed ? Number(fixed.price) : initialItemPrice(item);
+  if (price === undefined) return ctx.handoff("「" + item.name + "」の価格帯が未定義です。");
   if (!Number.isSafeInteger(price) || price < 0) return ctx.handoff("商品価格を確認してください。");
   if(selling)return present(ctx,{kind:"sell",itemId:item.id,name:item.name,price,keeperId:keeper.id},
     greeting(pricePlan.shopLine)+"「"+item.name+"」1点の買取額は"+price+"万円です。売却するとこの店の店頭に並びます。");

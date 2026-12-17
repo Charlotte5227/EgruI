@@ -2,7 +2,9 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { nextDoorPrice } from "../src/door-prices.js";
 import { handleCommand, handleModal } from "../src/commands.js";
-import { keeperPrompt, personality } from "../src/story.js";
+import { initKeeper, keeperPrompt, personality, roomTheme } from "../src/story.js";
+import { initialItemPrice } from "../src/shop.js";
+import { selectRulings } from "../src/rulings.js";
 
 test("door bands exclude gaps and change exactly at 25 and 75", () => {
   for (const depth of [0, 1, 24, 25, 26, 74, 75, 76, 100, 10000]) {
@@ -41,7 +43,8 @@ test("each help topic opens from the slash command and returns one private answe
     assert.ok(answer.content.startsWith("**"+option.label+"**"));
     answers.add(answer.content);
   }
-  assert.equal(answers.size,7);
+  assert.equal(answers.size,8);
+  assert.match([...answers].find(answer=>answer.includes("持ち物を運ぶ")),/9点まで/);
 });
 
 test("shopkeepers have varied generation prompts and keep authored personalities", () => {
@@ -49,4 +52,38 @@ test("shopkeepers have varied generation prompts and keep authored personalities
   assert.ok(new Set(prompts).size > 20);
   assert.equal(prompts[0],keeperPrompt("room-0"));
   assert.equal(personality({id:"old",persona:"夢見がちな店主"}),"夢見がちな店主");
+  const keeper = {id:"old",persona:"夢見がちな店主"};
+  initKeeper(keeper,"規律に厳しい監督");
+  assert.equal(keeper.persona,"夢見がちな店主");
+});
+
+test("a door gets a stable room theme independent of the room it came from", () => {
+  const samples = Array.from({length:100},(_,i)=>roomTheme({id:"room-"+i},1)[0]);
+  for (const key of ["暮らし","余白","夢","現実のずれ","工業"]) assert.ok(samples.includes(key),key);
+  assert.ok(samples.filter(key=>key==="工業").length<20);
+  assert.equal(roomTheme({id:"room-0"},1)[0],samples[0]);
+  assert.notEqual(roomTheme({id:"room-0",generationTheme:samples[0]},1)[0],samples[0]);
+});
+
+test("indicative prices stay in the rank range and agree between stores before settlement", () => {
+  for (const [rank,min,max] of [["リター",0,5],["ジャンク",3,50],["コモン",50,500],["レア",500,1000],["エピック",1000,100000]]) {
+    const prices = new Set();
+    for (let n=0;n<25;n++) {
+      const item = {id:"shop1-"+n,name:"商品"+n,rank};
+      const amount = initialItemPrice(item);
+      assert.ok(amount>=min&&amount<=max);
+      assert.equal(initialItemPrice({...item,id:"shop2-"+n}),amount);
+      prices.add(amount);
+    }
+    assert.ok(prices.size>1);
+  }
+  assert.equal(initialItemPrice({name:"特殊品",rank:"リリック"}),undefined);
+});
+
+test("a one-off forced passage is omitted from later rulings and available during its own resumption", () => {
+  const exception={status:"approved",appliesTo:"global",sourceHandoffId:"case",ruling:"水圧で一番高い扉に流す。"};
+  const regular={status:"approved",appliesTo:"global",ruling:"迷惑な客を店員が口頭で注意する。"};
+  const ctx={state:{aiRulings:[exception,regular]},query:"店員 迷惑な客"};
+  assert.deepEqual(selectRulings(ctx),[regular]);
+  assert.deepEqual(selectRulings({...ctx,resumeId:"case"}),[exception,regular]);
 });

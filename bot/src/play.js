@@ -1,5 +1,5 @@
 import { ChannelType } from "discord.js";
-import { actionHash, selectRulings, visitKey } from "./rulings.js";
+import { actionHash, forcedKeeperPassage, selectRulings, visitKey } from "./rulings.js";
 import { askAI, buildKnowledgeContext, rulebookStatus } from "./ai.js";
 import { applyEventDeath, createAiHandoff, findRoomForThread, introduce, moveByText } from "./commands.js";
 import { moveExplorerChannelToGraveyard } from "./discord-world.js";
@@ -14,13 +14,36 @@ import { broadcast, localKeeper, givePocketMoney, portrait, scene, storyRules, k
 import { social, support } from "./cooperation.js";
 import { currentLook, reviewOnce } from "./appearance.js";
 import { effectInstructions, prepareEffects, verified, noteIntent } from "./effects.js";
-import { acceptedMethod, carryDecision, carryFacts, carryRules, loadView, rememberCarry } from "./carrying.js";
-import { placementBlock } from "./savings.js";
+import { acceptedMethod, carryDecision, carryFacts, carryRules, loadView, rememberCarry, standardLoad } from "./carrying.js";
+import { placementBlock, stationary } from "./savings.js";
 
 const mutedMentions = { parse: [], repliedUser: false };
 const clean = (v) => String(v || "").normalize("NFKC").trim();
 const confirmation = (text) => /^(購入|売却)を確定(?: [a-f0-9]{8})?[。！!]?$/u.test(text);
 const actions = new Set(["open", "return", "buy", "sell", "bargain", "confirm", "cancel", "take", "look", "self", "chat", "death", "handoff"]);
+
+function explicitIntent(text) {
+  const request = text.replace(/[。！!]+$/u, "").trim();
+  const move = request.replace(/^(?:(?:荷物|持ち物|小物)(?:は|を)?\s*)?(?:全部\s*)?ポケット(?:の中)?に\s*(?:全部\s*)?(?:入れて|しまって|収めて)[、,\s]*/u,"");
+  const door = move.match(/^(?:第)?([1-3一二三])番(?:の扉)?(?:を|から|に|へ)?(?:開く|開ける|開けます|通る|くぐる|進む|進みます|入る)$/u);
+  if (door) return {action:"open",door:({一:1,二:2,三:3})[door[1]]||Number(door[1])};
+  if (/^(?:帰還(?:する|します)?|入[り]?口に戻る)$/u.test(move)) return {action:"return"};
+  const purchase=request.match(/^(?:店員に\s*)?[「『]?(.+?)[」』]?(?:を(?:買う|買います|買いたい|購入する|購入したい)|の(?:値段|価格)(?:を(?:聞く|尋ねる|教えてもらう)|を?教えて)|はいくら)(?:ですか)?[?？]?$/u);
+  if(purchase)return {action:"buy",target:purchase[1]};
+  const pickup=request.match(/^[「『]?(.+?)[」』]?を(?:拾う|拾います|拾いたい|回収する)$/u);
+  return pickup ? {action:"take",target:pickup[1]} : null;
+}
+
+function offeredGoods(view, plan) {
+  const list=plan.action==="buy" ? view.keeper?.goods : plan.action==="take" ? view.floor : [];
+  return (list || []).filter(item=>clean(item.name)===clean(plan.target));
+}
+
+function fitsInventory(info,view,plan) {
+  if (["open","return"].includes(plan.action)) return standardLoad(info);
+  const goods = offeredGoods(view,plan);
+  return goods.length>0 && goods.every(item=>standardLoad(info,{...item,awaitingPlacement:stationary(item)}));
+}
 
 // A narrow safety net for explicit inspections. Other phrasings use the dialogue-aware AI intent.
 const inspectSelf = /^(?:(?:自分自身|自分|自身|私|僕|俺|わたし)(?:の)?)?(?:身体|体|からだ|身なり|見た目|外見|全身|体調|欠損(?:部位)?)(?:の状態|の様子)?(?:を|が|は)?(?:確認(?:する|します|したい)?|見る|調べる|確かめる|チェック(?:する)?|どうなって(?:る|いる))[。！!？?]*$/u;
@@ -72,7 +95,7 @@ async function moveWithHelp(ctx, plan) {
   const loads = people.map(x=>loadView(body(state,x),x));
   const stop = placementBlock(state,explorer) || (people.length>1 && placementBlock(state,helper,true));
   if (stop) return ctx.reply(stop);
-  if (loads.some(view=>view.totalItems)) {
+  if (loads.some(view=>!view.standardInventory)) {
     const raw = await askAI({config, task:"progress", role:"progress", operatorSettings:settings(state), judgment:{...ctx,query:"協力 移動 運搬 荷物"},
       timeoutMs:config.aiTimeoutMs, input:carryFacts+"\nこの協力で全員と荷物が一緒に扉を通れるか。先頭は移動する本人、二人目がいれば協力者。肩代わりは支払いだけ。手段が要る場合はask、裁定が必要ならreview。JSONのみ {\"carry\":\"ok|ask|review\"}\n"+
         JSON.stringify({support:support.kind, bodies:loads})});
@@ -130,10 +153,12 @@ async function interpret(ctx) {
   if (!rulebookStatus().loaded) throw new Error("ルールブックを読み込めていません。");
   const greeting = /^(?:こんにちは|こんばんは|おはよう|やあ|どうも|ありがとう)[。！!〜～\s]*$/u.test(text);
   const role = greeting || /店員|店主|店番|売り子|お店の人|売買|買|購入|売|買取|交渉|値段|商品|いくら|値引|安く/u.test(text) || quote || (pending && pending.action!=="carry") ? "keeper" : "progress";
+  const explicit = explicitIntent(text);
+  const view = roomView(state,room);
   const context = {
     actor: { body: loadView(condition,explorer), appearance:currentLook(explorer,state.items), money: explorer.money },
     keeperProfile: role==="keeper" ? portrait(localKeeper(state,room),explorer) : undefined, support: helper,
-    room: /手探り|触|案内|誘導|教わ|辿|店員|買|売|交渉|音声|手引|杖/u.test(text) ? roomView(state, room) : perceivedView(roomView(state, room), condition),
+    room: /手探り|触|案内|誘導|教わ|辿|店員|買|売|交渉|音声|手引|杖/u.test(text) ? view : perceivedView(view, condition),
     saleOptions: salesFor(explorer).map((o) => ({ part: o.label, price: o.price })),
     offer: quote && { kind: quote.kind, name: quote.name, price: quote.price },
     ...scene(state,room,explorer),
@@ -152,7 +177,7 @@ async function interpret(ctx) {
     "現在のrequestだけを裁定する。履歴、引用、仮定、質問、否定、他人の発言は行動の承認ではない。明示のない移動・取得・死亡・確定は禁止。ひとつの目的の連続動作はまとめる。別目的の複数行動や対象が曖昧ならchatで具体的に聞き返す。プレイヤーの入力自体は発声とは限らない。",
     "action は open(扉の通過、doorは番号の整数)、return(入口帰還)、buy(価格提示)、sell(身体または携帯品の買取見積。拾った品を店員に売る時も対象の実名をtargetに指定)、bargain(値引き、priceは万円の整数)、take(床の品)、self(本人の身体・外見確認)、look(部屋全体の見渡し)、chat(会話・行動できない理由)、death(現在の行動による明白な死亡)、handoff(運営裁定)。",
     "確認の対象を文脈から選ぶ。自分の残った部位や欠損、身なりの確認ならself、focusはbodyかappearance。本人の身体確認に発話は不要。特定の人・物・痕跡を調べるなら知覚できる対象だけをchatで説明し、部屋全体の再描写はしない。曖昧なら対象を聞く。",
-    "targetは実在の商品名・部位名・拾う品の名前を正確に転記。単なる商品の照会はchat。買値の見積依頼はbuy。購入・売却の最終確定はBotが別途行う。売却を希望しただけでは死亡させない。金庫の暗証番号や中身は推測しない。",
+    "targetは実在の商品名・部位名・拾う品の名前を正確に転記。値段を聞く、買値を見積もる、購入希望はbuy。価格欄が空でも有効な依頼であり、Botが価格帯内から初回提示額を計算する。価格未確定や初回提示だけを理由に運営に確認しない。商品一覧の照会はchat。購入・売却の最終確定はBotが別途行う。金庫の暗証番号や中身は推測しない。",
     "身体状態と手段に照らして実行できる場合だけallowed=true。目がなく番号を言っただけでは扉を特定できない。aidには使う携帯品名、methodには今回の手段または継続中の手段を書く。summaryには成立した手段と未解決の質問だけを短く要約。取引成立や行動完了を推測しない。",
     "replyは知覚できる反応のみ。店員には店員として返答。取引、移動、itemChange以外の所持品の変更を確定したと書かない。対応外の状態変更や判断に迷えばneeds_operator=true。運営用記録を出さない。",
     '該当する場合は上記の任意キーも同じJSONに追加する。痕跡が残る時はperformed:trueとtraceを必ず含める。購入・売却のときは通常の口調で短い挨拶をshopLineに入れてもよい。金額や取引条件、特別対応は入れない。JSONのみ {"carry":"ok","carryMethod":"","action":"chat","allowed":true,"door":null,"target":"","price":null,"method":"","aid":"","reply":"","summary":"","needs_operator":false,"uncertainty":"","death_reason":""}',
@@ -161,6 +186,22 @@ async function interpret(ctx) {
   ];
   const raw = await askAI({ judgment:{...ctx, kind:role, query:role==="keeper"?"店員 売買 交渉":"行動 進行"}, config, task: role, role, operatorSettings: settings(state), timeoutMs: config.aiTimeoutMs, input: instructions.join("\n") });
   const plan = JSON.parse(raw.slice(raw.indexOf("{"), raw.lastIndexOf("}") + 1));
+  if (!ctx.resumeId && role==="keeper" && !["open","return"].includes(explicit?.action) &&
+      forcedKeeperPassage([plan.reply,plan.uncertainty,plan.summary,plan.death_reason].join(" "))) {
+    return {action:"chat",allowed:true,reply:"店員は会話を切り上げ、あなたから一歩離れた。"};
+  }
+  const carryQuestion = ["ask","review"].includes(plan.carry) ||
+    /荷物|運搬|持ち運|収納/u.test(String(plan.uncertainty || "")) && plan.needs_operator===true;
+  const safeRecovery = explicit && !condition.blind && !condition.bodyNotes && !condition.missingParts.length;
+  const priceOnly = explicit?.action==="buy" && plan.needs_operator===true && !carryQuestion &&
+    /価格|値段/u.test(String(plan.uncertainty || "")) && offeredGoods(view,explicit).length>0;
+  if (safeRecovery && !ctx.resumeId && (priceOnly || carryQuestion && fitsInventory(condition,view,explicit) &&
+      (!plan.allowed || plan.needs_operator || plan.action!==explicit.action))) {
+    return {...explicit,allowed:true,carry:"ok"};
+  }
+  plan.inventoryFits = fitsInventory(condition,view,plan);
+  if (plan.inventoryFits && plan.allowed && ["open","return","buy","take"].includes(plan.action) &&
+      carryQuestion && !plan.needs_operator) plan.carry = "ok";
   // The model may suggest a gesture, but the ledger decides whether it happens.
   plan.pocketMoney = plan.pocketMoney === true && role === "keeper" &&
     plan.action === "chat" && plan.allowed === true && context.keeperProfile?.canGivePocketMoney === true;

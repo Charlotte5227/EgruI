@@ -99,6 +99,9 @@ test("existing entrance: two explorers get separate guides and share one shop an
   assert.deepEqual(f.panel.components, []);
   assert.equal(f.guides().length, 2);
   assert.equal(f.personal.filter(r=>r.payload.content?.includes("入ってきた")).length,1);
+  const notice=f.personal.find(r=>r.payload.content?.includes("扉の価格が変わった"));
+  assert.equal(notice.id,f.state.explorers.find(x=>x.discordUserId==="21").privateChannelId);
+  f.state.rooms[0].doors.forEach((d,n)=>assert.ok(notice.payload.content.includes((n+1)+"番 "+d.price.toLocaleString("ja-JP")+"万円")));
   assert.deepEqual(f.prompts[1].room.others,["名を知らない探索者"]);
   assert.equal(f.prompts.length, 2);
   assert.equal(f.prompts[1].room.keeper.goods.length, 3);
@@ -817,6 +820,53 @@ test("no fixed item cap, pickup and shop pause when asked, operator review on un
   assert.equal(f.state.botHandoffs.length,1);
   assert.match(f.state.botHandoffs[0].uncertainPoint,/運搬道具/);
   assert.equal(f.state.explorers[0].money,10);
+});
+
+test("the ninth small item fits without a carrying explanation and the tenth can still be questioned",async t=>{
+  const f=fixture(t);
+  await f.register("21");
+  const who=f.state.explorers[0].id;
+  for(let n=0;n<8;n++)f.state.items.push({id:"pen-"+n,name:"鉛筆",location:"explorer",ownerId:who});
+  f.state.items.push({id:"wear",name:"外套",location:"explorer",ownerId:who,wornBy:who},
+    {id:"paper",name:"紙",roomId:"start",location:"room"},{id:"key",name:"鍵",roomId:"start",location:"room"});
+  f.respond=()=>({action:"handoff",allowed:false,needs_operator:true,carry:"review",uncertainty:"荷物の運び方"});
+  await f.act("21","entry","紙を拾う");
+  assert.equal(f.state.items.find(x=>x.id==="paper").ownerId,who);
+  assert.equal(f.state.botHandoffs,undefined);
+  f.respond=()=>({action:"take",allowed:true,target:"鍵",carry:"ask"});
+  await f.act("21","entry","鍵を拾う");
+  assert.equal(f.state.items.find(x=>x.id==="key").location,"room");
+  assert.match(f.rooms.at(-1),/どうやって運び/);
+});
+
+test("an unpriced item can be quoted and settled even if the intent model asks for a price",async t=>{
+  const {f,ask,name}=await shopVisit(t);
+  f.state.items[0].price="";
+  f.state.explorers[0].money=1000;
+  f.respond=()=>({action:"handoff",allowed:false,needs_operator:true,uncertainty:"商品の価格が未確定です。"});
+  await ask(name+"の値段を聞く");
+  const first=f.rooms.at(-1);
+  assert.match(first,/万円.*希望額/s);
+  assert.equal(f.state.botHandoffs,undefined);
+  assert.equal(f.state.items[0].price,"");
+  await ask(name+"の値段を聞く");
+  assert.equal(f.rooms.at(-1),first);
+  await ask("購入を確定");
+  const owned=f.state.items.find(item=>item.location==="explorer"&&item.name===name);
+  assert.ok(owned);
+  assert.equal(f.state.items.find(item=>item.location==="shop"&&item.name===name).price,owned.price);
+});
+
+test("a keeper cannot replay the special expulsion in a routine disagreement",async t=>{
+  const f=fixture(t);
+  await f.register("21");
+  const explorer=f.state.explorers[0];
+  f.respond=()=>({action:"handoff",needs_operator:true,uncertainty:"店員が水圧で最高額の扉に流す処理を運営に依頼する。"});
+  await f.act("21","entry","店員に悪態をつく");
+  assert.match(f.rooms.at(-1),/会話を切り上げ/);
+  assert.equal(f.state.explorers[0].locationId,explorer.locationId);
+  assert.equal(f.state.explorers[0].money,explorer.money);
+  assert.equal(f.state.botHandoffs,undefined);
 });
 
 test("only grounded methods persist and a different body, load or person invalidates them", async ()=>{

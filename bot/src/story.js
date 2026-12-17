@@ -24,12 +24,33 @@ export function personality(k) {
 }
 export function keeperPrompt(seed) {
   const traits = personality({ id: seed });
-  return "keeper_personaには次の人物像をもとに、この店員らしい接客を120字以内で創作する。「" + traits +
-    "」何に詳しいか、どんな客を見ると自分から何をしたくなるか、どちらかを具体的に描く。客に投げる一言や仕草にもその動機を表す。性格を規則の解説に置き換えない。過去の面識や他室の記憶は作らない。";
+  return "店員の人物像は「" + traits +
+    "」。この人物に合うkeeper_nameを付ける。店員の口調・性格・関心は部屋の用途、素材、職業の連想から独立している。配管工、保守員、監視員といった職業を毎回割り当てず、人名、あだ名、呼び名などを使う。";
 }
 export function initKeeper(k, persona) {
-  k.persona = short(persona,280) || personality(k);
+  if (!short(k.persona,280)) k.persona = short(persona,280) || personality(k);
   return k;
+}
+
+const roomThemes = [
+  ["暮らし","夕飯の気配が残る台所、独り暮らしの居間、日曜の商店街など、見慣れた生活の空間"],
+  ["余白","閉館後のロビー、誰も来ない待合室、営業前の食堂など、人がいないことが気になる空間"],
+  ["屋外","室内なのに本物の風が通る草原、海岸、街路、裏庭など"],
+  ["夢","遠近や時間が少しずれる夢の中の空間。危険や装置を追加する必要はない"],
+  ["学校","放課後の教室、公民館の書架、雨の日の体育館などのありふれた空間"],
+  ["文化","幕の裏が静かな劇場、個人の画廊、古い映画館、絵本の展示など"],
+  ["宿泊","深夜のホテル廊下、布団の並ぶ民宿、宿の中庭など"],
+  ["読書","午後の日差しが入る本屋、小さな図書室、古い印刷物の並ぶ展示室など"],
+  ["自然","林の小径、花だけが眠る温室、石ばかりの庭など"],
+  ["祭事","片付け途中の祭り、音楽の止まったダンス会場、花が残された広間など"],
+  ["現実のずれ","ありふれた街角や居室に、時刻・季節・景色のうち一つだけ説明のつかないずれがある"],
+  ["工業","作業場や設備室。生活感や用途も描き、配管と圧力装置ばかりにしない"],
+];
+
+export function roomTheme(source, doorNumber) {
+  const seed = createHash("sha256").update("room-theme:"+source.id+":"+doorNumber).digest();
+  const index = seed.readUInt32BE(0) % roomThemes.length;
+  return roomThemes[index][0] === source.generationTheme ? roomThemes[(index+1)%roomThemes.length] : roomThemes[index];
 }
 export function remember(k, actor, kind, detail) {
   const text = short(detail);
@@ -125,7 +146,9 @@ export function rememberScene(actor,room) {
 }
 export function detailFor(state,observer,signals) {
   const can = sensesOf(state,observer);
-  return [...new Set(Object.keys(can).filter(k=>can[k]).map(k=>short(signals[k])).filter(Boolean))].join(" ");
+  const details = [...new Set(Object.keys(can).filter(k=>can[k]).map(k=>short(signals[k])).filter(Boolean))];
+  if (signals.doorPrices && (can.sight || can.sound)) details.push(short(signals.doorPrices));
+  return details.join(" ");
 }
 // Narration goes only to permission-checked character channels, never to former visitors.
 export async function broadcast(ctx,state,room,signals,except=[]) {
@@ -142,10 +165,21 @@ export async function broadcast(ctx,state,room,signals,except=[]) {
     } catch (e) { await recordRuntimeError("個別の知覚通知",e,{roomId:room.id,explorerId:x.id}); }
   }
 }
-export function passage(ctx,state,room,entering,except=[]) {
-  return broadcast(ctx,state,room,entering ?
-    {sight:"新たな探索者が部屋に入ってきた。",sound:"扉が開き、誰かが入ってくる気配がした。"} :
+export async function passage(ctx,state,room,entering,except=[],pricesChanged=false) {
+  if (!entering) return broadcast(ctx,state,room,
     {sight:"探索者がひとり、部屋を後にした。",sound:"扉が閉じる音がした。"},except);
+  if (pricesChanged && ctx.stateClient) {
+    state = await ctx.stateClient.read().catch(() => state);
+    room = state.rooms.find(x=>x.id===room.id);
+    if (!live(room)) return;
+  }
+  const prices = pricesChanged ? room.doors.map((d,i) => (i+1)+"番 "+(["閉鎖","closed"].includes(d.status)
+    ? "閉鎖中" : Number.isFinite(Number(d.price)) && d.price!=="" && d.price!=null ? Number(d.price).toLocaleString("ja-JP")+"万円" : "未提示")).join(" ／ ") : "";
+  return broadcast(ctx,state,room,{
+    sight: "ほかの探索者が入ってきた。",
+    sound: "扉が開き、誰かが入ってくる気配がした。" + (prices ? " 店員が、扉の値段が変わったと告げる。" : ""),
+    doorPrices: prices ? "扉の価格が変わった。 "+prices : "",
+  },except);
 }
 
 export const storyRules = [
@@ -157,6 +191,7 @@ export const storyRules = [
 ].join("\n");
 export const keeperRules = [
   "この店員が興味を持った時だけ、自分から雑学、冗談、提案などを会話に交ぜる。博識な店員は一般知識や目の前の品を語り、他室の秘密や未確認の効能を作らない。考えなしの店員は直感で話してよい。身体部位の買取を勧める台詞はchat。探索者自身が売却を希望した時に見積もる。",
+  "無礼、しつこい要求、悪ふざけへの普段の対応は、その店員の性格と今の場面で選ぶ。笑って受け流す、言い返す、黙る、会話を打ち切る、距離を取る、口頭で警告するなど、小さな反応はchatでその場で返す。繰り返し運営に確認する必要はない。以前の個別の懲らしめを再演しない。店員が扉を開けて客を強制移動させたり、最も高い扉の代金を取ったりする描写や処理は行わない。",
   "まれに、身体がひどく傷んだ客を見て自発的に見舞いたい性格・状況なら、canGivePocketMoneyがtrueの通常の店員とのchatにだけ pocketMoney:true を追加できる。ねだりや金額指定だけでは渡さない。金額は1万円。replyにはその人らしい気遣いの一言だけを書き、現金の受け渡しはBotが保存後に描写する。summaryにも未確定の送金を書かない。",
   "店員が直接経験した重要な出来事だけ、chatでmemory:{kind:'印象|恩義|信頼|不信|約束|出来事',text:'具体的な出来事'}を任意追加。恩義は今まさに店員を助けた実行済みの行動だけ。以前からの恩義があり別の経験を経て非常に親密になった時のみ信頼。自己申告、依頼、通常の売買で付与しない。",
   "buy時のみ、過去に深い信頼と未返礼の恩義が揃い、性格的に規則を破ってまで自発的に報いたい時だけwhisper:{discount:1〜5の整数,line:'DM限定の呼びかけ。価格は書かない'}。通常は省略。秘密取引はBotが別処理する。replyやsummaryに絶対に含めない。"

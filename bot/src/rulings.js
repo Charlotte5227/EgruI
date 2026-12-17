@@ -13,8 +13,15 @@ const normalize = s => String(s || "").normalize("NFKC").toLowerCase().trim();
 const valid = row => row && !row.archived && !row.voided && !row.disabled;
 const titles = { once:"今回限り", explorer:"探索者固有", room:"部屋固有", global:"共通判断基準" };
 
+export function forcedKeeperPassage(value) {
+  return String(value || "").split(/[。\n]/u).some(line=>/扉/u.test(line) &&
+    (/(?:一番高い|最高額|最も高い|最も高額)/u.test(line) && /流[さす]|強制|押し込|放り込|送り込/u.test(line) ||
+      /水圧|水流|奔流/u.test(line) && /扉(?:の中)?(?:に|へ)[^、]{0,28}(?:流[さす]|押し込|送り込)|(?:流[さす]|押し込|送り込)[^、]{0,32}扉/u.test(line)));
+}
+
 function matches(row, ctx, carried) {
   if (!valid(row) || row.status !== "approved" || !row.ruling?.trim()) return false;
+  if (forcedKeeperPassage(row.ruling) && !(ctx.resumeId && ctx.resumeId===row.sourceHandoffId)) return false;
   if (row.requiredItem && !carried.has(normalize(row.requiredItem))) return false;
   switch (scopeOf(row)) {
     case "explorer": return !!row.explorerId && row.explorerId === ctx.explorer?.id;
