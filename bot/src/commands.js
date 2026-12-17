@@ -6,7 +6,7 @@ import {
 import { randomUUID } from "node:crypto";
 import { actionHash, visitKey } from "./rulings.js";
 import { askAI, buildKnowledgeContext } from "./ai.js";
-import { ensureRoomThread, moveExplorerChannelToGraveyard, normalizeLayerChannels, rebuildRoomThread } from "./discord-world.js";
+import { ensureRoomThread, moveExplorerChannelToGraveyard, normalizeLayerChannels, rebuildRoomThread, restoreRevivedExplorerChannel } from "./discord-world.js";
 import { runRoomSerial } from "./room-queue.js";
 import { backfillRoomCodes, ensureUniqueRoomCode, generateRoomCode } from "./room-codes.js";
 import { describeRoom, characterChannel, body } from "./perception.js";
@@ -780,18 +780,26 @@ export async function handleCommand(i, stateClient, config) {
     if (!x) return i.editReply("活動中の探索者はいません。新しい探索者は死亡した探索者とは別人として登録できます。");
     const room = (state.rooms || []).find((r) => r.id === x.locationId);
     let roomThread = null;
+    let revivalWarning = "";
+    if (x.revivedAt && i.guild) {
+      try { await restoreRevivedExplorerChannel({ guild: i.guild, explorer: x, state, config }); }
+      catch (error) {
+        await recordRuntimeError("Revived explorer channel sync", error, { explorerId: x.id });
+        revivalWarning = "\n探索者専用チャンネルを墓地から戻せませんでした。運営にお知らせください。";
+      }
+    }
     if (room && i.guild) {
       try { roomThread = await ensureRoomThread({ guild: i.guild, roomId: room.id, explorerId: x.id, userId: i.user.id, stateClient, config }); }
       catch (error) { await recordRuntimeError("Room thread sync failed", error, { explorerId: x.id, roomId: room.id }); }
     }
     const waiting = pendingFurniture(state,x);
     const count = kind => waiting.filter(it=>kindOf(it)===kind).length;
-    await i.editReply("**" + x.name + "** · " + x.status + "\n場所: " + (room?.name || "不明") + " · 深度 " + (room?.depth ?? "—") +
+    await i.editReply("**" + x.name + "** · " + x.status + (x.adminExplorer === true ? " · 現人神" : "") + "\n場所: " + (room?.name || "不明") + " · 深度 " + (room?.depth ?? "—") +
       "\n所持金: " + Number(x.money || 0).toLocaleString("ja-JP") + "万円\n通過扉: " + Number(x.passedDoors || 0) + "枚\n身体: " + ((x.missingParts || []).join("、") || "記録なし") +
       (waiting.length ? "\n設置待ち：タンス " + count("タンス") + "点 ／ 金庫 " + count("金庫") + "点\n" + placementBlock(state,x) : "") +
       (state.items || []).filter(it => it.ownerId === x.id && !it.archived && !it.voided && it.location === "explorer" && it.storedAmount > 0)
         .map(it => "\n携帯中の貯金箱 " + it.id.slice(-6) + " ／ " + it.storedAmount + "万円").join("") +
-      (roomThread ? "\n部屋の会話: " + roomThread.toString() + "　個別の描写は /look" : "\n部屋に接続できません。運営にお知らせください。"));
+      (roomThread ? "\n部屋の会話: " + roomThread.toString() + "　個別の描写は /look" : "\n部屋に接続できません。運営にお知らせください。") + revivalWarning);
     if (roomThread && x.status === "探索中" && settingsOf(state).gameMode !== "paused") {
       if (room.isInitial && !x.lastRoomGuide && !x.arrivalId) {
         await stateClient.transact("repair-entrance:" + i.id, (draft) => {

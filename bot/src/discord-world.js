@@ -1,4 +1,4 @@
-import { ChannelType } from "discord.js";
+import { ChannelType, PermissionFlagsBits } from "discord.js";
 import { randomUUID } from "node:crypto";
 import { recordRuntimeError } from "./runtime-log.js";
 
@@ -29,6 +29,23 @@ export async function moveExplorerChannelToGraveyard({ guild, privateChannelId, 
   } catch (error) {
     return error.message;
   }
+}
+
+export async function restoreRevivedExplorerChannel({ guild, explorer, state, config }) {
+  const configured = settings(state);
+  const graveyard = configured.graveyardCategoryId || config.graveyardCategoryId;
+  const destination = configured.explorerCategoryId || config.explorerCategoryId;
+  if (!graveyard || !destination || graveyard === destination || !explorer.privateChannelId) return;
+  const channel = await guild.channels.fetch(explorer.privateChannelId).catch(() => null);
+  if (channel?.type !== ChannelType.GuildText || channel.parentId !== graveyard) return;
+  const overwrites = channel.permissionOverwrites?.cache;
+  if (!overwrites?.get(guild.id)?.deny.has(PermissionFlagsBits.ViewChannel) ||
+      !overwrites.get(explorer.discordUserId)?.allow.has(PermissionFlagsBits.ViewChannel)) {
+    throw new Error("復活した探索者の専用チャンネルの閲覧権限を確認できません。");
+  }
+  const category = await guild.channels.fetch(destination).catch(() => null);
+  if (category?.type !== ChannelType.GuildCategory) throw new Error("探索者カテゴリを確認できません。");
+  await channel.setParent(destination, { lockPermissions: false, reason: "現人神の復活。専用チャンネルの閲覧権限を保持。" });
 }
 
 async function inviteCurrentOperators(guild, thread, state, config) {

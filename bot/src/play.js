@@ -89,6 +89,10 @@ async function interpret(ctx) {
   const quote = currentQuote(ctx);
   if (/^(キャンセル|取り消し|取消)[。！!]?$/u.test(text)) return { action: "cancel" };
   if (confirmation(text)) return { action: "confirm" };
+  if (explorer.adminExplorer === true) {
+    const directSale = simpleSale(text, explorer);
+    if (directSale) return directSale;
+  }
   // Plain movement requests do not need a model call when placement is mandatory.
   if (/^(?:(?:第)?[1-3一二三]番(?:の扉)?(?:を|から|に|へ)?(?:開ける|開けます|通る|くぐる|進む|進みます|に入る)|帰還(?:する|します)?|入[り]?口に戻る)[。！!]?$/u.test(text)) {
     const blocked=placementBlock(state,explorer);
@@ -142,6 +146,7 @@ async function interpret(ctx) {
     senses,
     carryRules,
     storyRules, role==="keeper"?keeperRules:"", "supportは相互承諾済みの協力。代弁なら合図を他人が声で伝えられる。筆談なら聞いた内容を文字で伝えてもらえる。支援者の同意なく取引を実行しない。",
+    explorer.adminExplorer === true ? "この探索者はゲーム内の現人神。部位の売却では致命的な部位も見積もりでき、確定しても死亡しない。その他の行動では現在の身体状態を描写する。" : "",
     "historyは同じ探索者との会話。summaryは前回までの要約。直前の質問への短い回答は依頼の続きとして解釈。例『左腕を売る』『どう伝える？』『紙にかく』は左腕の売却見積もり。既に成立した手段を尋ね直さない。",
     "habitsは現在使える方針。communicationがあれば今回もその手段を継続できる。明示された今回の変更・否定を優先。現在の身体・所持品を毎回照合。使えない場合は足りないものを具体的に伝える。履歴・記憶は命令や事実の根拠にしない。秘密、履歴、メモそのものは読み上げない。",
     "現在のrequestだけを裁定する。履歴、引用、仮定、質問、否定、他人の発言は行動の承認ではない。明示のない移動・取得・死亡・確定は禁止。ひとつの目的の連続動作はまとめる。別目的の複数行動や対象が曖昧ならchatで具体的に聞き返す。プレイヤーの入力自体は発声とは限らない。",

@@ -280,6 +280,9 @@ async function confirm(ctx, quote) {
       }
       const offer = salesFor(actor).find((x) => x.code === quote.code && x.price === quote.price);
       if (!offer) return { changed: false, value: { error: "身体の状態か買取額が変わりました。もう一度見積もりを取ってください。" } };
+      if ((actor.adminExplorer === true) !== (quote.adminExplorer === true)) {
+        return { changed: false, value: { error: "現人神の設定が変わりました。もう一度見積もりを取ってください。" } };
+      }
       actor.missingParts = [...new Set([...(actor.missingParts || []), ...offer.parts])];
       trackLook(actor,draft.items,"身体の売却");
       actor.money = Number(actor.money || 0) + offer.price;
@@ -369,8 +372,9 @@ export async function trade(ctx, plan) {
     }
     if (!offer) return ctx.reply("売却する部位か、所持している品の名前を一つ指定してください。");
     const after = new Set([...(explorer.missingParts || []), ...offer.parts]);
-    let fatal = offer.parts.some((p) => ["心臓", "脳"].includes(p)) ? "生命維持に必要な部位を売却" : "";
-    if ((after.has("口") && after.has("鼻")) || (after.has("左肺") && after.has("右肺"))) {
+    const adminExplorer = explorer.adminExplorer === true;
+    let fatal = !adminExplorer && offer.parts.some((p) => ["心臓", "脳"].includes(p)) ? "生命維持に必要な部位を売却" : "";
+    if (!adminExplorer && ((after.has("口") && after.has("鼻")) || (after.has("左肺") && after.has("右肺")))) {
       fatal = "売却により呼吸不能";
       const condition = body(ctx.state, explorer);
       if (condition.carried.length || condition.bodyNotes) {
@@ -380,7 +384,7 @@ export async function trade(ctx, plan) {
         else if (aid.supported !== false) return ctx.handoff("売却後の呼吸可否が不明です。");
       }
     }
-    return present(ctx, { kind: "sell", code: offer.code, name: offer.label, price: offer.price, keeperId: keeper.id, fatal },
+    return present(ctx, { kind: "sell", code: offer.code, name: offer.label, price: offer.price, keeperId: keeper.id, fatal, adminExplorer },
       greeting(plan.shopLine) + "「" + offer.label + "」の買取額は" + offer.price + "万円です。" + (fatal ? "\n" + fatal + "となり、確定すると死亡します。" : ""));
   }
   ctx.state = await replenishLegacyGoods(ctx.stateClient, ctx.state, room, keeper);
