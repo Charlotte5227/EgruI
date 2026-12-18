@@ -101,6 +101,45 @@ function fixture(t) {
   return f;
 }
 
+test("operators can reconnect an existing private event thread after a failed save without replaying the door or event", async t => {
+  const f = fixture(t), threadId = "123456789012345678";
+  f.config.operatorRoleIds = ["operator"];
+  f.state.operatorSettings.push({id:"global",layerChannels:{"イベント":"events"}});
+  const run = {templateId:"bell",sourceId:"start",doorNumber:1,destinationId:"dest",turns:[{action:"鐘を調べる"}],rewardKeys:["鈴"]};
+  const room = {id:"r",code:"E-10",eventRun:run,name:"イベント・鐘",visitorIds:["earlier"]};
+  f.state.rooms.push(room,{...room,id:"other",code:"E-11"});
+  f.state.explorers.push({id:"a",discordUserId:"21",locationId:"r",money:9,status:"探索中"});
+  const thread = {...f.channels.get("entry"),id:threadId,guildId:f.guild.id,ownerId:f.guild.client.user.id,
+    name:room.name,parentId:"events",toString:()=>"<#"+threadId+">",
+    members:{fetch:async()=>new Map([["21",{}]]),add:async uid=>f.invites.push(uid)}};
+  f.channels.set(threadId,thread);
+  const channelCount = f.channels.size;
+  const link = async code => {
+    const i = f.interaction("staff","operator");
+    Object.assign(i,{customId:"er:operator:modal:room-link",channelId:threadId,member:{roles:["operator"]}});
+    i.fields.getTextInputValue = key => key==="room_id" ? code : "ここ";
+    let answer;
+    i.editReply = async text => {answer=text};
+    await handleModal(i,f.db,f.config);
+    return answer;
+  };
+  assert.match(await link("E-11"),/滞在中の探索者/);
+  thread.type=ChannelType.PublicThread;
+  assert.match(await link("E-10"),/プライベートスレッド/);
+  thread.type=ChannelType.PrivateThread;
+  assert.match(await link("E-10"),/既存のスレッドに接続/);
+  assert.match(await link("E-10"),/既存のスレッドに接続/);
+  assert.match(await link("E-11"),/別の部屋に接続/);
+  const saved=f.state.rooms.find(r=>r.id==="r");
+  assert.equal(saved.discordThreadId,threadId);
+  assert.equal(saved.discordParentChannelId,"events");
+  assert.deepEqual(saved.visitorIds,["earlier","a"]);
+  assert.deepEqual(saved.eventRun,run);
+  assert.equal(f.state.explorers[0].money,9);
+  assert.equal(f.state.explorers[0].locationId,"r");
+  assert.equal(f.channels.size,channelCount);
+});
+
 test("new private room threads ping the configured operator role once after saving, including quiet arrivals and rebuilds", async t => {
   const { ensureRoomThread, rebuildRoomThread } = await import("../src/discord-world.js");
   const f = fixture(t);

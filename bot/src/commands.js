@@ -6,7 +6,7 @@ import {
 import { randomUUID } from "node:crypto";
 import { actionHash, visitKey } from "./rulings.js";
 import { askAI, buildKnowledgeContext } from "./ai.js";
-import { canonicalLayer, ensureRoomThread, moveExplorerChannelToGraveyard, normalizeLayerChannels, rebuildRoomThread, restoreRevivedExplorerChannel } from "./discord-world.js";
+import { canonicalLayer, ensureRoomThread, moveExplorerChannelToGraveyard, normalizeLayerChannels, rebuildRoomThread, reconnectEventThread, restoreRevivedExplorerChannel } from "./discord-world.js";
 import { runRoomSerial } from "./room-queue.js";
 import { backfillRoomCodes, ensureUniqueRoomCode, generateRoomCode } from "./room-codes.js";
 import { describeRoom, characterChannel, body } from "./perception.js";
@@ -161,7 +161,10 @@ async function beginOperatorAction(i, action, stateClient, config) {
   if (["room-inspect", "room-link", "rebuild-room", "keeper-repair", "layer-channel", "pause"].includes(action)) {
     const fields = {
       "room-inspect": [{ id: "room_id", label: "部屋識別コード（空欄なら現在の部屋）", required: false, maxLength: 100 }],
-      "room-link": [{ id: "room_id", label: "部屋識別コード", required: true, maxLength: 100 }],
+      "room-link": [
+        { id: "room_id", label: "部屋識別コード", required: true, maxLength: 100 },
+        { id: "thread_id", label: "既存イベントスレッドのID（任意）", placeholder: "このスレッドを使う場合は「ここ」", maxLength: 25 },
+      ],
       "rebuild-room": [{ id: "room_id", label: "部屋識別コード", required: true, maxLength: 100 }],
       "keeper-repair": [
         { id: "room_id", label: "部屋識別コード（空欄なら現在の部屋）", required: false, maxLength: 100 },
@@ -906,6 +909,13 @@ export async function handleCommand(i, stateClient, config) {
     if (!i.guild) return i.editReply("サーバー内で実行してください。");
     let thread;
     try {
+      const specified = i.options.getString("thread_id")?.trim();
+      if (specified) {
+        const threadId = specified === "ここ" ? i.channelId : specified;
+        if (!/^\d{17,20}$/.test(threadId)) throw Error("スレッドのID、または対象スレッド内で「ここ」を入力してください。");
+        thread = await reconnectEventThread({ guild:i.guild, roomId, threadId, stateClient, config });
+        return i.editReply("このイベントの進行を既存のスレッドに接続しました: " + thread.toString());
+      }
       const occupants = (state.explorers || []).filter((x) => x.locationId === roomId && living(x));
       if (occupants.length) {
         for (const x of occupants) thread = await ensureRoomThread({
@@ -915,7 +925,7 @@ export async function handleCommand(i, stateClient, config) {
         thread = await ensureRoomThread({ guild: i.guild, roomId, stateClient, config });
       }
     } catch (error) {
-      return i.editReply("スレッドを作成できませんでした: " + error.message);
+      return i.editReply("スレッドを接続できませんでした: " + error.message);
     }
     return i.editReply("部屋のプライベートスレッドを接続しました: " + thread.toString());
   }
@@ -1370,6 +1380,7 @@ export async function handleModal(i, stateClient, config) {
     const read = (name) => { try { return i.fields.getTextInputValue(name).trim(); } catch { return ""; } };
     const values = {};
     if (["room-inspect", "room-link", "rebuild-room", "keeper-repair"].includes(action)) values.room_id = read("room_id");
+    if (action === "room-link") values.thread_id = read("thread_id");
     if (action === "keeper-repair") values.keeper_id = read("keeper_id");
     if (!operatorActions.some(entry => entry.value === action)) {
       return i.reply({ content: "運営メニューを更新しました。/operator を開き直してください。", ...ephemeral });

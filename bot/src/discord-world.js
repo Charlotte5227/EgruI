@@ -323,6 +323,50 @@ export async function ensureRoomThread({ guild, roomId, explorerId, userId, stat
     connectRoomThread({ guild, roomId, explorerId, userId, stateClient, config, quiet }));
 }
 
+// An event thread may already exist on Discord when saving its ID failed.
+// Only an operator-selected, matching thread is adopted; this path never creates one.
+export async function reconnectEventThread({ guild, roomId, threadId, stateClient, config }) {
+  return locked("adopt:" + guild.id + ":" + threadId, () => locked("thread:" + guild.id + ":" + roomId, async () => {
+    const thread = await guild.channels.fetch(threadId, { force: true });
+    if (thread?.type !== ChannelType.PrivateThread || thread.guildId !== guild.id || thread.ownerId !== guild.client.user.id)
+      throw Error("このサーバーでBotが作成したイベント用プライベートスレッドを指定してください。");
+    function inspect(state) {
+      const room = state.rooms.find(r => r.id === roomId && !r.voided && !r.archived);
+      if (!room?.eventRun) throw Error("イベント部屋の識別コードを指定してください。");
+      const parentId = settings(state).layerChannels?.["イベント"] || room.discordParentChannelId;
+      if (thread.parentId !== parentId) throw Error("指定したスレッドの親がイベントチャンネルと一致しません。");
+      if (state.rooms.some(r => r.id !== roomId && r.discordThreadId === thread.id))
+        throw Error("このスレッドは別の部屋に接続されています。");
+      if (room.discordThreadId && room.discordThreadId !== thread.id)
+        throw Error("この部屋には別のスレッドが登録されています。部屋とスレッドの組み合わせを確認してください。");
+      if (!room.discordThreadId && thread.name !== room.name.slice(0, 95))
+        throw Error("イベント部屋とスレッドの名前が一致しません。部屋識別コードを確認してください。");
+      return room;
+    }
+    const state = await stateClient.read();
+    const room = inspect(state);
+    const present = s => s.explorers.filter(x => x.status === "探索中" && !x.archived && !x.voided && x.locationId === roomId);
+    const members = !room.discordThreadId ? await thread.members.fetch() : null;
+    const saved = await stateClient.transact("event-thread-reconnect:" + randomUUID(), draft => {
+      const live = inspect(draft);
+      if (!live.discordThreadId && !present(draft).some(x => members?.has(x.discordUserId)))
+        throw Error("このイベント部屋に滞在中の探索者を指定スレッドの参加者に確認できません。探索者の現在地と部屋識別コードを確認してください。");
+      const visitors = new Set([...(live.visitorIds || []), ...present(draft).map(x => x.id)]);
+      if (live.discordThreadId === thread.id && live.discordParentChannelId === thread.parentId &&
+          live.discordLayerName === "イベント" && visitors.size === live.visitorIds?.length) return { changed:false };
+      Object.assign(live, { discordThreadId:thread.id, discordParentChannelId:thread.parentId, discordLayerName:"イベント",
+        visitorIds:[...visitors], updatedAt:new Date().toISOString() });
+      return { changed:true, value:{ threadId:thread.id } };
+    });
+    const linked = inspect(saved.state);
+    if (linked.discordThreadId !== thread.id) throw Error("スレッドの接続を保存できませんでした。");
+    if (thread.archived) await thread.setArchived(false);
+    for (const explorer of present(saved.state)) await thread.members.add(explorer.discordUserId);
+    await syncArrivalPanel(thread, linked, saved.state, stateClient);
+    return thread;
+  }));
+}
+
 async function syncArrivalPanel(thread, room, state, stateClient) {
   // A stale panel must not prevent an invited player from receiving their own description.
   try { await ensureRoomPanel(thread, room, state, stateClient); }
@@ -344,7 +388,10 @@ async function connectRoomThread({ guild, roomId, explorerId, userId, stateClien
   let state = await stateClient.read();
   let room = (state.rooms || []).find((item) => item.id === roomId && !item.voided && !item.archived);
   if (!room) throw new Error("部屋が見つかりません。");
-  const oldThread = room.discordThreadId ? await guild.channels.fetch(room.discordThreadId).catch(() => null) : null;
+  const oldThread = room.discordThreadId ? await guild.channels.fetch(room.discordThreadId).catch(error => {
+    if (Number(error.code) === 10003) return null;
+    throw error;
+  }) : null;
   if (oldThread?.type === ChannelType.PrivateThread) {
     if (oldThread.archived) await oldThread.setArchived(false).catch(() => {});
     if (userId) {
