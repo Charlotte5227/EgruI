@@ -214,6 +214,49 @@ test("room creation combines arrival and operator mentions without pinging the s
   assert.deepEqual(notices[3].allowedMentions,{users:["24"]});
 });
 
+test("a blank ticket pays for one chosen door only on a successful crossing", async t => {
+  const f=fixture(t); await f.register("21");
+  const actor=()=>f.state.explorers[0], item=()=>f.state.items.find(i=>i.id==="ticket");
+  actor().money=0;
+  f.state.rooms[0].doors=[1,2,3].map(n=>({price:500,status:n===3?"閉鎖":"未開封",destinationId:"dst"}));
+  f.state.rooms.push({id:"dst",depth:1,name:"庭",description:"庭",discordThreadId:"next",doors:[{price:1}]});
+  f.state.items.push({id:"ticket",name:"白紙の切符",ownerId:actor().id,location:"explorer"});
+  await f.act("21","entry","白紙の切符で3番の扉を通る");
+  assert.equal(item().ownerId,actor().id);
+  await f.act("21","entry","白紙の切符で扉を通る");
+  assert.match(f.rooms.at(-1),/どの扉/);
+  assert.equal(actor().locationId,"start");
+  await f.act("21","entry","2番");
+  assert.equal(actor().locationId,"dst");assert.equal(actor().money,0);
+  assert.equal(item().location,"consumed");assert.equal(item().ownerId,"");
+  assert.ok(f.rooms.some(x=>x.includes("白紙の切符を1枚使い")));
+  await f.act("21","next","白紙の切符で1番の扉を通る");
+  assert.match(f.rooms.at(-1),/所持品に白紙の切符がありません/);
+});
+
+test("the entrance keeper settles an intact parcel once; wear, broken seals and speculative damage have distinct outcomes", async t=>{
+  const {damagedSeal,itemIntent}=await import("../src/item-use.js");
+  for(const note of ["封蝋が破損した","受取札を紛失","中身がない","小包が大破した","封が保たれていない"]) assert.ok(damagedSeal(note),note);
+  for(const note of ["","外箱の角に擦れがある","未開封、封蝋に破損なし","紐は切れていない","封蝋が破損した場合","もし小包が損壊していたら？"]) assert.ok(!damagedSeal(note),note);
+  assert.ok(damagedSeal("小包が損壊している"));
+  const f=fixture(t);await f.register("21");
+  const actor=()=>f.state.explorers[0], send=text=>f.act("21","entry",text);
+  const put=(id,note)=>f.state.items.push({id,name:"宛名のない小包",ownerId:actor().id,location:"explorer",conditionNote:note});
+  put("damaged","封が破れた");put("ok","外箱に擦れ");
+  for(const text of ["小包の封が破れたら？","小包を店員に渡さない","もし小包を開けたら","白紙の切符で扉を通れますか？"]) {
+    assert.equal(itemIntent({text,state:f.state,explorer:actor(),room:f.state.rooms[0]}),null);
+  }
+  await send("始まりの部屋の店員に受け渡す");
+  assert.equal(actor().money,110);
+  assert.equal(f.state.items.find(i=>i.id==="ok").location,"consumed");
+  await send("小包を店員に渡す");
+  assert.equal(actor().money,110); assert.match(f.rooms.at(-1),/受理しません/);
+  put("opened","");
+  await send("小包を開ける");assert.ok(f.state.items.find(i=>i.id==="opened").parcelSealBroken);
+  await send("小包を店員に渡す");assert.equal(actor().money,110);
+  assert.equal(f.state.botHandoffs?.length||0,0);
+});
+
 test("existing entrance: two explorers get separate guides and share one shop and thread", async (t) => {
   const f = fixture(t);
   await f.register("21");

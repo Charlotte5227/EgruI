@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { currentLook, trackLook } from "./appearance.js";
 import { unavailable } from "./memory.js";
 import { body } from "./perception.js";
+import { damagedSeal } from "./item-use.js";
 
 const invalid = error => ({changed:false,value:{error}});
 const valid = (s,n) => typeof s==="string" && s.trim() && s.length<=n && !/[\u0000-\u001f]|@everyone|@here|<@|暗証番号|パスワード/u.test(s);
@@ -100,6 +101,7 @@ export function applyEffects(ctx,plan,draft,actor,room,proof) {
       delete item.wornBy;
     } else {
       if(text!=="" && !valid(text,80))return invalid("品物の状態を確認してください。");
+      if (name==="宛名のない小包" && (damagedSeal(item.conditionNote) || damagedSeal(text))) item.parcelSealBroken=true;
       item.conditionNote=text.trim();
     }
     item.updatedAt=new Date().toISOString();

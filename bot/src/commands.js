@@ -7,6 +7,7 @@ import { randomUUID } from "node:crypto";
 import { actionHash, visitKey } from "./rulings.js";
 import { askAI, buildKnowledgeContext } from "./ai.js";
 import { canonicalLayer, ensureRoomThread, moveExplorerChannelToGraveyard, normalizeLayerChannels, rebuildRoomThread, reconnectEventThread, restoreRevivedExplorerChannel } from "./discord-world.js";
+import { consumeItem, heldTicket } from "./item-use.js";
 import { runRoomSerial } from "./room-queue.js";
 import { backfillRoomCodes, ensureUniqueRoomCode, generateRoomCode } from "./room-codes.js";
 import { describeRoom, characterChannel, body } from "./perception.js";
@@ -495,6 +496,10 @@ export async function moveByText(i, plan) {
       if (!Number.isFinite(amount) || amount < 0) return { error: "この扉の値段が未記録です。", handoff: true };
       const split = passageCost(latest,currentRoom,current,plan.cooperation,doorNumber,amount);
       if (split.error) return {error:split.error};
+      if (plan.ticketId) {
+        if (!heldTicket(latest,current,plan.ticketId)) return {error:"使おうとした切符が所持品にありません。"};
+        split.due=0;
+      }
       if (Number(current.money || 0) < split.due) return { error: "この扉の値段を支払える所持金がありません。" };
       const existing = (latest.rooms || []).find((x) => x.id === door.destinationId && !x.voided && !x.archived);
       let generated = null;
@@ -576,6 +581,9 @@ export async function moveByText(i, plan) {
         if (price !== amount || liveDoor.price === "" || liveDoor.price == null || liveDoor.destinationId !== door.destinationId) return { changed: false, value: { error: "扉の状態が変わりました。/look で確認してください。" } };
         const cost = passageCost(draft,source,actor,plan.cooperation,doorNumber,price);
         if (cost.error) return {changed:false,value:{error:cost.error}};
+        const ticket = plan.ticketId && heldTicket(draft,actor,plan.ticketId);
+        if (plan.ticketId && !ticket) return {changed:false,value:{error:"使おうとした切符が所持品にありません。"}};
+        if (ticket) cost.due=0;
         if (!Number.isFinite(price) || price < 0 || Number(actor.money || 0) < cost.due) return { changed: false, value: { error: "扉の値段または所持金が更新されています。" } };
         const linked = (draft.rooms || []).find((x) => x.id === liveDoor.destinationId && !x.voided && !x.archived);
         if(!linked){
@@ -628,6 +636,7 @@ export async function moveByText(i, plan) {
         payAndFollow(cost,source,arrival,doorNumber,i.id);
         if(cost.helper) writeAudit(draft,"協力して扉を通過","探索進行",cost.helper.name,plan.cooperation.kind+" ／ 協力者負担 "+price+"万円 ／ "+cost.helper.id+" → "+actor.id,i.user.id);
         actor.money = Number(actor.money || 0) - cost.due;
+        if (ticket) consumeItem(ticket,actor,now());
         actor.locationId = arrival.id;
         actor.arrivalId = i.id;
         const key = source.id + ":" + doorNumber;
@@ -635,9 +644,10 @@ export async function moveByText(i, plan) {
         actor.passedDoorIds = [...passed]; actor.passedDoors = actor.passedDoorIds.length;
         actor.routeNotes = [actor.routeNotes, (source.name || source.id) + " の扉 " + doorNumber + " → " + (arrival.name || arrival.id)].filter(Boolean).join("\n"); actor.updatedAt = now();
         liveDoor.status = "通過済み"; source.updatedAt = now();
-        draft.events ||= []; draft.events.unshift({ id: "move-" + i.id, kind: "移動", title: "扉を開いて移動", description: actor.name + " が「" + (source.name || "部屋") + "」の扉 " + doorNumber + "（" + price + "万円）を開き「" + (arrival.name || "部屋") + "」へ移動", explorerId: actor.id, roomId: arrival.id, at: now() });
-        writeAudit(draft, linked || warped ? "扉を開いて移動" : "扉を開いて部屋を生成", "探索進行", actor.name, "扉 " + doorNumber + " / " + (source.name || "部屋") + " → " + (arrival.name || "部屋") + " / " + price + "万円", i.user.id);
-        return { changed: true, value: { targetId: arrival.id, cost: cost.due, companion: cost.both ? cost.helper.id : null,
+        const fee = price + "万円" + (ticket ? "、白紙の切符を使用・本人負担0万円" : "");
+        draft.events ||= []; draft.events.unshift({ id: "move-" + i.id, kind: "移動", title: "扉を開いて移動", description: actor.name + " が「" + (source.name || "部屋") + "」の扉 " + doorNumber + "（" + fee + "）を開き「" + (arrival.name || "部屋") + "」へ移動", explorerId: actor.id, roomId: arrival.id, at: now() });
+        writeAudit(draft, linked || warped ? "扉を開いて移動" : "扉を開いて部屋を生成", "探索進行", actor.name, "扉 " + doorNumber + " / " + (source.name || "部屋") + " → " + (arrival.name || "部屋") + " / " + fee, i.user.id);
+        return { changed: true, value: { targetId: arrival.id, cost: cost.due, ticketUsed:!!ticket, companion: cost.both ? cost.helper.id : null,
           created: !linked && !warped, pricesChanged } };
       });
       if (receipt.value?.error) return { error: receipt.value.error };
@@ -669,7 +679,7 @@ export async function moveByText(i, plan) {
       if(!result.receipt.duplicate)
         await passage(i,result.receipt.state,targetRoom,true,[companion?.id],result.value.pricesChanged);
       const thread = await ensureRoomThread({ guild: i.guild, roomId: targetRoom.id, explorerId: explorer.id, userId: i.user.id, stateClient, config, quiet: i.scope === "dm" });
-      await i.reply("扉を通り、" + result.value.cost + "万円を支払いました。" + (targetRoom.eventRun ? " イベントが始まります。移動先はこちらです。" : "") + "\n" + thread.toString());
+      await i.reply((result.value.ticketUsed ? "白紙の切符を1枚使い、扉代を支払わずに通りました。" : "扉を通り、" + result.value.cost + "万円を支払いました。") + (targetRoom.eventRun ? " イベントが始まります。移動先はこちらです。" : "") + "\n" + thread.toString());
       await i.arrive(targetRoom.id);
       return;
     } catch (error) {
