@@ -39,12 +39,39 @@ function defaultEventSlot(state, sourceId, doorNumber) {
   return doorRoll(sourceId, doorNumber, null, "optional-slot") < rate / 100;
 }
 
+function eventWeight(event, price) {
+  const value = event.eventRules?.[rateKeyForDoor(price)];
+  if (value == null || value === "") return null;
+  if (!Number.isFinite(value) || value < 0 || value > 100)
+    throw Error("イベント「"+event.title+"」の選択の重みを確認してください。");
+  return value;
+}
+
 export function passesDoorRate(state, event, sourceId, doorNumber, price, joining = false) {
-  const rate = event.eventRules?.[rateKeyForDoor(price)];
-  if (event.eventRules?.trigger === "fixed") return true;
-  if (rate == null || rate === "") return joining || defaultEventSlot(state,sourceId,doorNumber);
-  if (!Number.isFinite(rate) || rate < 0 || rate > 100) throw Error("イベント「"+event.title+"」の出現率を確認してください。");
-  return doorRoll(sourceId, doorNumber, event.id, "chance") < rate / 100;
+  // An assigned route keeps its event. Joining an existing session is not a new encounter.
+  return joining || event.eventRules?.trigger === "fixed" ||
+    (defaultEventSlot(state, sourceId, doorNumber) && eventWeight(event,price) !== 0);
+}
+
+function optionalChoices(state, actor, source, price, doorNumber, candidates){
+  if (!defaultEventSlot(state,source.id,doorNumber)) return [];
+  let pool=candidates.map(event=>({event,weight:eventWeight(event,price)})).filter(row=>row.weight!==0);
+  if (pool.length>1){
+    const last=(state.events||[]).reduce((latest,row)=>
+      activeRow(row)&&row.explorerId===actor.id&&row.templateId&&row.eventRoomId&&
+      (!latest||row.at>latest.at)?row:latest,null);
+    if(last)pool=pool.filter(row=>row.event.id!==last.templateId);
+  }
+  // Retain the narrator's choice when the operator hasn't weighted any eligible candidate.
+  if (pool.every(row=>row.weight===null)) return pool.map(row=>row.event);
+  pool.sort((a,b)=>a.event.id<b.event.id?-1:a.event.id>b.event.id?1:0);
+  const total=pool.reduce((sum,row)=>sum+(row.weight??10),0);
+  let ticket=doorRoll(source.id,doorNumber,null,"event-choice")*total;
+  for(const row of pool){
+    ticket-=row.weight??10;
+    if(ticket<0)return [row.event];
+  }
+  return [pool[pool.length-1].event];
 }
 
 export function eventsForDoor(state,actor,source,price,doorNumber=1){
@@ -52,32 +79,13 @@ export function eventsForDoor(state,actor,source,price,doorNumber=1){
   const candidates=(state.events||[]).filter(e=>matchesEvent(state,actor,at,price,e));
   const fixed=candidates.filter(e=>e.eventRules?.trigger==="fixed");
   if(fixed.length>1)throw Error("同じ深度で固定イベントの条件が重複しています。");
-  const key = rateKeyForDoor(price);
-  const unconfigured = [];
-  let winner, best = Infinity;
-  if (!fixed.length) for (const event of candidates) {
-    const rate = event.eventRules?.[key];
-    if (rate == null || rate === "") { unconfigured.push(event); continue; }
-    if (!passesDoorRate(state,event,source.id,doorNumber,price)) continue;
-    const priority = doorRoll(source.id,doorNumber,event.id,"tie");
-    if (priority < best || (priority === best && event.id < winner.id)) { best = priority; winner = event; }
-  }
-  const required = fixed[0] || winner;
-  let choices = required ? [required] : [];
-  if (!required && unconfigured.length && defaultEventSlot(state,source.id,doorNumber)) {
-    choices = unconfigured;
-    if (choices.length > 1) {
-      const last = (state.events || []).reduce((latest, row) =>
-        activeRow(row) && row.explorerId === actor.id && row.templateId && row.eventRoomId &&
-        (!latest || row.at > latest.at) ? row : latest, null);
-      if (last) choices = choices.filter(event => event.id !== last.templateId);
-    }
-  }
+  const choices=fixed.length?fixed:optionalChoices(state,actor,source,price,doorNumber,candidates);
+  const required=choices.length===1?choices[0]:undefined;
   const items=new Map(catalogItems(state).map(i=>[i.id,i]));
   const catalog=choices.map(e=>{
     const r=e.eventRules||{};
     return {id:e.id,title:e.title,description:e.description||"",priceGuidance:e.priceGuidance||"価格の目安なし",
-      fixed:!!fixed.length, drawn:e===winner, reward:r.reward==="items"?(r.rewardIds||[]).map(id=>items.get(id)?.name||"設定要確認"):r.reward||"ai",
+      fixed:!!fixed.length, drawn:!fixed.length&&e===required, reward:r.reward==="items"?(r.rewardIds||[]).map(id=>items.get(id)?.name||"設定要確認"):r.reward||"ai",
       money:r.moneyDelta,body:r.bodyMode,lose:r.lose,restore:r.restore,warp:r.warp||"ai",death:r.death||"ai"};
   });
   return {choices,fixed:fixed[0],required,catalog,at};

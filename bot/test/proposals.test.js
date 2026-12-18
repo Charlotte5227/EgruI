@@ -127,31 +127,45 @@ test("proposal previews and approvals preserve zero, fractional and omitted door
   const ending={clearCondition:"雨を抜ける",clearScene:"雨が止む"};
   f.answers.push({title:"雨",description:"天井から雨が降る",eventRules:{cheapChance:0,highChance:12.5,...ending}});
   const post=await f.send(events,"<@99> 最安0%、最高12.5%で雨");
-  assert.match(post.content,/最安の出現率 0%/);
-  assert.match(post.content,/最高の出現率 12.5%/);
+  assert.match(post.content,/最安の重み 0/);
+  assert.match(post.content,/最高の重み 12.5/);
   await f.send(events,"採用：天井の変化",post);
   assert.deepEqual(f.state.events[0].eventRules,{cheapChance:0,highChance:12.5,...ending,trigger:"optional"});
 });
 
-test("individual door rates, fixed priority and stable selection during revalidation", async()=>{
+test("door-band weights change the mix but never the overall encounter rate", async()=>{
   const {eventsForDoor}=await import("../src/event-rules.js");
   const event=(id,rules)=>({id,title:id,isEventTemplate:true,eventRules:rules});
-  const state={events:[event("rain",{cheapChance:0,highChance:100}),event("old",{})]};
-  const run=(amount,door=5)=>eventsForDoor(state,{id:"p",money:5000},{id:"room",depth:4},amount,door);
-  assert.deepEqual(run(200).choices.map(e=>e.id),["old"]);
-  assert.deepEqual(run(500).choices.map(e=>e.id),["rain","old"]);
-  assert.equal(run(2000).required.id,"rain");
-  state.events.push(event("hail",{highChance:100}));
-  const winner=run(2000).required.id;
-  state.events.reverse();
-  assert.equal(run(2000).required.id,winner);
-  assert.equal(run(2000).choices.length,1);
-  state.events.push(event("fixed",{trigger:"fixed",fixedDepth:5}));
-  assert.equal(run(2000).required.id,"fixed");
-  state.events=[event("rain",{normalChance:25})];
-  let hits=0;
-  for(let n=0;n<4000;n++)if(run(700,n).required)hits++;
-  assert.ok(hits>860 && hits<1140);
+  const rain=event("rain",{cheapChance:30,normalChance:0,highChance:12.5});
+  const fog=event("fog",{}),wind=event("wind",{cheapChance:10,normalChance:10});
+  const settings={id:"event-frequency",percent:20};
+  const state={events:[rain,fog,wind],operatorSettings:[settings]};
+  const run=(room,price)=>eventsForDoor(state,{id:"p"},{id:room,depth:4},price,1);
+  const counts={rain:0,fog:0,wind:0};
+  for(let n=0;n<10000;n++){
+    const room="passage-"+n,cheap=run(room,185);
+    const normal=run(room,500);
+    assert.equal(Boolean(cheap.choices.length),Boolean(normal.choices.length));
+    if(!cheap.required)continue;
+    assert.equal(cheap.choices.length,1);
+    counts[cheap.required.id]++;
+    assert.ok(normal.required&&normal.required!==rain);
+    state.events.reverse();
+    assert.equal(run(room,185).required.id,cheap.required.id);
+  }
+  const hits=counts.rain+counts.fog+counts.wind;
+  assert.ok(hits>1800&&hits<2200);
+  assert.ok(counts.rain/hits>0.56&&counts.rain/hits<0.64);
+  assert.ok(counts.wind/hits>0.16&&counts.wind/hits<0.24);
+  settings.percent=100;
+  state.events=[rain,fog,{templateId:"rain",explorerId:"p",eventRoomId:"last",at:"2026-12-16"}];
+  assert.deepEqual(run("room",200).choices,[fog]);
+  state.events=[rain];
+  assert.deepEqual(run("room",500).choices,[]);
+  assert.deepEqual(run("room",2000).choices,[rain]);
+  const fixed=event("fixed",{trigger:"fixed",fixedDepth:5});
+  state.events.push(fixed);settings.percent=0;
+  assert.equal(run("room",2000).required,fixed);
 });
 
 test("the optional pool gets one stable draw per door regardless of pool size",async()=>{
@@ -172,7 +186,7 @@ test("the optional pool gets one stable draw per door regardless of pool size",a
   assert.ok(hits>1800 && hits<2200);
 });
 
-test("the shared percentage applies to new and existing optional routes, after explicit rules",async()=>{
+test("the shared percentage applies to new and existing optional routes, including individually weighted events",async()=>{
   const {eventsForDoor,passesDoorRate}=await import("../src/event-rules.js");
   const event={id:"fog",isEventTemplate:true}, actor={id:"p"}, source={id:"room",depth:4};
   const setting={id:"event-frequency",percent:0}, state={events:[event],operatorSettings:[setting]};
@@ -191,7 +205,9 @@ test("the shared percentage applies to new and existing optional routes, after e
   setting.percent=0;
   assert.ok(passesDoorRate(state,event,source.id,1,500,true));
   event.eventRules={normalChance:100};
-  assert.deepEqual(pick(1),[event]);
+  assert.deepEqual(pick(1),[]);
+  assert.equal(passesDoorRate(state,event,source.id,1,500),false);
+  assert.equal(passesDoorRate(state,event,source.id,1,500,true),true);
   event.eventRules={trigger:"fixed",fixedDepth:5};
   assert.deepEqual(pick(1),[event]);
   setting.percent=100;

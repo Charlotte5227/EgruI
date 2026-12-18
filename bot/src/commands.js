@@ -523,7 +523,7 @@ export async function moveByText(i, plan) {
         else if (!proposal.event_id){
           proposal.event_id=candidates[0].id;
           proposal.event_effects={};
-          proposal.event_reason=eligible.fixed ? "指定深度で固定発生" : eligible.required ? "扉の価格帯別の確率抽選で発生" : "通常のイベント抽選で発生";
+          proposal.event_reason=eligible.fixed ? "指定深度で固定発生" : "通常のイベント抽選で発生";
         }
         if (proposal.needs_operator || !proposal.name || !proposal.description || (proposal.event_id && !candidates.some((x) => x.id === proposal.event_id))) {
           const id = await addHandoff(i, stateClient, config, { kind: "room-generation", explorerId: current.id, roomId: currentRoom.id, roomThreadId: i.channel.id, caseSummary: current.name + " が深度 " + currentRoom.depth + " で扉 " + doorNumber + "（" + amount + "万円）を開こうとしています。", uncertainPoint: proposal.uncertainty || "部屋またはイベントの内容が不十分か、候補外のイベントが返されました。", aiReason: String(proposal.rationale || proposal.event_reason || "").slice(0, 900) });

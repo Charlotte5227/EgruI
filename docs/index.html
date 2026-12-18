@@ -1638,7 +1638,7 @@ function eventFrequencyForm(){
   const current=Number.isFinite(rate)&&rate>=0&&rate<=100?rate:20;
   return '<section class="card"><div class="card-head"><h2>通常イベントの出現率</h2></div>'+
     '<form id="eventFrequency" style="padding:0 18px 16px">'+
-    '<p class="field-hint">固定イベントや価格帯別の抽選で当選がないとき、個別の出現率が空欄の候補をまとめて抽選します。初期値は20%（扉約5枚に1回）です。</p>'+
+    '<p class="field-hint">固定イベントがない扉で、通常イベントが起きるかを一度だけ抽選します。イベントごとの重みは当選後の選択に使います。初期値は20%（扉約5枚に1回）です。</p>'+
     '<label><span class="field-label">扉1枚あたりの出現率（%）</span><input class="field" style="max-width:9em" name="percent" type="number" min="0" max="100" step="any" required value="'+current+'"></label> '+
     '<button class="btn" type="submit">出現率を保存</button> <span role="status"></span></form></section>';
 }
@@ -1667,7 +1667,7 @@ document.addEventListener('submit',async e=>{
   }catch(err){status.textContent=err.message}finally{button.disabled=field.disabled=false}
 });
 
-function history(){let items=rewardProducts(),a=data.audit,templates=data.events.filter(x=>x.isEventTemplate&&!x.archived&&!x.voided);return heading('履歴・イベント候補','発生履歴、固定イベント、任意イベントを管理',btn('＋ 出来事を記録','add-event','primary'))+eventFrequencyForm()+'<section class="card"><div class="card-head"><h2>イベント候補リスト</h2><button class="link" data-action="add-template">候補を追加</button></div><p class="footnote">固定イベントは指定深度で条件を満たしたときに発生します。任意イベントは、扉の価格や状況を見てAIが選ぶ場合があり、何も起きず次の部屋へ進むこともあります。価格帯別の出現率を設定した候補はBotが抽選します。</p>'+(templates.length?'<div class="quick-list">'+templates.map(x=>'<div class="quick-item"><div><strong>'+esc(x.title)+'</strong><small>'+esc(eventLabel(x,items))+'</small><small>'+esc(x.priceGuidance||'価格目安なし')+' · '+esc(x.description||'')+'</small></div><button class="btn small" data-edit="event" data-id="'+x.id+'">編集</button></div>').join('')+'</div>':empty('イベント候補はありません','必要になったときに候補を追加できます。'))+'</section>'+(a.length?'<div class="card" style="margin-top:18px"><div class="timeline">'+a.map(x=>'<div class="event"><div class="event-dot"></div><div><p><strong>'+esc(x.label)+'</strong>　'+statusBadge(x.type)+'</p><p>'+esc(x.action)+' · '+esc(x.details)+'</p><small>'+new Date(x.at).toLocaleString('ja-JP')+' · '+esc(x.actor||'運営者')+'</small></div></div>').join('')+'</div></div>':empty('変更履歴はまだありません','記録を保存すると履歴に残ります。'))+'<section class="card" style="margin-top:18px"><div class="card-head"><h2>発生した出来事・取引</h2><button class="link" data-action="add-event">記録を追加</button></div>'+eventPreview()+'</section>'}
+function history(){let items=rewardProducts(),a=data.audit,templates=data.events.filter(x=>x.isEventTemplate&&!x.archived&&!x.voided);return heading('履歴・イベント候補','発生履歴、固定イベント、任意イベントを管理',btn('＋ 出来事を記録','add-event','primary'))+eventFrequencyForm()+'<section class="card"><div class="card-head"><h2>イベント候補リスト</h2><button class="link" data-action="add-template">候補を追加</button></div><p class="footnote">固定イベントは指定深度で条件を満たしたときに発生します。通常イベントの抽選に当たると、その扉の価格帯の重みに応じて候補を選びます。</p>'+(templates.length?'<div class="quick-list">'+templates.map(x=>'<div class="quick-item"><div><strong>'+esc(x.title)+'</strong><small>'+esc(eventLabel(x,items))+'</small><small>'+esc(x.priceGuidance||'価格目安なし')+' · '+esc(x.description||'')+'</small></div><button class="btn small" data-edit="event" data-id="'+x.id+'">編集</button></div>').join('')+'</div>':empty('イベント候補はありません','必要になったときに候補を追加できます。'))+'</section>'+(a.length?'<div class="card" style="margin-top:18px"><div class="timeline">'+a.map(x=>'<div class="event"><div class="event-dot"></div><div><p><strong>'+esc(x.label)+'</strong>　'+statusBadge(x.type)+'</p><p>'+esc(x.action)+' · '+esc(x.details)+'</p><small>'+new Date(x.at).toLocaleString('ja-JP')+' · '+esc(x.actor||'運営者')+'</small></div></div>').join('')+'</div></div>':empty('変更履歴はまだありません','記録を保存すると履歴に残ります。'))+'<section class="card" style="margin-top:18px"><div class="card-head"><h2>発生した出来事・取引</h2><button class="link" data-action="add-event">記録を追加</button></div>'+eventPreview()+'</section>'}
 const MANAGED={explorer:['explorers','探索者'],room:['rooms','部屋'],item:['items','アイテム'],saving:['savings','貯蓄・残留物'],keeper:['keepers','店員'],event:['events','出来事']};
 function recordById(kind,key){let [collection]=MANAGED[kind]||[];return data[collection]?.find(x=>x.id===key)}
 function referencesTo(targetKind,target){let refs=[],names={audit:'変更履歴',botReceipts:'Bot重複防止記録（最大7日）',botHandoffs:'運営への引き継ぎ',operatorSettings:'Bot設定',aiRulings:'AI判断記録',itemProposals:'アイテム提案'};for(const [collection,list] of Object.entries(data)){if(!Array.isArray(list)||collection==='hardDelete')continue;const managed=Object.entries(MANAGED).find(([,entry])=>entry[0]===collection),kind=managed?.[0]||'',label=managed?.[1][1]||names[collection]||collection;for(const row of list){if(row.id===target.id&&kind===targetKind)continue;const walk=(v,path)=>{if(v===target.id)refs.push({label,kind,collection,row,path});else if(Array.isArray(v))v.forEach((x,i)=>walk(x,path+'['+i+']'));else if(v&&typeof v==='object')Object.entries(v).forEach(([k,x])=>{if(k!=='id'&&k!=='_version')walk(x,path+'.'+k)})};walk(row,'')}}return refs}
@@ -1699,7 +1699,7 @@ function eventLabel(x,items){
   const r=x.eventRules||{};
   const reward=r.reward==='items'?(r.rewardIds||[]).map(id=>items.find(i=>i.id===id)?.name||'要確認').join('、'):r.reward==='none'?'アイテムなし':'アイテムはAI判断';
   const rates = [['cheapChance','最安'],['normalChance','普通'],['highChance','最高']]
-    .filter(([key])=>r[key]!=null && r[key]!=='').map(([key,label])=>label+' '+r[key]+'%').join(' ／ ');
+    .filter(([key])=>r[key]!=null && r[key]!=='').map(([key,label])=>label+'の重み '+r[key]).join(' ／ ');
   return [r.trigger==='fixed'?'深度 '+r.fixedDepth+' で固定':(rates||'任意発生'),reward,
     r.moneyDelta!=null?'所持金 '+(r.moneyDelta>0?'+':'')+r.moneyDelta+'万円':'',
     r.warp==='existing'?'既存の部屋へ':r.warp==='new'?'新しい部屋へ':'',
@@ -1717,8 +1717,8 @@ function eventPanel(x){
     pick('trigger','発生方法',[['optional','任意 ・ 価格帯別の抽選／AI判断'],['fixed','固定 ・ 指定深度で必ず発生']])+
     pick('frequency','発生回数',[['every','条件に合うたび'],['person','探索者ごとに1回'],['once','セカイで1回']])+
     row('chanceFields', [['cheapChance','最安'],['normalChance','普通'],['highChance','最高']].map(([key,label])=>
-      '<label><span class="field-label">'+label+'の扉の出現率（%）</span><input class="field" type="number" min="0" max="100" step="any" name="ev_'+key+'" value="'+esc(r[key]??'')+'" placeholder="空欄は通常抽選"></label>').join('')+
-      note('未開通の扉で他の発生条件を満たしたときに抽選します。0%は出現なし。固定イベントを優先し、複数当選時は1件を等確率で選びます。すべて外れた場合は、その価格帯が空欄の候補をAIが判断します。'))+
+      '<label><span class="field-label">'+label+'の扉での重み</span><input class="field" type="number" min="0" max="100" step="any" name="ev_'+key+'" value="'+esc(r[key]??'')+'" placeholder="標準 10"></label>').join('')+
+      note('0は候補外、空欄は標準の10です。重み30の候補は10の候補の3倍選ばれやすくなります。候補がすべて空欄ならAIが内容を選びます。'))+
     row('fixedFields',field('fixedDepth','固定する深度','number','例　5')+note('未開通の扉を開くとき、移動前の深度＋1で判定します。追加条件を満たす場合だけ固定発生します。'))+
     group('発生条件',row('rangeFields',field('minDepth','最低深度')+field('maxDepth','最高深度'))+
       field('minPrice','扉の最低額（万円）')+field('maxPrice','扉の最高額（万円）')+
@@ -1779,7 +1779,7 @@ function readRules(f,x){
   const chanceKeys=['cheapChance','normalChance','highChance'];
   for(const k of chanceKeys){
     if(r.trigger==='fixed')delete r[k];
-    else if(r[k]!=null && (!Number.isFinite(r[k])||r[k]<0||r[k]>100))throw Error('出現率は0〜100%で指定してください。');
+    else if(r[k]!=null && (!Number.isFinite(r[k])||r[k]<0||r[k]>100))throw Error('選択の重みは0〜100で指定してください。');
   }
   if(r.trigger==='fixed'){
     delete r.minDepth;delete r.maxDepth;

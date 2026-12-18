@@ -693,6 +693,7 @@ test("party and later arrivals share a route until it has been continuously empt
   const destination = { id: "B", name: "中庭", depth: 1, doors: [] };
   state.rooms.push(destination);
   source.doors = [{price: 1, destinationId: "B", routeEvent: { templateId: "N", destinationId: "B" }}];
+  state.operatorSettings=[{id:"event-frequency",percent:100}];
   state.events.push({ id:"N", title:"霧", isEventTemplate:true, eventRules:{cheapChance:100} });
   const [first, helper, late] = ["1","2","3"].map(id => ({ id, discordUserId: id, locationId: source.id,
     status:"探索中", money:10, arrivalId:id }));
@@ -729,7 +730,7 @@ test("once-only event admits followers to the active instance, then expires with
   const { enterRouteEvent } = await import("../src/event-sessions.js");
   const source={id:"A",depth:0}, destination={id:"B",depth:1};
   const template={id:"N",title:"鐘",isEventTemplate:true,eventRules:{frequency:"once",cheapChance:100}};
-  const state={rooms:[source,destination],events:[template],explorers:[]};
+  const state={rooms:[source,destination],events:[template],explorers:[],operatorSettings:[{id:"event-frequency",percent:100}]};
   const actor={id:"p",status:"探索中"}, follower={id:"q",status:"探索中"};
   state.explorers.push(actor,follower);
   const args={source,destination,doorNumber:1,actor,price:1,actionId:"one",door:{routeEvent:{templateId:"N",destinationId:"B"}}};

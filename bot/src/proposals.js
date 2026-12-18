@@ -38,7 +38,7 @@ function itemPrompt(state) {
 }
 
 // The preview and the accepted event use the same validated values.
-const chanceNames = {cheapChance:"最安の出現率", normalChance:"普通の出現率", highChance:"最高の出現率"};
+const chanceNames = {cheapChance:"最安の重み", normalChance:"普通の重み", highChance:"最高の重み"};
 const numbers = {
   fixedDepth: "固定深度", minDepth: "最低深度", maxDepth: "最高深度",
   minPrice: "扉の最低額（万円）", maxPrice: "扉の最高額（万円）",
@@ -61,7 +61,7 @@ const options = {
 function eventPrompt(state) {
   return [
     "運営の要望に沿ったダンジョンのイベント候補を1件作成。基本は任意発生。出来事、起こりうる影響と雰囲気を短く描く。扉価格は目安。既存案との重複を避ける。",
-    "eventRulesには運営が明示した設定だけを入れる。指定がなければ {}。扉の価格帯ごとの出現率はcheapChance（最安）、normalChance（普通・中央）、highChance（最高）に0〜100の数値で指定。小数可。全価格帯を指定する要望なら3欄すべてに入れる。省略した価格帯は従来のAI判断。固定と出現率は併用不可。その他の数値は整数。文字列の一覧は読点区切り。固定ならtrigger=fixedとfixedDepthを指定。",
+    "eventRulesには運営が明示した設定だけを入れる。指定がなければ {}。通常イベントの当選後に使う相対的な選択の重みはcheapChance（最安）、normalChance（普通・中央）、highChance（最高）に0〜100の数値で指定。小数可。全価格帯を指定する要望なら3欄すべてに入れる。0は候補外。省略時は標準の重み10、候補がすべて未指定ならAIが選ぶ。固定と重みは併用不可。その他の数値は整数。文字列の一覧は読点区切り。固定ならtrigger=fixedとfixedDepthを指定。",
     "各案には例外としてeventRules.clearCondition（何を成し遂げれば終わるか）とclearScene（達成した瞬間の変化・出口）を必ず提案する。それぞれ1文で、短く具体的に。解法を一つに限定しない。条件設定のない通過イベントに謎解きを追加しない。報酬指定時はreward=items、rewardNamesに採用済みの品名を配列で最大4種類。未採用品は要確認。部位を指定する時はbodyMode=set。ワープの制約はwarp=existingかnewと併用。",
     JSON.stringify({ 数値: numbers, 一覧: lists, 選択肢: options }),
     "報酬に使える品名 " + JSON.stringify(catalogItems(state).map(item => item.name)),
@@ -123,7 +123,7 @@ function ruleSummary(rules, state) {
     if (key === "rewardIds") {
       const products = catalogItems(state);
       fields.push("報酬　" + value.map(id => products.find(item => item.id === id)?.name || "要確認").join("、"));
-    } else if (Object.hasOwn(chanceNames,key)) fields.push(chanceNames[key]+" "+value+"%");
+    } else if (Object.hasOwn(chanceNames,key)) fields.push(chanceNames[key]+" "+value);
     else if (options[key]) fields.push(options[key][value]);
     else fields.push((numbers[key] || lists[key] || clearFields[key]) + " " + value);
   }
