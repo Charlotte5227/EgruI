@@ -604,13 +604,58 @@ test("a fixed warp plays in a private event thread before applying the outcome a
   assert.equal(dest.doors[0].destinationId,"start");
   assert.equal(dest.traces[0].text,"目印");
   assert.equal(start.doors[0].destinationId,"dest");
-  assert.equal(f.state.items.filter(x=>x.sourceEventId&&x.roomId==="dest").length,1);
+  const rewards = f.state.items.filter(item => item.sourceEventId);
+  assert.equal(rewards.length, 1);
+  const [reward] = rewards;
+  assert.equal(reward.ownerId, actor.id);
+  assert.equal(reward.location, "explorer");
+  assert.equal(reward.roomId, "");
+  assert.equal(reward.name, limited.name);
+  assert.equal(reward.price, limited.price);
+  assert.deepEqual(f.state.events.find(e => e.id === reward.sourceEventId).effects.itemRewards, [reward.id]);
+  assert.ok(f.rooms.some(msg => msg?.includes(actor.name + "が受け取った品: 鉛筆")));
   actor.locationId="start";
   await f.act("21","entry","1番の扉を開ける");
   assert.equal(f.state.explorers[0].locationId,eventRoom.id);
   await f.act("21",thread,"鏡を抜ける");
   assert.equal(f.state.items.filter(x=>x.sourceEventId).length,1);
   assert.equal(f.state.explorers[0].money,11);
+});
+
+test("AI rewards go to the acting explorer on a group exit, and follow the inventory rules on death", async () => {
+  const { settleEventTurn } = await import("../src/event-sessions.js");
+  const { applyEventDeath } = await import("../src/commands.js");
+  const { placementBlock } = await import("../src/savings.js");
+  for (const death of [false, true]) {
+    const room = { id: "event", name: "宝物庫", eventRun: { destinationId: "next", title: "発見", turns: [], rules: {} } };
+    const destination = { id: "next", name: "次の部屋" };
+    const actor = { id: "a", name: "サラ", locationId: room.id, status: "探索中" };
+    const other = { id: "b", name: "ユウ", locationId: room.id, status: "探索中" };
+    const state = { rooms: [room, destination], items: [], events: [], explorers: [actor, other] };
+    const ctx = { id: "turn", scope: "room", room: structuredClone(room), explorer: structuredClone(actor), text: "宝物を受け取る", user: { id: "u" } };
+    const turn = { finished: true, groupExit: true, reply: "扉が開いた。", effects: { item_rewards: ["金庫", "金庫"], death } };
+    const handlers = { baseItems: BASE_ITEMS, refreshPrices: () => false, die: applyEventDeath };
+    const { value } = settleEventTurn(state, actor, room, turn, ctx, handlers);
+    assert.equal(state.items.length, 1);
+    const [safe] = state.items;
+    assert.deepEqual(room.eventRun.rewardKeys, ["金庫"]);
+    if (death) {
+      assert.equal(safe.location, "shop");
+      assert.equal(safe.ownerId, "");
+      assert.equal(safe.roomId, room.id);
+      assert.equal(value.death.itemCount, 1);
+      assert.match(value.resultText, /店員が回収/);
+    } else {
+      assert.deepEqual(value.moved, ["a", "b"]);
+      assert.equal(safe.location, "explorer");
+      assert.equal(safe.ownerId, actor.id);
+      assert.equal(safe.roomId, destination.id);
+      assert.ok(placementBlock(state, actor));
+      assert.ok(!placementBlock(state, other));
+    }
+    assert.equal(settleEventTurn(state, actor, room, turn, ctx, handlers).changed, false);
+    assert.equal(state.items.length, 1);
+  }
 });
 
 test("a dropped limited item can be picked up, sold and bought once without infinite clones",async t=>{

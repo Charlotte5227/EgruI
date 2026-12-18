@@ -1726,9 +1726,9 @@ function eventPanel(x){
       field('hasItems','持っている品','text','ノート、鉛筆')+field('noItems','持っていない品','text','白杖')+
       field('missing','欠損している部位','text','口、左腕')+field('intact','残っている部位','text','右腕')+
       note('すべての条件が一致したときに対象になります。品名や部位は登録名を「、」で区切ります。空欄は制限なし。'))+
-    group('報酬・所持金',pick('reward','アイテム報酬',[['ai','内容に沿ってAI判断'],['items','指定した品を置く'],['none','アイテムなし']])+
+    group('報酬・所持金',pick('reward','アイテム報酬',[['ai','内容に沿ってAI判断'],['items','指定した品を探索者に渡す'],['none','アイテムなし']])+
       field('moneyDelta','所持金の増減（万円）','number','空欄はAI、0は変化なし')+
-      row('prizeFields',note('選択した品が各1点、到着した部屋に出現します。最大4種類です。')+
+      row('prizeFields',note('クリア行動をした探索者の所持品に、選んだ品が各1点入ります。最大4種類です。')+
         '<input class="field full" type="search" id="prizeSearch" aria-label="報酬を検索" placeholder="品名で絞り込み"><div class="full prize-list">'+(productList||'先に「アイテム」で採用済みの品を登録してください。')+'</div><div class="full field-hint" id="prizeSummary"></div>')+
       note('所持金を減らすときはマイナスで指定します。'),true)+
     group('身体の変化',pick('bodyMode','欠損・回復',[['ai','内容に沿ってAI判断'],['set','部位を指定'],['none','変更なし']])+

@@ -325,6 +325,7 @@ async function playEvent(ctx) {
         "未達ならfinished=false。探索者が迷っている時は、今知覚できる手掛かりや次に試せる行動を一つ伝える。共通の障害を解決し全員が一緒に退出する場合だけgroup_exit=true。" +
         "replyはこの探索者が知覚できる描写。sceneには今後参加する人向けの共有可能な舞台の現状だけを記す。解答、隠し条件、個人の秘密は伏せる。" +
         "効果は完了時に行動と設定に即して決める。指定ルールを優先し、資料にない罰や報酬を作らない。迷ったらneeds_operator=true。" +
+        "報酬品はBotが決着時に行動した探索者の所持品に加え、受け取った品名を通知する。replyとsceneでは報酬の受け渡しを確定したり、拾うよう促したりしない。" +
         'JSONのみ {"reply":"描写","scene":"現在の舞台","finished":false,"group_exit":false,"needs_operator":false,"uncertainty":"","effects":{"money_delta":0,"add_missing_parts":[],"restore_parts":[],"item_rewards":[],"death":false}}',
       input: JSON.stringify({ habits: (await recall(ctx)).habits, event: run.title, premise: run.premise, rules: { ...run.rules, ...ctx.clearRules }, scene: room.description,
         publicTurns: run.turns, recent: (await dialogue(ctx)).history,

@@ -1738,9 +1738,9 @@ function eventPanel(x){
     group('イベントのクリア',area('クリア条件（AI・運営用）','ev_clearCondition',r.clearCondition,true,'例　鏡の向きを変えて光を出口に当てる。同じ結果になる工夫も認める。')+
       area('クリアしたときに起こること','ev_clearScene',r.clearScene,true,'例　光が届くと鏡が扉に変わり、次の部屋へ通れる。')+
       note('各300字まで。空欄のときはイベント内容をもとに進行します。この2欄の変更は進行中の同じイベントにも次の行動から適用されます。品物・所持金・身体の効果はそれぞれの設定欄で指定してください。'),true)+
-    group('報酬・所持金',pick('reward','アイテム報酬',[['ai','内容に沿ってAI判断'],['items','指定した品を置く'],['none','アイテムなし']])+
+    group('報酬・所持金',pick('reward','アイテム報酬',[['ai','内容に沿ってAI判断'],['items','指定した品を探索者に渡す'],['none','アイテムなし']])+
       field('moneyDelta','所持金の増減（万円）','number','空欄はAI、0は変化なし')+
-      row('prizeFields',note('選択した品が各1点、到着した部屋に出現します。最大4種類です。')+
+      row('prizeFields',note('クリア行動をした探索者の所持品に、選んだ品が各1点入ります。最大4種類です。')+
         '<input class="field full" type="search" id="prizeSearch" aria-label="報酬を検索" placeholder="品名で絞り込み"><div class="full prize-list">'+(productList||'先に「アイテム」で採用済みの品を登録してください。')+'</div><div class="full field-hint" id="prizeSummary"></div>')+
       note('所持金を減らすときはマイナスで指定します。'),true)+
     group('身体の変化',pick('bodyMode','欠損・回復',[['ai','内容に沿ってAI判断'],['set','部位を指定'],['none','変更なし']])+

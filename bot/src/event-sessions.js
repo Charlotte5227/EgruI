@@ -3,6 +3,7 @@ import { generateRoomCode } from "./room-codes.js";
 import { matchesEvent, passesDoorRate, resolveEvent } from "./event-rules.js";
 import { activeRow, itemKey, productList } from "./catalog.js";
 import { trackLook } from "./appearance.js";
+import { stationary } from "./savings.js";
 
 const emptyWindow = 5 * 60_000;
 const occupants = (state, room) => state.explorers.filter(x =>
@@ -79,8 +80,9 @@ export function settleEventTurn(state, actor, room, turn, ctx, { baseItems, die,
   const resolved = run.completedIds?.includes(actor.id) ? { raw: {}, allowed: [] } :
     resolveEvent(state, room, template, turn.effects, productList(state, baseItems));
   const effects = normalizeEventEffects(resolved.raw, resolved.allowed);
-  const dropped = [];
+  const grantedIds = [];
   state.items ||= [];
+  run.rewardKeys ||= [];
   effects.itemRewards = effects.itemRewards.filter(product => !run.rewardKeys.includes(itemKey(product.name)));
   for (const product of effects.itemRewards) {
     const key = itemKey(product.name);
@@ -88,10 +90,11 @@ export function settleEventTurn(state, actor, room, turn, ctx, { baseItems, die,
       x.price != null && x.price !== "" && Number.isFinite(Number(x.price)));
     const id = randomUUID();
     state.items.unshift({ id, catalogKey: key, name: product.name, rank: product.rank, effect: product.effect,
-      price: priced ? Number(priced.price) : "", location: "room", ownerId: "", roomId: destination.id,
+      price: priced ? Number(priced.price) : "", location: "explorer", ownerId: actor.id,
+      roomId: stationary(product) ? destination.id : "", ...(product.carrySize ? { carrySize: product.carrySize } : {}),
       sourceEventId: "event-result-" + ctx.id, createdAt: at });
     run.rewardKeys.push(key);
-    dropped.push(id);
+    grantedIds.push(id);
   }
   actor.money = Math.max(0, Number(actor.money || 0) + effects.moneyDelta);
   if (effects.addMissingParts.length || effects.restoreParts.length) {
@@ -114,10 +117,10 @@ export function settleEventTurn(state, actor, room, turn, ctx, { baseItems, die,
   }
   if (!occupants(state, room).length) run.emptySince = time;
   run.completedIds = [...new Set([...(run.completedIds || []), actor.id, ...moved])];
-  const resultText = eventEffectsText(effects);
+  const resultText = eventEffectsText(effects, actor.name || "探索者");
   state.events.unshift({ id: "event-result-" + ctx.id, kind: "イベント", title: run.title + "・決着",
     eventRoomId: room.id, explorerId: actor.id, roomId: death ? room.id : destination.id, at,
-    description: [ctx.scope === "dm" ? "非公開の行動で決着" : turn.reply, resultText].filter(Boolean).join("\n"), moved, effects: { ...effects, itemRewards: dropped } });
+    description: [ctx.scope === "dm" ? "非公開の行動で決着" : turn.reply, resultText].filter(Boolean).join("\n"), moved, effects: { ...effects, itemRewards: grantedIds } });
   return { changed: true, value: { reply: turn.reply, resultText, moved, death, destinationId: destination.id, pricesChanged } };
 }
 
@@ -151,14 +154,17 @@ function normalizeEventEffects(raw, approvedItems) {
   };
 }
 
-function eventEffectsText(effects) {
+function eventEffectsText(effects, recipient) {
   const changes = [];
   if (effects.moneyDelta) changes.push("所持金 " + (effects.moneyDelta > 0 ? "+" : "") + effects.moneyDelta.toLocaleString("ja-JP") + "万円");
   if (effects.destinationDepth != null) changes.push("移動先深度 " + effects.destinationDepth);
   if (effects.warpSkipped) changes.push("条件に合う移動先がなく、ワープは発生しなかった");
   if (effects.addMissingParts.length) changes.push("欠損: " + effects.addMissingParts.join("、"));
   if (effects.restoreParts.length) changes.push("回復: " + effects.restoreParts.join("、"));
-  if (effects.itemRewards.length) changes.push("部屋に出現: " + effects.itemRewards.map((x) => x.name).join("、"));
+  if (effects.itemRewards.length) {
+    const names = effects.itemRewards.map((x) => x.name).join("、");
+    changes.push(recipient + "が受け取った品: " + names + (effects.death ? "（死亡時に店員が回収）" : ""));
+  }
   if (effects.death) changes.push("死亡");
   return changes.length ? "イベント効果: " + changes.join(" / ") : "";
 }

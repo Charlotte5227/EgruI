@@ -139,6 +139,6 @@ export function resolveEvent(state,source,event,proposed,ordinary){
 
 export const eventInstructions=[
   "イベントの発生抽選はBotが済ませている。候補があれば価格の目安と状況に合う1件を選ぶ。空なら通常の部屋として描写する。",
-  "rewardが品名配列ならBotがその品だけを置く。noneなら報酬なし。aiなら通常品一覧から説明に沿って選ぶ。限定報酬をstockやobjectsに含めない。",
+  "rewardが品名配列なら決着時にBotがその品を行動した探索者の所持品に加える。noneなら報酬なし。aiなら通常品一覧から説明に沿って選ぶ。報酬をstockやobjectsに含めない。",
   "指定のmoney・身体変化・死亡・ワープはBotが処理する。warpがexistingならBotが既存の部屋に転送する。移動先を創作しない。指定のない結果だけを説明に沿って判断する。",
 ].join("\n");
