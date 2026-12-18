@@ -27,15 +27,18 @@ export function matchesEvent(state,actor,at,price,event,joiningRunId){
 // Eligibility uses the prospective floor before any warp, and the balance before paying.
 export const rateKeyForDoor = price => price <= 200 ? "cheapChance" : price <= 1000 ? "normalChance" : "highChance";
 
-// Two independent draws per event. A retry or a DB conflict uses the same door's draw.
+// Revalidation and retries must reproduce the original door's draws.
 function doorRoll(roomId, doorNumber, eventId, purpose) {
   const seed = JSON.stringify([roomId,doorNumber,eventId,purpose]);
   return createHash("sha256").update(seed).digest().readUInt32BE() / 2**32;
 }
 
-export function passesDoorRate(event, sourceId, doorNumber, price) {
+const defaultEventSlot = (sourceId, doorNumber) => doorRoll(sourceId, doorNumber, null, "optional-slot") < 0.20;
+
+export function passesDoorRate(event, sourceId, doorNumber, price, joining = false) {
   const rate = event.eventRules?.[rateKeyForDoor(price)];
-  if (event.eventRules?.trigger === "fixed" || rate == null || rate === "") return true;
+  if (event.eventRules?.trigger === "fixed") return true;
+  if (rate == null || rate === "") return joining || defaultEventSlot(sourceId,doorNumber);
   if (!Number.isFinite(rate) || rate < 0 || rate > 100) throw Error("イベント「"+event.title+"」の出現率を確認してください。");
   return doorRoll(sourceId, doorNumber, event.id, "chance") < rate / 100;
 }
@@ -56,7 +59,16 @@ export function eventsForDoor(state,actor,source,price,doorNumber=1){
     if (priority < best || (priority === best && event.id < winner.id)) { best = priority; winner = event; }
   }
   const required = fixed[0] || winner;
-  const choices = required ? [required] : unconfigured;
+  let choices = required ? [required] : [];
+  if (!required && unconfigured.length && defaultEventSlot(source.id,doorNumber)) {
+    choices = unconfigured;
+    if (choices.length > 1) {
+      const last = (state.events || []).reduce((latest, row) =>
+        activeRow(row) && row.explorerId === actor.id && row.templateId && row.eventRoomId &&
+        (!latest || row.at > latest.at) ? row : latest, null);
+      if (last) choices = choices.filter(event => event.id !== last.templateId);
+    }
+  }
   const items=new Map(catalogItems(state).map(i=>[i.id,i]));
   const catalog=choices.map(e=>{
     const r=e.eventRules||{};
@@ -114,7 +126,7 @@ export function resolveEvent(state,source,event,proposed,ordinary){
 }
 
 export const eventInstructions=[
-  "イベント候補にfixed:trueまたはdrawn:trueがあれば必ずその1件を選ぶ。その他は任意。候補外のイベントは不可。",
+  "イベントの発生抽選はBotが済ませている。候補があれば価格の目安と状況に合う1件を選ぶ。空なら通常の部屋として描写する。",
   "rewardが品名配列ならBotがその品だけを置く。noneなら報酬なし。aiなら通常品一覧から説明に沿って選ぶ。限定報酬をstockやobjectsに含めない。",
   "指定のmoney・身体変化・死亡・ワープはBotが処理する。warpがexistingならBotが既存の部屋に転送する。移動先を創作しない。指定のない結果だけを説明に沿って判断する。",
 ].join("\n");

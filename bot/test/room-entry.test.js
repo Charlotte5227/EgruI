@@ -518,7 +518,7 @@ test("trigger conditions use the intended floor and prepayment balance, fixed be
   const eventRules={trigger:"fixed",fixedDepth:8,minPrice:5,maxPrice:12,minMoney:25,maxMoney:25,missing:"口",intact:"鼻",hasItems:"紙",noItems:"帽子",frequency:"person"};
   const optional={id:"alt",isEventTemplate:true};
   const state={events:[optional,{id:"e",isEventTemplate:true,eventRules}],items:[{name:"紙",location:"explorer",ownerId:"a"}]};
-  const eligible=(price=5)=>eventsForDoor(state,actor,room,price);
+  const eligible=(price=5)=>eventsForDoor(state,actor,room,price,5);
   assert.deepEqual(eligible().choices.map(e=>e.id),["e"]);
   assert.deepEqual(eligible(13).choices,[optional]);
   actor.money=24;assert.equal(eligible().fixed,undefined);actor.money=25;
@@ -656,7 +656,7 @@ test("AI cannot stock restricted items or grant optional rewards on an uneventfu
   });
   f.respond=data=>data.actor?{action:"open",allowed:true,door:1}:data.generate?
     {name:"劇場の回廊",description:"幕間には壁の灯りが落ちる",keeper_name:"シキ",keeper_role:"古い制服を着た劇場の案内係",
-      stock:[{name:"鉛筆"}],event_id:"",event_effects:{money_delta:99,item_rewards:["鉛筆"]}}:narrate(data);
+      stock:[{name:"鉛筆"}],event_id:"ev",event_effects:{money_delta:99,item_rewards:["鉛筆"]}}:narrate(data);
   await f.act("21","entry","1番の扉を開ける");
   assert.equal(f.state.explorers[0].money,9);
   assert.equal(f.state.rooms.length,2);
@@ -693,7 +693,7 @@ test("party and later arrivals share a route until it has been continuously empt
   const destination = { id: "B", name: "中庭", depth: 1, doors: [] };
   state.rooms.push(destination);
   source.doors = [{price: 1, destinationId: "B", routeEvent: { templateId: "N", destinationId: "B" }}];
-  state.events.push({ id:"N", title:"霧", isEventTemplate:true });
+  state.events.push({ id:"N", title:"霧", isEventTemplate:true, eventRules:{cheapChance:100} });
   const [first, helper, late] = ["1","2","3"].map(id => ({ id, discordUserId: id, locationId: source.id,
     status:"探索中", money:10, arrivalId:id }));
   state.explorers.push(first,helper,late);
@@ -728,7 +728,7 @@ test("party and later arrivals share a route until it has been continuously empt
 test("once-only event admits followers to the active instance, then expires without a second draw", async () => {
   const { enterRouteEvent } = await import("../src/event-sessions.js");
   const source={id:"A",depth:0}, destination={id:"B",depth:1};
-  const template={id:"N",title:"鐘",isEventTemplate:true,eventRules:{frequency:"once"}};
+  const template={id:"N",title:"鐘",isEventTemplate:true,eventRules:{frequency:"once",cheapChance:100}};
   const state={rooms:[source,destination],events:[template],explorers:[]};
   const actor={id:"p",status:"探索中"}, follower={id:"q",status:"探索中"};
   state.explorers.push(actor,follower);
@@ -738,6 +738,24 @@ test("once-only event admits followers to the active instance, then expires with
   assert.equal(enterRouteEvent(state,{...args,actor:follower,actionId:"two"},3600_000).id,room.id);
   actor.locationId="B";room.eventRun.emptySince=3600_000;
   assert.equal(enterRouteEvent(state,{...args,actor:follower,actionId:"three"},3900_000),null);
+});
+
+test("a legacy optional route skips a missed draw but keeps a running or recently vacated thread joinable",async()=>{
+  const {enterRouteEvent}=await import("../src/event-sessions.js");
+  const source={id:"start",depth:0},destination={id:"B",depth:1},actor={id:"p"};
+  const route={sourceId:source.id,doorNumber:1,destinationId:destination.id,templateId:"rain"};
+  const state={rooms:[source,destination],events:[{id:"rain",title:"雨",isEventTemplate:true}],explorers:[]};
+  const args={source,destination,door:{routeEvent:route},doorNumber:1,actor,price:200,actionId:"test"};
+  assert.equal(enterRouteEvent(state,args,0),null);
+  const room={id:"legacy-run",eventRun:{...route,emptySince:null}};
+  state.rooms.push(room);
+  const first={id:"first",status:"探索中",locationId:room.id};
+  state.explorers.push(first);
+  assert.equal(enterRouteEvent(state,args,0)?.id,room.id);
+  first.locationId="B";room.eventRun.emptySince=0;
+  assert.equal(enterRouteEvent(state,args,299999)?.id,room.id);
+  room.eventRun.emptySince=0;
+  assert.equal(enterRouteEvent(state,args,300000),null);
 });
 
 async function writer(t) {

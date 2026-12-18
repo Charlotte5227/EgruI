@@ -137,7 +137,7 @@ test("individual door rates, fixed priority and stable selection during revalida
   const {eventsForDoor}=await import("../src/event-rules.js");
   const event=(id,rules)=>({id,title:id,isEventTemplate:true,eventRules:rules});
   const state={events:[event("rain",{cheapChance:0,highChance:100}),event("old",{})]};
-  const run=(amount,door=1)=>eventsForDoor(state,{id:"p",money:5000},{id:"room",depth:4},amount,door);
+  const run=(amount,door=5)=>eventsForDoor(state,{id:"p",money:5000},{id:"room",depth:4},amount,door);
   assert.deepEqual(run(200).choices.map(e=>e.id),["old"]);
   assert.deepEqual(run(500).choices.map(e=>e.id),["rain","old"]);
   assert.equal(run(2000).required.id,"rain");
@@ -152,4 +152,22 @@ test("individual door rates, fixed priority and stable selection during revalida
   let hits=0;
   for(let n=0;n<4000;n++)if(run(700,n).required)hits++;
   assert.ok(hits>860 && hits<1140);
+});
+
+test("the optional pool gets one stable draw per door regardless of pool size",async()=>{
+  const {eventsForDoor}=await import("../src/event-rules.js");
+  const templates=["rain","fog","wind"].map(id=>({id,isEventTemplate:true}));
+  const last={explorerId:"p",templateId:"rain",eventRoomId:"last",at:"2026-12-16"};
+  const pick=(id,events)=>eventsForDoor({events},{id:"p"},{id,depth:8},500,1).choices;
+  let hits=0;
+  for(let n=0;n<10000;n++){
+    const id="passage-"+n, single=pick(id,[templates[0],last]), pool=pick(id,[...templates,last]);
+    assert.equal(Boolean(single.length),Boolean(pool.length));
+    if(single.length){
+      hits++;
+      assert.deepEqual(pool.map(e=>e.id),["fog","wind"]);
+      assert.equal(single[0].id,"rain");
+    }
+  }
+  assert.ok(hits>1800 && hits<2200);
 });
