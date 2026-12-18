@@ -4,6 +4,19 @@ export const itemKey=value=>String(value||"").normalize("NFKC").trim().toLocaleL
 export function catalogItems(state) {
   return (state.items||[]).filter(x=>activeRow(x)&&x.location==="catalog"&&itemKey(x.name));
 }
+
+export function acquisitionGuide(state,items) {
+  if (!items.length) return "";
+  const catalog = catalogItems(state);
+  const lines = items.map(item=>{
+    const key = itemKey(item.catalogKey || item.name);
+    const template = catalog.find(row=>itemKey(row.catalogKey || row.name)===key);
+    const effect = item.effect?.trim() || template?.effect?.trim() || "効果の説明はまだ登録されていません。";
+    const excerpt = effect.length>200 ? effect.slice(0,199)+"…" : effect;
+    return "「"+item.name+"」の効果　"+excerpt;
+  });
+  return lines.join("\n")+"\nあとからBotに「"+items[0].name+"の効果」と聞けます。";
+}
 export function limitedKeys(state) {
   return new Set(catalogItems(state).filter(x=>x.eventOnly===true).flatMap(x=>[itemKey(x.name),itemKey(x.catalogKey)]).filter(Boolean));
 }

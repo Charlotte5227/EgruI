@@ -141,7 +141,7 @@ export function settleEventTurn(state, actor, room, turn, ctx, { baseItems, die,
   state.events.unshift({ id: "event-result-" + ctx.id, kind: "イベント", title: run.title + "・" + outcomeNames[outcome], outcome,
     eventRoomId: room.id, explorerId: actor.id, roomId: death ? room.id : destination.id, at,
     description: [ctx.scope === "dm" ? "非公開の行動で決着" : turn.reply, resultText].filter(Boolean).join("\n"), moved, effects: { ...effects, itemRewards: grantedIds } });
-  return { changed: true, value: { reply: turn.reply, outcomeLabel: outcomeNames[outcome], resultText, moved, death, destinationId: destination.id, pricesChanged } };
+  return { changed: true, value: { reply: turn.reply, outcomeLabel: outcomeNames[outcome], resultText, grantedIds, moved, death, destinationId: destination.id, pricesChanged } };
 }
 
 function normalizeEventEffects(raw, approvedItems) {

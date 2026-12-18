@@ -1,4 +1,4 @@
-import { limitedKeys,isLimited,physical,forSale } from "./catalog.js";
+import { acquisitionGuide,limitedKeys,isLimited,physical,forSale } from "./catalog.js";
 import { rememberCarry, inSealedBag } from "./carrying.js";
 import { consumeItem, heldCoupon, couponPrice } from "./item-use.js";
 import { stationary, placementNote } from "./savings.js";
@@ -342,7 +342,7 @@ async function confirm(ctx, quote) {
     }
     audit(draft, "商品を購入", actor.name, actor.name + " が「" + item.name + "」を " + offer.price + "万円で購入。" + (offer.codeWord ? " 通常"+regular+"万円、恩義により"+offer.discount+"万円引き。店員 "+keeper.id : ""), user.id,
       { explorerId: actor.id, roomId: room.id, itemId: purchasedItemId, amount: offer.price, keeperId:keeper.id, regularPrice:regular, discount:regular-offer.price,...(coupon?{couponId:coupon.id}:{}) });
-    return { changed: true, value: { text: actor.name + " が「" + item.name + "」を" + offer.price + "万円で購入しました。所持金 " + actor.money + "万円。" + placementNote(item) } };
+    return { changed: true, value: { text: actor.name + " が「" + item.name + "」を" + offer.price + "万円で購入しました。所持金 " + actor.money + "万円。" + placementNote(item) + "\n"+acquisitionGuide(draft,[item]) } };
   }, { confirmedTrade: true });
   cancelTrade(ctx);
   if (result.value.death) await ctx.bury(result.value.death, result.state);
@@ -425,7 +425,7 @@ export async function takeItem(ctx, name) {
     rememberCarry(actor, body(draft,actor), ctx.carryMethod, ctx.scope==="dm");
     audit(draft, "部屋の品を拾得", actor.name, actor.name + " が「" + item.name + "」を拾った。", ctx.user.id,
       { explorerId: actor.id, roomId: room.id, itemId: current.id });
-    return { changed: true, value: { text: actor.name + " が「" + item.name + "」を拾いました。" + placementNote(current) } };
+    return { changed: true, value: { text: actor.name + " が「" + item.name + "」を拾いました。" + placementNote(current) + "\n"+acquisitionGuide(draft,[current]) } };
   });
   if(!result.duplicate && !result.value.error) await broadcast(ctx,result.state,ctx.room,{sight:"探索者が床から何かを拾い上げた。"});
   return ctx.reply(result.value.error || result.value.text);

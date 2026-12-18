@@ -912,7 +912,7 @@ test("a fixed warp plays in a private event thread before applying the outcome a
   f.respond=data=>data.actor?{action:"open",allowed:true,door:1}:data.generate?
     {name:"生成用",description:"新しい部屋",event_opening:"扉の先で鏡が揺れている。",stock:[{name:"鉛筆"}],event_id:"",event_effects:{money_delta:-100,death:true,item_rewards:["存在しない品"]}}:
     data.premise ? {reply:"鏡が動く。",outcome:data.action===data.rules.clearCondition?"success":"ongoing",evidence:"鏡を抜けた。",effects:{}} :
-    data.room?.doors?.length === 0 ? {reply:"鏡が揺れている。"} : narrate(data);
+    data.eventBrief ? {reply:"鏡が揺れている。",goal:"鏡の向こうへ行けるか確かめよう。",exampleAction:"鏡の縁を指でたどる"} : narrate(data);
   await f.act("21","entry","1番の扉を開ける");
   const eventRoom=f.state.rooms.find(r=>r.eventRun);
   const thread=eventRoom.discordThreadId;
@@ -920,6 +920,7 @@ test("a fixed warp plays in a private event thread before applying the outcome a
   assert.equal(f.state.explorers[0].locationId,eventRoom.id);
   assert.equal(f.state.explorers[0].money,9);
   assert.ok(!f.invites.some(([id])=>id==="next"));
+  assert.match(f.guides().at(-1).payload.content,/今の目的.*鏡の向こう.*\n例えば「鏡の縁を指でたどる」/u);
   assert.ok(!f.state.items.some(x=>x.sourceEventId));
   const judge = f.respond;
   f.respond = () => ({needs_operator:true,uncertainty:"鏡が割れた場合の裁定が必要です。"});
@@ -967,12 +968,47 @@ test("a fixed warp plays in a private event thread before applying the outcome a
   assert.equal(reward.price, limited.price);
   assert.deepEqual(f.state.events.find(e => e.id === reward.sourceEventId).effects.itemRewards, [reward.id]);
   assert.ok(f.rooms.some(msg => msg?.includes(actor.name + "が受け取った品: 鉛筆")));
+  assert.ok(f.rooms.some(msg => msg?.includes("「鉛筆」の効果　特別な鉛筆")));
   actor.locationId="start";
   await f.act("21","entry","1番の扉を開ける");
   assert.equal(f.state.explorers[0].locationId,eventRoom.id);
   await f.act("21",thread,"鏡を抜ける");
   assert.equal(f.state.items.filter(x=>x.sourceEventId).length,1);
   assert.equal(f.state.explorers[0].money,11);
+});
+
+test("an existing event explains the current first step without resolving the player's turn",async t=>{
+  const f=fixture(t);
+  await f.register("21");
+  const actor=f.state.explorers[0];
+  actor.locationId="paper"; actor.missingParts=["両目"];
+  const run={templateId:"gate",destinationId:"start",title:"地図を畳む改札",turns:[{action:"紙の端を探る",reply:"縁に凹凸がある。"}],rules:{moneyDelta:500}};
+  f.state.rooms.push({id:"paper",name:run.title,description:"紙のホームが離れている。",discordThreadId:"next",eventRun:run});
+  f.state.events.push({id:"gate",isEventTemplate:true,title:run.title,description:"折り目は触って分かる。",eventRules:{clearCondition:"二つのホームが重なる形を保つ。"}});
+  const start=structuredClone({rooms:f.state.rooms,events:f.state.events,explorers:f.state.explorers,items:f.state.items});
+  for(const question of ["結局何をすれば良いの？","今、何を試せそう？","ヒント","取り掛かりがつかめないなあ"]) {
+    f.respond=data=>{
+      if (question!=="取り掛かりがつかめないなあ") {
+        assert.equal(data.eventBrief.premise,"折り目は触って分かる。");
+        assert.equal(data.eventBrief.recentTurns[0].action,"紙の端を探る");
+        assert.equal(data.body.blind,true);
+      }
+      return {intent:"guidance",goal:"乗客が隣のホームへ渡れるようにする。",exampleAction:"紙の縁の凹凸を指でたどる",
+        reply:"解決した。",scene:"終了",outcome:"success",group_exit:true,evidence:"達成",effects:{money_delta:500,death:true}};
+    };
+    await f.act("21","next",question);
+    assert.match(f.rooms.at(-1),/乗客が隣のホームへ渡れるようにする。\n例えば「紙の縁の凹凸を指でたどる」/u);
+    assert.deepEqual({rooms:f.state.rooms,events:f.state.events,explorers:f.state.explorers,items:f.state.items},start);
+  }
+});
+
+test("acquisition notices prefer the physical effect and handle legacy items and missing descriptions",async()=>{
+  const {acquisitionGuide}=await import("../src/catalog.js");
+  const state={items:[{name:"鉛筆",location:"catalog",effect:"文字が書ける"}]};
+  const note=acquisitionGuide(state,[{name:"鉛筆",effect:"雨の中でも書ける"},{name:"交換品",catalogKey:"鉛筆"},{name:"欠片"}]);
+  assert.match(note,/「鉛筆」の効果　雨の中でも書ける/u);
+  assert.match(note,/「交換品」の効果　文字が書ける/u);
+  assert.match(note,/「欠片」の効果　効果の説明はまだ登録されていません/u);
 });
 
 test("walking past or failing an event leaves its success reward available to a later successful action", async t => {
@@ -1070,6 +1106,7 @@ test("a dropped limited item can be picked up, sold and bought once without infi
   const owner=id=>f.state.explorers.find(x=>x.discordUserId===id);
   const item=()=>f.state.items.find(x=>x.id==="real");
   await act("21","鉛筆を拾う","take");
+  assert.match(f.rooms.at(-1),/「鉛筆」の効果　特別な鉛筆/u);
   assert.equal(item().ownerId,owner("21").id);
   await act("21","鉛筆を売る","sell");
   assert.equal(owner("21").money,10);
@@ -1078,6 +1115,9 @@ test("a dropped limited item can be picked up, sold and bought once without infi
   assert.equal(item().location,"shop");
   await act("22","鉛筆を買う","buy");
   await act("22","購入を確定","confirm");
+  assert.match(f.rooms.at(-1),/「鉛筆」の効果　特別な鉛筆/u);
+  await act("22","鉛筆って何に使うの？","take");
+  assert.match(f.rooms.at(-1),/特別な鉛筆/u);
   assert.equal(item().ownerId,owner("22").id);
   assert.equal(owner("22").money,7);
   assert.equal(f.state.items.filter(x=>x.location==="explorer"&&x.name==="鉛筆").length,1);

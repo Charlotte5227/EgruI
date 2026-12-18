@@ -4,7 +4,8 @@ import { askAI, buildKnowledgeContext, rulebookStatus } from "./ai.js";
 import { applyEventDeath, BASE_ITEMS, createAiHandoff, findRoomForThread, introduce, moveByText, refreshRoomDoorPrices } from "./commands.js";
 import { ensureRoomThread, moveExplorerChannelToGraveyard } from "./discord-world.js";
 import { eventClearRules, settleEventTurn } from "./event-sessions.js";
-import { productList } from "./catalog.js";
+import { eventBrief, formatEventGuidance, guidanceInstructions, wantsEventGuidance } from "./event-guidance.js";
+import { acquisitionGuide, productList } from "./catalog.js";
 import { runRoomSerial } from "./room-queue.js";
 import { active, characterChannel, body, perceivedView, readAudioGuide, roomView, senses, settings } from "./perception.js";
 import { currentQuote, cancelTrade, trade, takeItem, salesFor } from "./shop.js";
@@ -349,18 +350,40 @@ function makeContext(message, guild, channel, state, room, explorer, text, scope
   return ctx;
 }
 
+async function explainEvent(ctx, result, brief) {
+  const text = formatEventGuidance(result);
+  const fresh = await ctx.stateClient.read();
+  const actor = fresh.explorers?.find(x=>active(x) && x.id===ctx.explorer.id);
+  const room = fresh.rooms?.find(r=>active(r) && r.id===ctx.room.id);
+  if (!room || actor?.locationId!==room.id || actor.arrivalId!==ctx.explorer.arrivalId ||
+      JSON.stringify(eventBrief(fresh,room))!==JSON.stringify(brief) ||
+      JSON.stringify(body(fresh,actor))!==JSON.stringify(body(ctx.state,ctx.explorer)))
+    return ctx.reply("説明を作る間に状況が変わりました。今の場所で改めて聞いてください。");
+  return ctx.reply(text);
+}
+
 async function playEvent(ctx, ordinary) {
   const { room, explorer, state, config } = ctx;
   const run = room.eventRun;
   ctx.clearRules = eventClearRules(state, run);
   const actorBody = body(state,explorer);
   const declared = actorBody.carried.filter(i=>!i.packedIn && declaredTool(ctx.text,i.name));
+  const brief = eventBrief(state,room);
   let result;
   try {
     if (!rulebookStatus().loaded) throw Error("ルールブックが未読込です。");
+    if (wantsEventGuidance(ctx.text)) {
+      const raw = await askAI({config,role:"progress",task:"progress",category:"eventPlay",
+        operatorSettings:settings(state),judgment:{...ctx,kind:"event-effect"},
+        system:senses+"\n"+guidanceInstructions+"\n説明を求められている。場面を進めず、同じ質問には直前と違う言い方で答える。JSONのみ {\"goal\":\"目的\",\"exampleAction\":\"試せる一手\"}",
+        input:JSON.stringify({eventBrief:brief,body:actorBody,question:ctx.text,recent:(await dialogue(ctx)).history})});
+      const answer = JSON.parse(raw.slice(raw.indexOf("{"),raw.lastIndexOf("}")+1));
+      return await explainEvent(ctx,answer,brief);
+    }
     const raw = await askAI({ config, role: "progress", task: "progress", category: "eventPlay",
       operatorSettings: settings(state), judgment: { ...ctx, kind: "event-effect" },
-      system: senses + " あなたはイベントの進行役。登録内容・裁定・実際の身体と道具に沿って、探索者の行動に応え、今何が起きたかと次に働きかけられる状況を描く。" +
+      system: senses + "\nあなたはイベントの進行役。登録内容・裁定・実際の身体と道具に沿って、探索者の行動に応え、今何が起きたかと次に働きかけられる状況を描く。" +
+        "目的や進め方の説明だけを求める発言はintent:guidanceとgoal・exampleActionを返す。今の目的を平易な一文で、身体と状況に合う具体的な一手を対象＋動作で例示。正解・報酬は伏せ、行動結果は付けない。実際の行動宣言にはintent:action。途中ならreplyに、変わった点とそこから試せる具体的な一手を自然に添える。" +
         "body.carriedには本人が使える携帯品の名前・effect・現在の状態が入る。道具を使う提案はその説明と状況に照らし、成立する工夫は進行や達成の根拠にする。白紙の切符の免除対象は階層間の扉代だけ。" +
         "今回の使用品はusedItemsに実名で列挙。本人が今回使うと宣言した道具だけが使用可能。所持・装着・効果の質問は新たな操作への同意にはならない。過去に実行済みの作業は舞台の状態として扱い、再使用・再消費しない。" +
         "clearConditionがあれば今回のクリア条件、clearSceneは達成時の描写。未設定なら登録内容から自然な結末を判断し、追加の謎や合言葉を作らない。" +
@@ -370,13 +393,14 @@ async function playEvent(ctx, ordinary) {
         "replyはこの探索者が知覚できる描写。sceneには今後参加する人向けの共有可能な舞台の現状だけを記す。解答、隠し条件、個人の秘密は伏せる。" +
         "効果は完了時に行動と設定に即して決める。指定ルールを優先し、資料にない罰や報酬を作らない。迷ったらneeds_operator=true。" +
         "報酬品は成功時のみBotが付与して通知する。replyとsceneでは報酬の受け渡しを確定したり、拾うよう促したりしない。" +
-        'JSONのみ {"reply":"描写","scene":"現在の舞台","outcome":"ongoing","usedItems":[],"evidence":"","group_exit":false,"needs_operator":false,"uncertainty":"","effects":{"money_delta":0,"add_missing_parts":[],"restore_parts":[],"item_rewards":[],"death":false}}',
-      input: JSON.stringify({ habits: (await recall(ctx)).habits, event: run.title, premise: run.premise, rules: { ...run.rules, ...ctx.clearRules }, scene: room.description,
+        '説明への返答は {"intent":"guidance","goal":"目的","exampleAction":"試せる一手"}。行動への返答は {"intent":"action","reply":"描写","scene":"現在の舞台","outcome":"ongoing","usedItems":[],"evidence":"","group_exit":false,"needs_operator":false,"uncertainty":"","effects":{"money_delta":0,"add_missing_parts":[],"restore_parts":[],"item_rewards":[],"death":false}}。JSONのみ。',
+      input: JSON.stringify({ habits: (await recall(ctx)).habits, event: run.title, premise: brief.premise, rules: { ...run.rules, ...ctx.clearRules }, scene: room.description,
         publicTurns: run.turns, recent: (await dialogue(ctx)).history,
         peoplePresent: state.explorers.filter(x => active(x) && x.status === "探索中" && x.locationId === room.id).length,
         body: {...actorBody,carried:actorBody.carried.filter(i=>i.worn || declared.includes(i))}, money: explorer.money, actorId: explorer.id, action: ctx.text,
         ordinaryRewards: productList(state, BASE_ITEMS).map(x => x.name), knowledge: buildKnowledgeContext(run.title + " " + ctx.text) }) });
     const turn = JSON.parse(raw.slice(raw.indexOf("{"), raw.lastIndexOf("}") + 1));
+    if (turn.intent==="guidance") return await explainEvent(ctx,turn,brief);
     if (Array.isArray(turn.usedItems) && turn.usedItems.some(name=>!declared.some(i=>i.name===name)))
       return ctx.reply("道具を使う場合は、使う品とその使い方を教えてください。");
     if (turn.needs_operator || typeof turn.reply !== "string" || !turn.reply.trim())
@@ -418,6 +442,8 @@ async function playEvent(ctx, ordinary) {
     }
   };
   await notify(["**イベント終了（" + outcome.outcomeLabel + "）　" + run.title + "**", response, destination.name + "へ移動しました。次は移動先のスレッドで行動してください。/status でも現在地を確認できます。"].join("\n"));
+  const rewards = (outcome.grantedIds || []).map(id=>result.state.items.find(item=>item.id===id)).filter(Boolean);
+  if (rewards.length) await notify(acquisitionGuide(result.state,rewards));
   let thread;
   const failed = [];
   const invited = [];
@@ -452,7 +478,7 @@ async function execute(ctx) {
     if (/^(?:一覧|停止|削除|編集|再開)/u.test(request)) return ctx.reply("記憶の確認・変更は /memo で行えます。");
     return ctx.reply(await manageMemo(ctx, request));
   }
-  const inspectItem = ctx.text.match(/^(?:手持ちの|所持している)?[「『]?(.+?)[」』]?の(?:効果|使い方|説明)(?:は|って何|を(?:確認(?:する|します)?|読む|見る|教えて(?:ください)?))?[?？。！!]*$/u);
+  const inspectItem = ctx.text.match(/^(?:手持ちの|所持している)?[「『]?(.+?)[」』]?(?:の(?:効果|使い方|説明)(?:は|って何|を(?:確認(?:する|します)?|読む|見る|教えて(?:ください)?))?|(?:って|は)(?:何に使う|どう使う|どんな効果)(?:の|のかな|んですか|ですか)?)[?？。！!]*$/u);
   if (inspectItem) {
     const carried = body(ctx.state,ctx.explorer).carried.filter(i=>clean(i.name)===clean(inspectItem[1]));
     if (carried.length) {
