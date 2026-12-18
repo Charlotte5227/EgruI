@@ -34,7 +34,7 @@ export function enterRouteEvent(state, { source, door, doorNumber, destination, 
   let room = reusableEventRoom(state, source.id, doorNumber, destination.id, template.id, time);
   const depth = (source.isInitial ? 0 : Number(source.depth || 0)) + 1;
   if (!matchesEvent(state, actor, depth, price, template, room?.id) ||
-      !passesDoorRate(template, source.id, doorNumber, price, Boolean(room))) return null;
+      !passesDoorRate(state,template, source.id, doorNumber, price, Boolean(room))) return null;
   if (!room) {
     const opening = route.opening || "扉の先で行く手に異変が起きている。Botに何を確かめたいか伝えてください。";
     room = { id: randomUUID(), code: generateRoomCode(state.rooms), name: "イベント・" + template.title,

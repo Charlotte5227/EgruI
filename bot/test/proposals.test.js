@@ -171,3 +171,32 @@ test("the optional pool gets one stable draw per door regardless of pool size",a
   }
   assert.ok(hits>1800 && hits<2200);
 });
+
+test("the shared percentage applies to new and existing optional routes, after explicit rules",async()=>{
+  const {eventsForDoor,passesDoorRate}=await import("../src/event-rules.js");
+  const event={id:"fog",isEventTemplate:true}, actor={id:"p"}, source={id:"room",depth:4};
+  const setting={id:"event-frequency",percent:0}, state={events:[event],operatorSettings:[setting]};
+  const pick=door=>eventsForDoor(state,actor,source,500,door).choices;
+  for(const percent of [0,12.5,100]){
+    setting.percent=percent;
+    let hits=0;
+    for(let door=1;door<=4000;door++){
+      const hit=pick(door).length===1;
+      assert.equal(passesDoorRate(state,event,source.id,door,500),hit);
+      if(hit)hits++;
+    }
+    if(percent===12.5)assert.ok(hits>400&&hits<600);
+    else assert.equal(hits,percent===0?0:4000);
+  }
+  setting.percent=0;
+  assert.ok(passesDoorRate(state,event,source.id,1,500,true));
+  event.eventRules={normalChance:100};
+  assert.deepEqual(pick(1),[event]);
+  event.eventRules={trigger:"fixed",fixedDepth:5};
+  assert.deepEqual(pick(1),[event]);
+  setting.percent=100;
+  event.eventRules={normalChance:0};
+  assert.deepEqual(pick(1),[]);
+  state.events=[];
+  assert.deepEqual(pick(1),[]);
+});

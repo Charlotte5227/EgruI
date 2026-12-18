@@ -33,12 +33,16 @@ function doorRoll(roomId, doorNumber, eventId, purpose) {
   return createHash("sha256").update(seed).digest().readUInt32BE() / 2**32;
 }
 
-const defaultEventSlot = (sourceId, doorNumber) => doorRoll(sourceId, doorNumber, null, "optional-slot") < 0.20;
+function defaultEventSlot(state, sourceId, doorNumber) {
+  const percent = state.operatorSettings?.find(row => row.id === "event-frequency")?.percent;
+  const rate = Number.isFinite(percent) && percent >= 0 && percent <= 100 ? percent : 20;
+  return doorRoll(sourceId, doorNumber, null, "optional-slot") < rate / 100;
+}
 
-export function passesDoorRate(event, sourceId, doorNumber, price, joining = false) {
+export function passesDoorRate(state, event, sourceId, doorNumber, price, joining = false) {
   const rate = event.eventRules?.[rateKeyForDoor(price)];
   if (event.eventRules?.trigger === "fixed") return true;
-  if (rate == null || rate === "") return joining || defaultEventSlot(sourceId,doorNumber);
+  if (rate == null || rate === "") return joining || defaultEventSlot(state,sourceId,doorNumber);
   if (!Number.isFinite(rate) || rate < 0 || rate > 100) throw Error("イベント「"+event.title+"」の出現率を確認してください。");
   return doorRoll(sourceId, doorNumber, event.id, "chance") < rate / 100;
 }
@@ -54,13 +58,13 @@ export function eventsForDoor(state,actor,source,price,doorNumber=1){
   if (!fixed.length) for (const event of candidates) {
     const rate = event.eventRules?.[key];
     if (rate == null || rate === "") { unconfigured.push(event); continue; }
-    if (!passesDoorRate(event,source.id,doorNumber,price)) continue;
+    if (!passesDoorRate(state,event,source.id,doorNumber,price)) continue;
     const priority = doorRoll(source.id,doorNumber,event.id,"tie");
     if (priority < best || (priority === best && event.id < winner.id)) { best = priority; winner = event; }
   }
   const required = fixed[0] || winner;
   let choices = required ? [required] : [];
-  if (!required && unconfigured.length && defaultEventSlot(source.id,doorNumber)) {
+  if (!required && unconfigured.length && defaultEventSlot(state,source.id,doorNumber)) {
     choices = unconfigured;
     if (choices.length > 1) {
       const last = (state.events || []).reduce((latest, row) =>

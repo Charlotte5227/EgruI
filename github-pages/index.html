@@ -1531,7 +1531,45 @@ function itemLocation(x){let keeper=data.keepers.find(k=>k.id===x.shopKeeperId);
 function economy(){let savings=data.savings.filter(x=>!x.voided&&!x.archived&&(!query||matchesWords(query,[x.name,x.kind,getName('room',x.roomId),getName('explorer',x.placedBy),x.status,x.notes,x.id]))),keepers=data.keepers.filter(x=>!x.voided&&!x.archived&&(!query||JSON.stringify(x).toLowerCase().includes(query.toLowerCase())));return heading('売買・貯蓄','店員の収支、取引、貯蓄と残留物を管理','<button class="btn primary" data-bulk="">まとめ買い</button><button class="btn" data-store="place">＋ 貯蓄を設置</button>'+btn('手動で記録','add-saving')+btn('＋ 店員','add-keeper'))+searchbar((savings.length+keepers.length)+' 件')+'<div class="grid dash-grid"><section class="card"><div class="card-head"><h2>貯蓄・残留物</h2><button class="link" data-store="place">設置</button></div>'+(savings.length?'<div class="quick-list">'+savings.map(x=>'<div class="quick-item saving-row"><div><strong>'+esc(x.name||x.kind)+' · '+esc(x.status||'未設定')+(installed(x)?' <span class="badge green">連携中</span>':'')+'</strong><small>'+esc(getName('room',x.roomId))+' · 設置者 '+esc(getName('explorer',x.placedBy))+' · '+fmt(x.amount)+(installed(x)?' · 品 '+esc(String(x.itemId).slice(-6)):'')+'</small></div><div class="safe-actions">'+storageActions(x)+'<button class="btn small" data-edit="saving" data-id="'+x.id+'">編集</button></div></div>').join('')+'</div>':empty('貯蓄の記録はありません','貯金箱・タンス・金庫・残留物を記録できます。'))+'</section><section class="card"><div class="card-head"><h2>店員</h2><button class="link" data-action="add-keeper">追加</button></div>'+(keepers.length?'<div class="quick-list">'+keepers.map(x=>'<div class="quick-item"><div><strong>'+esc(x.name)+'</strong><small>'+esc(getName('room',x.roomId))+' · 所持金 '+fmt(x.money)+'</small></div><button class="btn small" data-edit="keeper" data-id="'+x.id+'">編集</button></div>').join('')+'</div>':empty('店員の記録はありません','部屋ごとの店員と所持金を記録できます。'))+'</section></div><section class="card" style="margin-top:18px"><div class="card-head"><h2>身体部位の買取価格（参照・万円）</h2></div><div class="table-wrap"><table class="ref-table"><thead><tr><th>部位</th><th>価格</th></tr></thead><tbody>'+BUYBACK.map(x=>'<tr><td>'+x[0]+'</td><td>'+x[1]+'</td></tr>').join('')+'</tbody></table></div><p class="footnote">両目・両耳・両肺の一括価格は同時売却時のみ。腕・足の一括価格は指がすべて揃っている場合のみ。欠損部位は対象外です。店員の所持金は参考表示のみで、取引は自動確定しません。</p></section><section class="card" style="margin-top:18px"><div class="card-head"><h2>取引・イベント履歴</h2><button class="link" data-action="add-event">出来事を記録</button></div>'+eventPreview()+'</section>'}
 function eventPreview(){let list=data.events.filter(x=>!x.isEventTemplate).slice().sort((a,b)=>(b.at||'').localeCompare(a.at||'')).slice(0,6);return list.length?'<div class="timeline">'+list.map(eventLine).join('')+'</div>':empty('取引・イベントはありません','内容は運営が自由記述で記録します。')}
 function eventLine(e){return '<div class="event"><div class="event-dot"></div><div><p><strong>'+esc(e.title)+'</strong>　'+esc(e.kind||'記録')+'</p><p>'+esc(e.description||'')+'</p><small>'+new Date(e.at).toLocaleString('ja-JP')+' · '+esc(getName('explorer',e.explorerId))+' · '+esc(getName('room',e.roomId))+'</small></div></div>'}
-function history(){let items=rewardProducts(),a=data.audit,templates=data.events.filter(x=>x.isEventTemplate&&!x.archived&&!x.voided);return heading('履歴・イベント候補','発生履歴、固定イベント、任意イベントを管理',btn('＋ 出来事を記録','add-event','primary'))+'<section class="card"><div class="card-head"><h2>イベント候補リスト</h2><button class="link" data-action="add-template">候補を追加</button></div><p class="footnote">固定イベントは指定深度で条件を満たしたときに発生します。任意イベントは、扉の価格や状況を見てAIが選ぶ場合があり、何も起きず次の部屋へ進むこともあります。価格帯別の出現率を設定した候補はBotが抽選します。</p>'+(templates.length?'<div class="quick-list">'+templates.map(x=>'<div class="quick-item"><div><strong>'+esc(x.title)+'</strong><small>'+esc(eventLabel(x,items))+'</small><small>'+esc(x.priceGuidance||'価格目安なし')+' · '+esc(x.description||'')+'</small></div><button class="btn small" data-edit="event" data-id="'+x.id+'">編集</button></div>').join('')+'</div>':empty('イベント候補はありません','必要になったときに候補を追加できます。'))+'</section>'+(a.length?'<div class="card" style="margin-top:18px"><div class="timeline">'+a.map(x=>'<div class="event"><div class="event-dot"></div><div><p><strong>'+esc(x.label)+'</strong>　'+statusBadge(x.type)+'</p><p>'+esc(x.action)+' · '+esc(x.details)+'</p><small>'+new Date(x.at).toLocaleString('ja-JP')+' · '+esc(x.actor||'運営者')+'</small></div></div>').join('')+'</div></div>':empty('変更履歴はまだありません','記録を保存すると履歴に残ります。'))+'<section class="card" style="margin-top:18px"><div class="card-head"><h2>発生した出来事・取引</h2><button class="link" data-action="add-event">記録を追加</button></div>'+eventPreview()+'</section>'}
+function eventFrequencyForm(){
+  const setting=data.operatorSettings?.find(row=>row.id==='event-frequency');
+  const rate=setting?.percent;
+  const current=Number.isFinite(rate)&&rate>=0&&rate<=100?rate:20;
+  return '<section class="card"><div class="card-head"><h2>通常イベントの出現率</h2></div>'+
+    '<form id="eventFrequency" data-version="'+esc(setting?._version||0)+'" style="padding:0 18px 16px">'+
+    '<p class="field-hint">固定イベントや価格帯別の抽選で当選がないとき、個別の出現率が空欄の候補をまとめて抽選します。初期値は20%（扉約5枚に1回）です。</p>'+
+    '<label><span class="field-label">扉1枚あたりの出現率（%）</span><input class="field" style="max-width:9em" name="percent" type="number" min="0" max="100" step="any" required value="'+current+'"></label> '+
+    '<button class="btn" type="submit">出現率を保存</button> <span role="status"></span></form></section>';
+}
+
+document.addEventListener('submit',async e=>{
+  const form=e.target;
+  if(form.id!=='eventFrequency')return;
+  e.preventDefault();
+  const field=form.elements.percent,button=form.querySelector('button'),status=form.querySelector('[role="status"]');
+  if(button.disabled||!form.reportValidity())return;
+  const percent=field.valueAsNumber;
+  if(!Number.isFinite(percent)||percent<0||percent>100){status.textContent='0〜100の数値を入力してください。';return}
+  const row={id:'event-frequency',percent,_version:Number(form.dataset.version)};
+  const audit={id:id(),at:time(),action:'通常イベントの出現率を変更',type:'イベント',label:'通常イベント',details:percent+'%',actor:$('#operator').textContent};
+  button.disabled=field.disabled=true;
+  status.textContent='保存中…';
+  try{
+    const response=await fetch(API_BASE+'/api/state',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({operatorSettings:[row],audit:[audit]})});
+    if(response.status===409)throw Error('ほかの運営が設定を変更しました。再読み込みして最新の値を確認してください。');
+    if(!response.ok)throw Error('保存できませんでした。通信状況を確認してください。');
+    const result=await response.json();
+    const saved=result.state?.operatorSettings?.find(x=>x.id===row.id);
+    if(saved?.percent!==percent)throw Error('保存結果を確認できませんでした。再読み込みして確認してください。');
+    data=result.state;
+    if(page==='history'){
+      render();
+      $('#eventFrequency [role="status"]').textContent=percent+'%で保存しました。';
+    }
+  }catch(err){status.textContent=err.message}finally{button.disabled=field.disabled=false}
+});
+
+function history(){let items=rewardProducts(),a=data.audit,templates=data.events.filter(x=>x.isEventTemplate&&!x.archived&&!x.voided);return heading('履歴・イベント候補','発生履歴、固定イベント、任意イベントを管理',btn('＋ 出来事を記録','add-event','primary'))+eventFrequencyForm()+'<section class="card"><div class="card-head"><h2>イベント候補リスト</h2><button class="link" data-action="add-template">候補を追加</button></div><p class="footnote">固定イベントは指定深度で条件を満たしたときに発生します。任意イベントは、扉の価格や状況を見てAIが選ぶ場合があり、何も起きず次の部屋へ進むこともあります。価格帯別の出現率を設定した候補はBotが抽選します。</p>'+(templates.length?'<div class="quick-list">'+templates.map(x=>'<div class="quick-item"><div><strong>'+esc(x.title)+'</strong><small>'+esc(eventLabel(x,items))+'</small><small>'+esc(x.priceGuidance||'価格目安なし')+' · '+esc(x.description||'')+'</small></div><button class="btn small" data-edit="event" data-id="'+x.id+'">編集</button></div>').join('')+'</div>':empty('イベント候補はありません','必要になったときに候補を追加できます。'))+'</section>'+(a.length?'<div class="card" style="margin-top:18px"><div class="timeline">'+a.map(x=>'<div class="event"><div class="event-dot"></div><div><p><strong>'+esc(x.label)+'</strong>　'+statusBadge(x.type)+'</p><p>'+esc(x.action)+' · '+esc(x.details)+'</p><small>'+new Date(x.at).toLocaleString('ja-JP')+' · '+esc(x.actor||'運営者')+'</small></div></div>').join('')+'</div></div>':empty('変更履歴はまだありません','記録を保存すると履歴に残ります。'))+'<section class="card" style="margin-top:18px"><div class="card-head"><h2>発生した出来事・取引</h2><button class="link" data-action="add-event">記録を追加</button></div>'+eventPreview()+'</section>'}
 const MANAGED={explorer:['explorers','探索者'],room:['rooms','部屋'],item:['items','アイテム'],saving:['savings','貯蓄・残留物'],keeper:['keepers','店員'],event:['events','出来事']};
 function recordById(kind,key){let [collection]=MANAGED[kind]||[];return data[collection]?.find(x=>x.id===key)}
 function referencesTo(targetKind,target){let refs=[],names={audit:'変更履歴',botReceipts:'Bot重複防止記録（最大7日）',botHandoffs:'運営への引き継ぎ',operatorSettings:'Bot設定',aiRulings:'AI判断記録',itemProposals:'アイテム提案'};for(const [collection,list] of Object.entries(data)){if(!Array.isArray(list)||collection==='hardDelete')continue;const managed=Object.entries(MANAGED).find(([,entry])=>entry[0]===collection),kind=managed?.[0]||'',label=managed?.[1][1]||names[collection]||collection;for(const row of list){if(row.id===target.id&&kind===targetKind)continue;const walk=(v,path)=>{if(v===target.id)refs.push({label,kind,collection,row,path});else if(Array.isArray(v))v.forEach((x,i)=>walk(x,path+'['+i+']'));else if(v&&typeof v==='object')Object.entries(v).forEach(([k,x])=>{if(k!=='id'&&k!=='_version')walk(x,path+'.'+k)})};walk(row,'')}}return refs}
@@ -1581,7 +1619,7 @@ function eventPanel(x){
     pick('trigger','発生方法',[['optional','任意 ・ 価格帯別の抽選／AI判断'],['fixed','固定 ・ 指定深度で必ず発生']])+
     pick('frequency','発生回数',[['every','条件に合うたび'],['person','探索者ごとに1回'],['once','セカイで1回']])+
     row('chanceFields', [['cheapChance','最安'],['normalChance','普通'],['highChance','最高']].map(([key,label])=>
-      '<label><span class="field-label">'+label+'の扉の出現率（%）</span><input class="field" type="number" min="0" max="100" step="any" name="ev_'+key+'" value="'+esc(r[key]??'')+'" placeholder="空欄はAI判断"></label>').join('')+
+      '<label><span class="field-label">'+label+'の扉の出現率（%）</span><input class="field" type="number" min="0" max="100" step="any" name="ev_'+key+'" value="'+esc(r[key]??'')+'" placeholder="空欄は通常抽選"></label>').join('')+
       note('未開通の扉で他の発生条件を満たしたときに抽選します。0%は出現なし。固定イベントを優先し、複数当選時は1件を等確率で選びます。すべて外れた場合は、その価格帯が空欄の候補をAIが判断します。'))+
     row('fixedFields',field('fixedDepth','固定する深度','number','例　5')+note('未開通の扉を開くとき、移動前の深度＋1で判定します。追加条件を満たす場合だけ固定発生します。'))+
     group('発生条件',row('rangeFields',field('minDepth','最低深度')+field('maxDepth','最高深度'))+

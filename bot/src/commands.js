@@ -582,6 +582,7 @@ export async function moveByText(i, plan) {
             JSON.stringify(catalogItems(draft))!==JSON.stringify(catalogItems(latest)))return report;
           let fresh;
           try { fresh=eventsForDoor(draft,actor,source,price,doorNumber) } catch {return report}
+          if(Boolean(fresh.choices.length)!==Boolean(eligible.choices.length))return report;
           if(fresh.required?.id!==eligible.required?.id || fresh.fixed?.id!==eligible.fixed?.id || (selectedEvent&&!fresh.choices.some(e=>e.id===selectedEvent.id&&JSON.stringify(e.eventRules)===JSON.stringify(selectedEvent.eventRules))))return report;
         }
         const warped=warpId && draft.rooms.find(x=>x.id===warpId&&!x.archived&&!x.voided&&
