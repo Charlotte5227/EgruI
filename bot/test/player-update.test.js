@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { nextDoorPrice } from "../src/door-prices.js";
+import { nextDoorPrice, doorPriceRanges } from "../src/door-prices.js";
+import { passesDoorRate } from "../src/event-rules.js";
 import { handleCommand, handleModal, refreshRoomDoorPrices } from "../src/commands.js";
 import { initKeeper, keeperPrompt, personality, roomTheme } from "../src/story.js";
 import { initialItemPrice } from "../src/shop.js";
@@ -50,6 +51,26 @@ test("through depth 50 at least one usable door has an ordinary price, including
   const closed={depth:50,doors:Array.from({length:3},()=>({status:"閉鎖",price:2500}))};
   assert.equal(refreshRoomDoorPrices(closed),false);
   assert.equal(refreshRoomDoorPrices({eventRun:{},doors:[]}),false);
+});
+
+test("configured price ranges apply to ordinary guarantees, deep floors and event selection",t=>{
+  const row={id:"door-price-ranges",cheapMin:0,cheapMax:5,normalMin:10,normalMax:10,highMin:15,highMax:45};
+  const state={operatorSettings:[row,{id:"event-frequency",percent:100}]};
+  t.mock.method(Math,"random",()=>0.99999);
+  assert.equal(nextDoorPrice(0,()=>0,doorPriceRanges(state)),0);
+  for(const depth of [0,25,50,51,75]){
+    const room={depth,doors:[{status:"closed",price:99}]};
+    refreshRoomDoorPrices(room,false,state);
+    assert.equal(room.doors[0].price,99);
+    assert.equal(room.doors.some(d=>d.price===10),depth<=50);
+    assert.ok(room.doors.slice(1).every(d=>d.price===10 || d.price>=15 && d.price<=45));
+  }
+  const event={id:"t",eventRules:{cheapChance:0,normalChance:100,highChance:0}};
+  assert.ok(passesDoorRate(state,event,"room",1,10));
+  assert.equal(passesDoorRate(state,event,"room",1,4),false);
+  assert.equal(passesDoorRate(state,event,"room",1,15),false);
+  assert.ok(nextDoorPrice(1000,Math.random,row)>nextDoorPrice(0,Math.random,row));
+  assert.equal(doorPriceRanges({operatorSettings:[{...row,normalMin:4}]}).normalMin,500);
 });
 
 test("each help topic opens from the slash command and returns one private answer", async () => {

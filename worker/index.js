@@ -936,6 +936,50 @@ function roomCards(list,present){
       '<div class="room-meta">生成者：'+esc(getName('explorer',r.creatorId))+'　訪問者：'+esc((r.visitorIds||[]).map(id=>getName('explorer',id)).filter(x=>x!=='—').join('、')||'—')+'</div>'+loreJump('rooms',r,'痕跡 '+(r.traces||[]).length+' 件')+'<div class="doors">'+[0,1,2].map(i=>{let d=(r.doors||[])[i]||{};return '<div class="door"><strong>扉 '+(i+1)+' · '+esc(d.status||'未設定')+'</strong><span>'+esc(d.destinationId?getName('room',d.destinationId):d.warpTo?'ワープ先 '+d.warpTo:'未開封')+'</span></div>'}).join('')+'</div></article>'
   }).join('')+'</div>';
 }
+const doorRangeDefaults={cheapMin:50,cheapMax:200,normalMin:500,normalMax:1000,highMin:2000,highMax:20000};
+function validDoorRanges(r){
+  return Object.keys(doorRangeDefaults).every(k=>Number.isSafeInteger(r[k])&&r[k]>=0) &&
+    r.cheapMin<=r.cheapMax && r.cheapMax<r.normalMin && r.normalMin<=r.normalMax && r.normalMax<r.highMin && r.highMin<=r.highMax;
+}
+function currentDoorRanges(rows){
+  const row=rows?.find(r=>r.id==='door-price-ranges');
+  return row&&validDoorRanges(row)?row:doorRangeDefaults;
+}
+function doorRangeForm(){
+  const ranges=currentDoorRanges(data.operatorSettings);
+  const fields=[['cheap','最安'],['normal','普通'],['high','最高']].map(([key,label])=>
+    '<fieldset style="min-width:0;margin:0 0 10px;border:1px solid #dce6de;border-radius:8px;padding:10px"><legend>'+label+'</legend><div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px">'+
+    [['Min','下限'],['Max','上限']].map(([suffix,title])=>'<label><span class="field-label">'+title+'（万円）</span><input class="field" type="number" min="0" step="1" required aria-label="'+label+'の'+title+'（万円）" name="'+key+suffix+'" value="'+ranges[key+suffix]+'"></label>').join('')+'</div></fieldset>').join('');
+  return '<details class="card" id="doorPriceSettings"><summary style="padding:14px 18px;cursor:pointer"><strong>扉の価格帯を設定</strong></summary>'+
+    '<form id="doorPriceRanges" style="padding:0 18px 16px;max-width:40rem"><p class="field-hint">次の価格抽選から適用します。深度50までは普通の扉が最低1枚出ます。最高の扉は、深くなるほど設定した上限に近づきます。</p>'+
+    fields+'<button type="submit" class="btn primary">価格帯を保存</button> <span role="status" aria-live="polite"></span></form></details>';
+}
+document.addEventListener('submit',async e=>{
+  const form=e.target;
+  if(form.id!=='doorPriceRanges')return;
+  e.preventDefault();
+  const fields=Object.keys(doorRangeDefaults).map(k=>form.elements.namedItem(k));
+  const button=form.querySelector('button'),status=form.querySelector('[role="status"]');
+  if(button.disabled||!form.reportValidity())return;
+  const values=Object.fromEntries(fields.map(f=>[f.name,f.valueAsNumber]));
+  const edits=Object.fromEntries(fields.filter(f=>Number(f.defaultValue)!==f.valueAsNumber).map(f=>[f.name,f.valueAsNumber]));
+  const invalid='各価格は0以上の整数で、下限を上限以下にし、最安・普通・最高の範囲が重ならないようにしてください。';
+  if(!validDoorRanges(values)){status.textContent=invalid;return}
+  if(!Object.keys(edits).length){status.textContent='価格帯は保存済みの設定と同じです。';return}
+  fields.forEach(f=>f.disabled=true);button.disabled=true;status.textContent='保存中…';
+  const auditId=id(),at=time(),actor=$('#operator').textContent;
+  try{
+    data=await queuedSave(latest=>{
+      const previous=latest.operatorSettings?.find(row=>row.id==='door-price-ranges');
+      const row={...currentDoorRanges(latest.operatorSettings),...edits,id:'door-price-ranges',_version:previous?._version||0};
+      if(!validDoorRanges(row))throw Error(invalid);
+      const details='最安 '+row.cheapMin+'〜'+row.cheapMax+'、普通 '+row.normalMin+'〜'+row.normalMax+'、最高 '+row.highMin+'〜'+row.highMax+'万円';
+      return {operatorSettings:[row],audit:[{id:auditId,at,action:'扉の価格帯を変更',type:'ダンジョン',label:'扉の価格帯',details,actor}]};
+    });
+    if(page==='rooms'){render();$('#doorPriceSettings').open=true;$('#doorPriceRanges [role="status"]').textContent='保存しました。次の価格抽選から適用します。'}
+  }catch(err){status.textContent=err.message}finally{fields.forEach(f=>f.disabled=false);button.disabled=false}
+});
+
 function rooms(){
   folderBodies.clear();
   const present=groupRows(data.explorers.filter(isExploring),x=>x.locationId);
@@ -944,7 +988,7 @@ function rooms(){
     ...(present.get(r.id)||[]).map(x=>x.name),...data.keepers.filter(k=>inPlay(k)&&k.roomId===r.id).map(k=>k.name)])));
   const groups=[...groupRows(list,depthOf)].sort(([a],[b])=>a===null?1:b===null?-1:a-b);
   const intro=heading('ダンジョン','深度・部屋名・識別コード・滞在中の探索者・店員で検索できます。',data.rooms.some(r=>r.isInitial&&inPlay(r))?'':btn('＋ 入口を登録','add-room','primary'))+
-    searchbar(list.length+' 部屋').replace('名前・メモを検索','深度・部屋・コード・探索者・店員')+
+    doorRangeForm()+searchbar(list.length+' 部屋').replace('名前・メモを検索','深度・部屋・コード・探索者・店員')+
     '<div class="banner">入口は運営が登録します。扉が開くと行き先の部屋が生成されます。深度が5の倍数のときは入口に帰還できます。</div>';
   if(!list.length)return intro+empty(query?'該当する部屋がありません':'部屋の記録はまだありません',query?'検索条件を変えてください。':'最初の入口部屋を登録してください。');
   const flat=folderViews.rooms.flat;

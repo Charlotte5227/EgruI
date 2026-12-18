@@ -133,7 +133,7 @@ export function settleEventTurn(state, actor, room, turn, ctx, { baseItems, die,
     member.updatedAt = at;
     member.routeNotes = [member.routeNotes, room.name + " → " + destination.name].filter(Boolean).join("\n");
     moved.push(member.id);
-    pricesChanged = refreshPrices(destination) || pricesChanged;
+    pricesChanged = refreshPrices(destination,false,state) || pricesChanged;
   }
   if (!eventOccupants(state, room).length) run.emptySince = time;
   if (success) run.completedIds = [...new Set([...(run.completedIds || []), actor.id, ...moved])];

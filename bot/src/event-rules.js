@@ -1,6 +1,8 @@
 import { createHash } from "node:crypto";
 import { activeRow,catalogItems,itemKey } from "./catalog.js";
 
+import { doorPriceRanges, priceBand } from "./door-prices.js";
+
 const depth=r=>r.isInitial?0:Number(r.depth);
 const within=(value,lo,hi)=>value>=(lo??0)&&value<=(hi??Infinity);
 const names=s=>String(s||"").split(/[,、\n]/u).map(x=>x.trim()).filter(Boolean);
@@ -25,7 +27,7 @@ export function matchesEvent(state,actor,at,price,event,joiningRunId){
 }
 
 // Eligibility uses the prospective floor before any warp, and the balance before paying.
-export const rateKeyForDoor = price => price <= 200 ? "cheapChance" : price <= 1000 ? "normalChance" : "highChance";
+export const rateKeyForDoor = (price, ranges) => priceBand(price,ranges) + "Chance";
 
 // Revalidation and retries must reproduce the original door's draws.
 function doorRoll(roomId, doorNumber, eventId, purpose) {
@@ -39,8 +41,8 @@ function defaultEventSlot(state, sourceId, doorNumber) {
   return doorRoll(sourceId, doorNumber, null, "optional-slot") < rate / 100;
 }
 
-function eventWeight(event, price) {
-  const value = event.eventRules?.[rateKeyForDoor(price)];
+function eventWeight(event, price, ranges) {
+  const value = event.eventRules?.[rateKeyForDoor(price,ranges)];
   if (value == null || value === "") return null;
   if (!Number.isFinite(value) || value < 0 || value > 100)
     throw Error("イベント「"+event.title+"」の選択の重みを確認してください。");
@@ -50,12 +52,13 @@ function eventWeight(event, price) {
 export function passesDoorRate(state, event, sourceId, doorNumber, price, joining = false) {
   // An assigned route keeps its event. Joining an existing session is not a new encounter.
   return joining || event.eventRules?.trigger === "fixed" ||
-    (defaultEventSlot(state, sourceId, doorNumber) && eventWeight(event,price) !== 0);
+    (defaultEventSlot(state, sourceId, doorNumber) && eventWeight(event,price,doorPriceRanges(state)) !== 0);
 }
 
 function optionalChoices(state, actor, source, price, doorNumber, candidates){
   if (!defaultEventSlot(state,source.id,doorNumber)) return [];
-  let pool=candidates.map(event=>({event,weight:eventWeight(event,price)})).filter(row=>row.weight!==0);
+  const ranges=doorPriceRanges(state);
+  let pool=candidates.map(event=>({event,weight:eventWeight(event,price,ranges)})).filter(row=>row.weight!==0);
   if (pool.length>1){
     const last=(state.events||[]).reduce((latest,row)=>
       activeRow(row)&&row.explorerId===actor.id&&row.templateId&&row.eventRoomId&&
