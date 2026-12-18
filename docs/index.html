@@ -296,7 +296,7 @@
 <div class="form-grid">
 <label><span class="field-label">探索者を絞り込む</span><input class="field" name="actorSearch" type="search" placeholder="名前・識別コード"></label>
 <label><span class="field-label">探索者</span><select name="actor" required></select></label>
-<label><span id="assistFilterLabel" class="field-label">アイテムを絞り込む</span><input class="field" name="targetSearch" type="search" placeholder="品名・所持者・所在"></label>
+<label><span id="assistFilterLabel" class="field-label">アイテムを絞り込む</span><input class="field" name="targetSearch" type="search" placeholder="品名・ランク・効果"></label>
 <label><span id="assistTargetLabel" class="field-label">アイテム</span><select name="target" required></select></label>
 </div>
 <label><span class="field-label">理由（任意・履歴に記録）</span><input class="field" name="reason" maxlength="300"></label>
@@ -1516,7 +1516,7 @@ $('#safeForm').addEventListener('submit',async e=>{
 });
 $('#safeDialog').addEventListener('cancel',e=>{if($('#safeForm').querySelector('[data-close]').disabled)e.preventDefault()});
 
-function itemRows(list){const restricted=limitedNames(),linked=linkedSavings(data);return (list.length?'<div class="table-wrap"><table><thead><tr><th>名称</th><th>ランク</th><th>価格</th><th>所在</th><th>所持者</th><th>操作</th></tr></thead><tbody>'+list.map(x=>'<tr><td class="name">'+esc(x.name)+(waitingItem(x)?' <span class="badge amber">設置待ち</span><div class="muted">'+esc(getName('room',acquiredRoom(x)||data.explorers.find(a=>a.id===x.ownerId)?.locationId))+' · 持ち出し不可</div>':'')+((restricted.has(eventKey(x.name))||restricted.has(eventKey(x.catalogKey)))?' <span class="badge green">イベント限定</span>':'')+(x.location==='shop'&&(restricted.has(eventKey(x.name))||restricted.has(eventKey(x.catalogKey)))&&!x.resale&&!x.recoveredBy&&!x.sourceEventId?' <span class="badge amber">通常販売停止</span>':'')+(x.resale?' <span class="badge">中古</span>':'')+(x.wornBy&&x.wornBy===x.ownerId?' <span class="badge green">着用中</span>':'')+(x.conditionNote?'<div class="muted">'+esc(x.conditionNote)+'</div>':'')+'</td><td>'+statusBadge(x.rank||'未設定')+'</td><td>'+((x.price===''||x.price==null)?'未確定':fmt(x.price))+'</td><td>'+esc(itemLocation(x))+'</td><td>'+esc(getName('explorer',x.ownerId))+'</td><td>'+storageItemAction(x)+(canGiveItem(x,linked)?assistButton('give','',x.id,'渡す'):'')+'<button class="btn small" data-edit="item" data-id="'+esc(x.id)+'">編集</button></td></tr>').join('')+'</tbody></table></div>':empty('該当するアイテムはありません','検索条件を変えるか、条件をクリアしてください。'))}
+function itemRows(list){const restricted=limitedNames();return (list.length?'<div class="table-wrap"><table><thead><tr><th>名称</th><th>ランク</th><th>価格</th><th>所在</th><th>所持者</th><th>操作</th></tr></thead><tbody>'+list.map(x=>'<tr><td class="name">'+esc(x.name)+(waitingItem(x)?' <span class="badge amber">設置待ち</span><div class="muted">'+esc(getName('room',acquiredRoom(x)||data.explorers.find(a=>a.id===x.ownerId)?.locationId))+' · 持ち出し不可</div>':'')+((restricted.has(eventKey(x.name))||restricted.has(eventKey(x.catalogKey)))?' <span class="badge green">イベント限定</span>':'')+(x.location==='shop'&&(restricted.has(eventKey(x.name))||restricted.has(eventKey(x.catalogKey)))&&!x.resale&&!x.recoveredBy&&!x.sourceEventId?' <span class="badge amber">通常販売停止</span>':'')+(x.resale?' <span class="badge">中古</span>':'')+(x.wornBy&&x.wornBy===x.ownerId?' <span class="badge green">着用中</span>':'')+(x.conditionNote?'<div class="muted">'+esc(x.conditionNote)+'</div>':'')+'</td><td>'+statusBadge(x.rank||'未設定')+'</td><td>'+((x.price===''||x.price==null)?'未確定':fmt(x.price))+'</td><td>'+esc(itemLocation(x))+'</td><td>'+esc(getName('explorer',x.ownerId))+'</td><td>'+storageItemAction(x)+(canGiveItem(x)?assistButton('give','',tradeKey(x),'渡す'):'')+'<button class="btn small" data-edit="item" data-id="'+esc(x.id)+'">編集</button></td></tr>').join('')+'</tbody></table></div>':empty('該当するアイテムはありません','検索条件を変えるか、条件をクリアしてください。'))}
 function items(){const list=filteredItems();return heading('アイテム','スペースで区切ると複数の条件で検索できます。','<button class="btn primary" data-bulk="">まとめ買い</button>'+btn('＋ アイテムを登録','add-item'))+itemSearch(list.length)+'<div class="split"><section id="itemResults">'+itemLibrary(list)+'</section><section class="card"><div class="card-head"><h2>ランク価格の参照</h2></div><div class="table-wrap"><table class="ref-table"><thead><tr><th>ランク</th><th>参考範囲（万円）</th></tr></thead><tbody>'+RANKS.map(x=>'<tr><td>'+x+'</td><td>'+RANK_RANGE[x]+'</td></tr>').join('')+'</tbody></table></div><p class="footnote">提案段階では名称・レアリティ・効果だけを決めます。初回購入時に店員AIまたは運営が範囲内の価格を決め、成立時に確定価格を記録します。</p></section></div>'}
 function itemLocation(x){let keeper=data.keepers.find(k=>k.id===x.shopKeeperId);return x.location==='saving'?'設置中：'+getName('room',x.roomId):x.location==='room'?'部屋：'+getName('room',x.roomId):x.location==='explorer'?'探索者の所持':x.location==='shop'?'売買所：'+getName('room',x.roomId)+(keeper?' / '+keeper.name:'') :x.location==='catalog'?'採用済みアイテム':'未設定'}
 function economy(){let savings=data.savings.filter(x=>!x.voided&&!x.archived&&(!query||matchesWords(query,[x.name,x.kind,getName('room',x.roomId),getName('explorer',x.placedBy),x.status,x.notes,x.id]))),keepers=data.keepers.filter(x=>!x.voided&&!x.archived&&(!query||JSON.stringify(x).toLowerCase().includes(query.toLowerCase())));return heading('売買・貯蓄','店員の収支、取引、貯蓄と残留物を管理','<button class="btn primary" data-bulk="">まとめ買い</button><button class="btn" data-store="place">＋ 貯蓄を設置</button>'+btn('手動で記録','add-saving')+btn('＋ 店員','add-keeper'))+searchbar((savings.length+keepers.length)+' 件')+'<div class="grid dash-grid"><section class="card"><div class="card-head"><h2>貯蓄・残留物</h2><button class="link" data-store="place">設置</button></div>'+(savings.length?'<div class="quick-list">'+savings.map(x=>'<div class="quick-item saving-row"><div><strong>'+esc(x.name||x.kind)+' · '+esc(x.status||'未設定')+(installed(x)?' <span class="badge green">連携中</span>':'')+'</strong><small>'+esc(getName('room',x.roomId))+' · 設置者 '+esc(getName('explorer',x.placedBy))+' · '+fmt(x.amount)+(installed(x)?' · 品 '+esc(String(x.itemId).slice(-6)):'')+'</small></div><div class="safe-actions">'+storageActions(x)+'<button class="btn small" data-edit="saving" data-id="'+x.id+'">編集</button></div></div>').join('')+'</div>':empty('貯蓄の記録はありません','貯金箱・タンス・金庫・残留物を記録できます。'))+'</section><section class="card"><div class="card-head"><h2>店員</h2><button class="link" data-action="add-keeper">追加</button></div>'+(keepers.length?'<div class="quick-list">'+keepers.map(x=>'<div class="quick-item"><div><strong>'+esc(x.name)+'</strong><small>'+esc(getName('room',x.roomId))+' · 所持金 '+fmt(x.money)+'</small></div><button class="btn small" data-edit="keeper" data-id="'+x.id+'">編集</button></div>').join('')+'</div>':empty('店員の記録はありません','部屋ごとの店員と所持金を記録できます。'))+'</section></div><section class="card" style="margin-top:18px"><div class="card-head"><h2>身体部位の買取価格（参照・万円）</h2></div><div class="table-wrap"><table class="ref-table"><thead><tr><th>部位</th><th>価格</th></tr></thead><tbody>'+BUYBACK.map(x=>'<tr><td>'+x[0]+'</td><td>'+x[1]+'</td></tr>').join('')+'</tbody></table></div><p class="footnote">両目・両耳・両肺の一括価格は同時売却時のみ。腕・足の一括価格は指がすべて揃っている場合のみ。欠損部位は対象外です。店員の所持金は参考表示のみで、取引は自動確定しません。</p></section><section class="card" style="margin-top:18px"><div class="card-head"><h2>取引・イベント履歴</h2><button class="link" data-action="add-event">出来事を記録</button></div>'+eventPreview()+'</section>'}
@@ -1671,14 +1671,20 @@ const canAssist=x=>usableRow(x)&&!['死亡','void'].includes(x.status);
 function assistButton(mode,actor,target,label){
   return '<button type="button" class="btn small" data-assist="'+mode+'" data-actor="'+esc(actor)+'" data-target="'+esc(target)+'">'+esc(label)+'</button>';
 }
-const canGiveItem=(x,linked)=>usableRow(x)&&x.name&&!x.savingId&&x.location!=='saving'&&!linked.has(x.id);
-const copyOnGrant=x=>x.location==='catalog'||(x.location==='shop'&&!isUnit(x)&&!(x.storedAmount>0));
-const linkedSavings=state=>new Set(state.savings.filter(s=>usableRow(s)&&s.itemId).map(s=>s.itemId));
-function giftSource(state,item){
-  if(item.location==='catalog')return '採用済みアイテム';
-  if(item.location==='shop')return '売買所 '+roomText(state.rooms.find(r=>r.id===item.roomId));
-  if(item.ownerId)return '所持者 '+personText(state.explorers.find(x=>x.id===item.ownerId));
-  return item.roomId?roomText(state.rooms.find(r=>r.id===item.roomId)):'所在なし';
+const canGiveItem=item=>usableRow(item)&&Boolean(item.name?.trim());
+function grantTypes(state){
+  const types=new Map();
+  for(const item of state.items){
+    if(!canGiveItem(item))continue;
+    const key=tradeKey(item);
+    if(!types.has(key)||item.location==='catalog')types.set(key,item);
+  }
+  return types;
+}
+
+function grantDefinition(item){
+  return {name:item.name,rank:item.rank||'',effect:item.effect||'',price:item.price??'',catalogKey:tradeKey(item),
+    ...(item.carrySize?{carrySize:item.carrySize}:{}),...(item.eventOnly?{eventOnly:true}:{})};
 }
 
 function assistOrder(state,input){
@@ -1692,20 +1698,16 @@ function assistOrder(state,input){
     return {actor,here,room,furniture,description:personText(actor)+' を移動\n'+roomText(here)+' → '+roomText(room)+
       (furniture.length?'\n設置待ちのタンス・金庫 '+furniture.length+'点も移動します。':'')};
   }
-  const item=state.items.find(x=>x.id===input.target);
-  if(!canGiveItem(item,linkedSavings(state))||item.ownerId===actor.id)throw Error('渡せるアイテムを選択してください。');
-  if(stationaryItem(item)&&!here)throw Error('タンス・金庫を渡すには、先に探索者の現在地を設定してください。');
-  const copy=copyOnGrant(item);
-  const keepers=copy?[]:state.keepers.filter(k=>(k.inventory||[]).some(value=>(value?.id||value)===item.id));
-  const donor=copy?undefined:state.explorers.find(x=>x.id===item.ownerId);
-  return {actor,here,item,copy,keepers,donor,description:item.name+' を '+personText(actor)+' に渡す\n'+
-    giftSource(state,item)+(copy?' から1点を付与':' の現物を移す')};
+  const type=grantTypes(state).get(input.target);
+  if(!type)throw Error('付与するアイテムを選択してください。');
+  const item=grantDefinition(type);
+  return {actor,here,item,description:personText(actor)+' の所持品に「'+item.name+'」を新しく1点追加します。'};
 }
 
 function assistSignature(order){
   const row=x=>x?[x.id,x._version??x.updatedAt??null]:null;
-  return JSON.stringify([order.description,order.copy,row(order.actor),row(order.here),row(order.room),row(order.item),
-    row(order.donor),(order.furniture||order.keepers||[]).map(row)]);
+  if(order.item)return JSON.stringify([order.actor.id,order.actor.name,order.item]);
+  return JSON.stringify([order.description,row(order.actor),row(order.here),row(order.room),order.furniture.map(row)]);
 }
 
 function assistPatch(state,order,reason,transaction,operator){
@@ -1723,29 +1725,10 @@ function assistPatch(state,order,reason,transaction,operator){
     body.items=order.furniture.map(item=>({...item,roomId:order.room.id,updatedAt:at}));
     event.fromRoomId=order.here?.id||'';
   }else{
-    const source=order.item;
-    const owned={ownerId:actor.id,location:'explorer',roomId:stationaryItem(source)?order.here.id:'',operatorGrantId:transaction,updatedAt:at};
-    let item;
-    if(order.copy){
-      item={id:transaction,name:source.name,rank:source.rank||'',effect:source.effect||'',price:source.price??'',
-        catalogKey:tradeKey(source),...(source.carrySize?{carrySize:source.carrySize}:{}),createdAt:at,...owned};
-    }else{
-      item={...source,...owned};
-      delete item.wornBy;
-      delete item.shopKeeperId;
-      body.keepers=order.keepers.map(k=>({...k,inventory:k.inventory.filter(value=>(value?.id||value)!==item.id),updatedAt:at}));
-      if(order.donor){
-        const donor={...order.donor,updatedAt:at};
-        if(source.wornBy===donor.id)rememberLook(donor,action,state.items.filter(x=>x.id!==source.id));
-        body.explorers.push(donor);
-      }
-    }
-    if(stationaryItem(source))body.rooms=[{...order.here,updatedAt:at}];
-    body.items=order.copy?[{...source,updatedAt:at},item]:[item];
+    const item={...order.item,id:transaction,ownerId:actor.id,location:'explorer',
+      roomId:stationaryItem(order.item)?order.here?.id||'':'',operatorGrantId:transaction,createdAt:at,updatedAt:at};
+    body.items=[item];
     event.itemId=item.id;
-    event.sourceItemId=source.id;
-    event.sourceOwnerId=order.donor?.id||'';
-    event.fromRoomId=source.roomId||'';
   }
   body.events=[event];
   body.audit=[{id:transaction,at,action,type:'探索者',label:actor.name,details,actor:operator}];
@@ -1765,18 +1748,18 @@ function assistChoices(field,entries,words,empty){
 function fillAssist(){
   const f=assistForm.elements,isMove=f.mode.value==='move';
   assistChoices(f.actor,data.explorers.filter(canAssist).map(x=>[x.id,personText(x),x.discordUserId]),f.actorSearch.value,'探索者を選択');
-  const linked=linkedSavings(data),recipient=data.explorers.find(x=>x.id===f.actor.value);
+  const recipient=data.explorers.find(x=>x.id===f.actor.value);
   const options=isMove?data.rooms.filter(usableRow).filter(r=>r.id!==recipient?.locationId).sort((a,b)=>Number(a.depth||0)-Number(b.depth||0))
     .map(r=>[r.id,roomText(r),r.code]):
-    data.items.filter(x=>canGiveItem(x,linked)&&(!recipient||x.ownerId!==recipient.id)).sort((a,b)=>a.name.localeCompare(b.name,'ja'))
-      .map(x=>[x.id,x.name+' · '+giftSource(data,x),[x.id,x.rank,x.effect].join(' ')]);
+    [...grantTypes(data).values()].sort((a,b)=>a.name.localeCompare(b.name,'ja'))
+      .map(x=>[tradeKey(x),[x.name,x.rank].filter(Boolean).join(' · '),x.effect]);
   assistChoices(f.target,options,f.targetSearch.value,isMove?'移動先を選択':'アイテムを選択');
   $('#assistFilterLabel').textContent=isMove?'移動先を絞り込む':'アイテムを絞り込む';
   $('#assistTargetLabel').textContent=isMove?'移動先の部屋':'アイテム';
-  f.targetSearch.placeholder=isMove?'部屋名・深度・識別コード':'品名・所持者・所在';
+  f.targetSearch.placeholder=isMove?'部屋名・深度・識別コード':'品名・ランク・効果';
   $('#assistHint').textContent=isMove?
     '扉代なしで移動します。Discordでは、本人が /status を実行すると移動先に入れます。':
-    '登録品や通常商品は1点を付与し、現物は所在や所持者を移します。設置中の入れ物は「売買・貯蓄」で扱えます。';
+    '選んだ品を探索者の所持品に新しく1点追加します。すでに持っている品も追加できます。';
   let preview;
   try{preview=assistOrder(data,{mode:f.mode.value,actor:f.actor.value,target:f.target.value})}catch{}
   $('#assistPreview').textContent=preview?.description||'対象を選択してください。';
@@ -1954,11 +1937,9 @@ function applyAdminExplorerEdit(form,old,next){
     const quantity=Number(read('adminQuantity'));
     if(!item||item.name.length>80||!Number.isInteger(quantity)||quantity<1||quantity>100)
       throw Error('品名は80文字以内、数量は1〜100の整数で指定してください。');
-    if(stationaryItem(item)&&!room)throw Error('タンス・金庫を付与するには現在位置を選択してください。');
     for(let n=0;n<quantity;n++)data.items.unshift({
-      id:id(),name:item.name,rank:item.rank,effect:item.effect||'',price:item.price??'',
-      catalogKey:item.catalogKey||item.name.toLocaleLowerCase('ja'),location:'explorer',ownerId:next.id,
-      roomId:stationaryItem(item)?room.id:'',createdAt:time(),updatedAt:time(),
+      ...grantDefinition(item),id:id(),location:'explorer',ownerId:next.id,
+      roomId:stationaryItem(item)?room?.id||'':'',createdAt:time(),updatedAt:time(),
     });
     log('現人神へアイテムを付与','探索者',next.name,item.name+' × '+quantity);
   }
