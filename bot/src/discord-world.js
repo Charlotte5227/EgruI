@@ -48,13 +48,27 @@ export async function restoreRevivedExplorerChannel({ guild, explorer, state, co
   await channel.setParent(destination, { lockPermissions: false, reason: "現人神の復活。専用チャンネルの閲覧権限を保持。" });
 }
 
+function roomOperatorRole(guild, state, config) {
+  const roleId = settings(state).operatorRoleId || config.operatorRoleIds?.[0];
+  return roleId === guild.id ? null : roleId;
+}
+
 async function inviteCurrentOperators(guild, thread, state, config) {
-  const roleId = settings(state).operatorRoleId || config.operatorRoleIds[0];
+  const roleId = roomOperatorRole(guild, state, config);
   if (!roleId) return;
   const role = await guild.roles.fetch(roleId).catch(() => null);
   for (const member of role?.members?.values() || []) {
     await thread.members.add(member.id).catch(() => {});
   }
+}
+
+async function announceNewRoomThread(guild, thread, state, config) {
+  const roleId = roomOperatorRole(guild, state, config);
+  if (!roleId) return;
+  await thread.send({
+    content: "<@&" + roleId + "> 新しい部屋のプライベートスレッドを作成しました。",
+    allowedMentions: { parse: [], roles: [roleId] },
+  }).catch(error => recordRuntimeError("新規部屋の運営メンション", error, { threadId: thread.id, roleId }));
 }
 
 async function setLayerChannel(stateClient, layer, channelId, actionId) {
@@ -362,6 +376,7 @@ async function connectRoomThread({ guild, roomId, explorerId, userId, stateClien
     await thread.delete("部屋スレッドを状態に保存できなかったため削除").catch(() => {});
     throw new Error(saved.value?.error || "新しい部屋スレッドIDを保存できませんでした。/statusを再実行するか運営へお知らせください。");
   }
+  await announceNewRoomThread(guild, thread, saved.state, config);
   state = await stateClient.read();
   room = (state.rooms || []).find((item) => item.id === roomId && !item.voided && !item.archived) || room;
   await syncArrivalPanel(thread, room, state, stateClient);
@@ -431,6 +446,7 @@ export async function rebuildRoomThread({ guild, roomId, stateClient, config }) 
     await thread.delete("部屋再配置の記録に失敗したため削除").catch(() => {});
     throw new Error(saved.value?.error || "新しいスレッドIDを保存できませんでした。");
   }
+  await announceNewRoomThread(guild, thread, saved.state, config);
   state = await stateClient.read();
   room = (state.rooms || []).find((item) => item.id === roomId && !item.voided && !item.archived) || room;
   await ensureRoomPanel(thread, room, state, stateClient);

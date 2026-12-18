@@ -35,13 +35,13 @@ function fixture(t) {
   const guild = { id: "10", client, roles:{fetch:async()=>null}, members: { fetch: async (id) => ({ user: { id } }) }, channels: {
     fetch: async (id) => channels.get(id),
     create: async ({ permissionOverwrites, name, parent }) => {
-      if (!permissionOverwrites && name === "イベント") {
-        const channel = { id: "events", parentId: parent, name, type: ChannelType.GuildText,
+      if (!permissionOverwrites) {
+        const channel = { id: name === "イベント" ? "events" : "layer-" + name, parentId: parent, name, type: ChannelType.GuildText,
           lockPermissions: async () => {}, send: async () => {}, threads: { create: async options => {
             assert.equal(options.type, ChannelType.PrivateThread);
             assert.equal(options.invitable, false);
             const id = "event-" + channels.size;
-            const thread = { ...channels.get("entry"), id, parentId: "events",
+            const thread = { ...channels.get("entry"), id, parentId: channel.id,
               members: { add: async uid => invites.push([id, uid]) } };
             channels.set(id, thread);
             return thread;
@@ -100,6 +100,38 @@ function fixture(t) {
   });
   return f;
 }
+
+test("new private room threads ping the configured operator role once after saving, including quiet arrivals and rebuilds", async t => {
+  const { ensureRoomThread, rebuildRoomThread } = await import("../src/discord-world.js");
+  const f = fixture(t);
+  const layer = "第2層";
+  f.config.layerCategoryId = "layers";
+  f.config.operatorRoleIds = ["42"];
+  f.state.operatorSettings.push({id:"global", operatorRoleId:"43"});
+  f.state.rooms.push({id:"a", name:"窓辺", depth:2}, {id:"b", name:"中庭", depth:2});
+  const notices = [];
+  const send = f.channels.get("entry").send;
+  f.channels.get("entry").send = async function(payload) {
+    if (payload.allowedMentions?.roles?.length) {
+      assert.equal(this.type, ChannelType.PrivateThread);
+      assert.ok(f.state.rooms.some(room => room.discordThreadId === this.id));
+      notices.push([this.id, payload]);
+    }
+    return send(payload);
+  };
+  const params = {guild:f.guild, stateClient:f.db, config:f.config, roomId:"a", quiet:true};
+  const first = await ensureRoomThread(params);
+  assert.equal(f.channels.get(first.parentId).name, layer);
+  await ensureRoomThread(params);
+  delete f.state.operatorSettings[0].operatorRoleId;
+  const {thread:second} = await rebuildRoomThread({...params, roomId:"b"});
+  assert.equal(second.parentId, first.parentId);
+  assert.deepEqual(notices.map(([id,p]) => [id,p.allowedMentions]), [
+    [first.id,{parse:[], roles:["43"]}], [second.id,{parse:[], roles:["42"]}],
+  ]);
+  assert.match(notices[0][1].content, /<@&43>/);
+  assert.match(notices[1][1].content, /<@&42>/);
+});
 
 test("existing entrance: two explorers get separate guides and share one shop and thread", async (t) => {
   const f = fixture(t);
