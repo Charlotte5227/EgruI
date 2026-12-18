@@ -27,7 +27,7 @@ export function matchesEvent(state,actor,at,price,event,joiningRunId){
 }
 
 // Eligibility uses the prospective floor before any warp, and the balance before paying.
-export const rateKeyForDoor = (price, ranges) => priceBand(price,ranges) + "Chance";
+export const rateKeyForDoor = (price, ranges, door) => priceBand(price,ranges,door) + "Chance";
 
 // Revalidation and retries must reproduce the original door's draws.
 function doorRoll(roomId, doorNumber, eventId, purpose) {
@@ -41,24 +41,24 @@ function defaultEventSlot(state, sourceId, doorNumber) {
   return doorRoll(sourceId, doorNumber, null, "optional-slot") < rate / 100;
 }
 
-function eventWeight(event, price, ranges) {
-  const value = event.eventRules?.[rateKeyForDoor(price,ranges)];
+function eventWeight(event, price, ranges, door) {
+  const value = event.eventRules?.[rateKeyForDoor(price,ranges,door)];
   if (value == null || value === "") return null;
   if (!Number.isFinite(value) || value < 0 || value > 100)
     throw Error("イベント「"+event.title+"」の選択の重みを確認してください。");
   return value;
 }
 
-export function passesDoorRate(state, event, sourceId, doorNumber, price, joining = false) {
+export function passesDoorRate(state, event, sourceId, doorNumber, price, joining = false, door) {
   // An assigned route keeps its event. Joining an existing session is not a new encounter.
   return joining || event.eventRules?.trigger === "fixed" ||
-    (defaultEventSlot(state, sourceId, doorNumber) && eventWeight(event,price,doorPriceRanges(state)) !== 0);
+    (defaultEventSlot(state, sourceId, doorNumber) && eventWeight(event,price,doorPriceRanges(state),door) !== 0);
 }
 
 function optionalChoices(state, actor, source, price, doorNumber, candidates){
   if (!defaultEventSlot(state,source.id,doorNumber)) return [];
   const ranges=doorPriceRanges(state);
-  let pool=candidates.map(event=>({event,weight:eventWeight(event,price,ranges)})).filter(row=>row.weight!==0);
+  let pool=candidates.map(event=>({event,weight:eventWeight(event,price,ranges,source.doors?.[doorNumber-1])})).filter(row=>row.weight!==0);
   if (pool.length>1){
     const last=(state.events||[]).reduce((latest,row)=>
       activeRow(row)&&row.explorerId===actor.id&&row.templateId&&row.eventRoomId&&

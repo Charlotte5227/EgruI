@@ -10,21 +10,41 @@ export function doorPriceRanges(state) {
 
 const between = (low, high, random) => low + Math.floor(random() * (high - low + 1));
 export const ordinaryPrice = (price,ranges=defaults) => Number(price)>=ranges.normalMin && Number(price)<=ranges.normalMax;
-export const drawOrdinaryPrice = (random=Math.random,ranges=defaults) => between(ranges.normalMin,ranges.normalMax,random);
-export function priceBand(price,ranges=defaults) {
+export function priceBand(price,ranges=defaults,door) {
+  if (door && door.bandPrice===Number(price) && ["cheap","normal","high"].includes(door.priceBand)) return door.priceBand;
   return price<=ranges.cheapMax ? "cheap" : price<=ranges.normalMax ? "normal" : "high";
 }
 
-export function nextDoorPrice(depth, random = Math.random, ranges=defaults) {
-  const d = Math.max(0, Math.floor(Number(depth) || 0));
-  const cheapChance = 0.55 * Math.max(0, 1 - d / 25);
-  const highChance = d < 25 ? 0.08 + 0.32 * d / 25 : Math.min(1, 0.40 + 0.60 * (d - 25) / 50);
-  const roll = random();
-  if (roll < cheapChance) return between(ranges.cheapMin,ranges.cheapMax,random);
-  if (d < 75 && roll < 1 - highChance) return drawOrdinaryPrice(random,ranges);
-
-  const span = ranges.highMax-ranges.highMin;
-  const low = ranges.highMin + Math.floor(span * (d / (d + 100)));
-  const high = Math.min(ranges.highMax, low + Math.floor(span * (30+d) / 180));
-  return between(low,high,random);
+const defaultDepths = {cheapEnd:24,normalEnd:74,highEnd:null,caps:[]};
+const whole = n=>Number.isSafeInteger(n) && n>=0;
+export function doorDepthRules(state) {
+  const row=state?.operatorSettings?.find(s=>s.id==="door-depth-rules");
+  if (!row) return defaultDepths;
+  const ends=[row.cheapEnd,row.normalEnd,row.highEnd];
+  if (!ends.includes(null) || !ends.every(n=>n===null || whole(n)) || !Array.isArray(row.caps) ||
+      !row.caps.every((c,i)=>c && whole(c.through) && whole(c.max) && (!i || c.through>row.caps[i-1].through))) return defaultDepths;
+  return row;
 }
+export function drawDoor(depth, random=Math.random, ranges=defaults, rules=defaultDepths, forceNormal=false) {
+  const d = Math.max(0, Math.floor(Number(depth) || 0));
+  const available = band=>rules[band+"End"]===null || d<=rules[band+"End"];
+  const cheap = 0.55 * Math.max(0,1-d/25);
+  const high = d<25 ? 0.08+0.32*d/25 : Math.min(1,0.4+0.6*(d-25)/50);
+  const cheapWeight=available("cheap") ? Math.max(0.02,cheap) : 0;
+  const normalWeight=available("normal") ? Math.max(0.01,1-cheap-high) : 0;
+  const highWeight=available("high") ? high : 0;
+  const roll=random()*(cheapWeight+normalWeight+highWeight);
+  const band=forceNormal ? "normal" : roll<cheapWeight ? "cheap" : roll<cheapWeight+normalWeight ? "normal" : "high";
+  let low=ranges[band+"Min"], upper=ranges[band+"Max"];
+  if (band==="high") {
+    const span=upper-low;
+    low+=Math.floor(span*(d/(d+100)));
+    upper=Math.min(upper,low+Math.floor(span*(30+d)/180));
+  }
+  const cap=rules.caps.find(c=>d<=c.through);
+  if (cap) {low=Math.min(low,cap.max);upper=Math.min(upper,cap.max);}
+  const price=between(low,upper,random);
+  return {price,priceBand:band,bandPrice:price};
+}
+
+export const nextDoorPrice = (depth,random,ranges)=>drawDoor(depth,random,ranges).price;

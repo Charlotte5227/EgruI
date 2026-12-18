@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { nextDoorPrice, doorPriceRanges } from "../src/door-prices.js";
-import { passesDoorRate } from "../src/event-rules.js";
+import { eventsForDoor, passesDoorRate } from "../src/event-rules.js";
 import { handleCommand, handleModal, refreshRoomDoorPrices } from "../src/commands.js";
 import { initKeeper, keeperPrompt, personality, roomTheme } from "../src/story.js";
 import { initialItemPrice } from "../src/shop.js";
@@ -71,6 +71,34 @@ test("configured price ranges apply to ordinary guarantees, deep floors and even
   assert.equal(passesDoorRate(state,event,"room",1,15),false);
   assert.ok(nextDoorPrice(1000,Math.random,row)>nextDoorPrice(0,Math.random,row));
   assert.equal(doorPriceRanges({operatorSettings:[{...row,normalMin:4}]}).normalMin,500);
+});
+
+test("inclusive depth cutoffs and tiered price caps keep the original door type for events",t=>{
+  const policy={id:"door-depth-rules",cheapEnd:1,normalEnd:null,highEnd:4,caps:[{through:3,max:75},{through:6,max:150}]};
+  const event={id:"high",isEventTemplate:true,eventRules:{cheapChance:0,normalChance:0,highChance:100}};
+  const state={operatorSettings:[policy,{id:"event-frequency",percent:100}],events:[event]};
+  let sample=0.99999;
+  t.mock.method(Math,"random",()=>sample);
+  for (const [depth,max] of [[3,75],[4,150],[5,150],[6,150],[7,1000],[99,1000]]) {
+    const room={id:"source",depth,doors:[]};
+    refreshRoomDoorPrices(room,false,state);
+    assert.ok(room.doors.every(d=>d.price===max));
+    assert.ok(room.doors.some(d=>d.priceBand==="normal"));
+    assert.equal(room.doors.some(d=>d.priceBand==="high"),depth<=4);
+    for (const [i,d] of room.doors.entries()){
+      assert.equal(eventsForDoor(state,{},room,d.price,i+1).choices.includes(event),d.priceBand==="high");
+      assert.equal(passesDoorRate(state,event,room.id,i+1,d.price,false,d),d.priceBand==="high");
+    }
+  }
+  sample=0;
+  for(const depth of [1,2]){
+    const room={depth,doors:[]};
+    refreshRoomDoorPrices(room,false,state);
+    assert.equal(room.doors.some(d=>d.priceBand==="cheap"),depth===1);
+  }
+  policy.cheapEnd=null;policy.normalEnd=10;
+  const deep={depth:100,doors:[]};refreshRoomDoorPrices(deep,false,state);
+  assert.ok(deep.doors.every(d=>d.priceBand==="cheap"));
 });
 
 test("each help topic opens from the slash command and returns one private answer", async () => {

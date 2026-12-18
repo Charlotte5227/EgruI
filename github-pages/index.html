@@ -945,28 +945,71 @@ function currentDoorRanges(rows){
   const row=rows?.find(r=>r.id==='door-price-ranges');
   return row&&validDoorRanges(row)?row:doorRangeDefaults;
 }
+const defaultDoorDepths={cheapEnd:24,normalEnd:74,highEnd:null,caps:[]};
+const doorBands=[['cheap','最安'],['normal','普通'],['high','最高']];
+function validDoorDepths(row){
+  const ends=doorBands.map(([key])=>row[key+'End']);
+  const whole=n=>Number.isSafeInteger(n)&&n>=0;
+  return ends.includes(null)&&ends.every(n=>n===null||whole(n))&&Array.isArray(row.caps)&&
+    row.caps.every((c,i)=>c&&whole(c.through)&&whole(c.max)&&(!i||c.through>row.caps[i-1].through));
+}
+function currentDoorDepths(rows){
+  const row=rows?.find(r=>r.id==='door-depth-rules');
+  return row&&validDoorDepths(row)?row:defaultDoorDepths;
+}
+function doorCapRow(cap={}){
+  return '<div data-cap-row style="display:flex;align-items:end;flex-wrap:wrap;gap:8px;margin:8px 0">'+
+    [['through','適用する最終層'],['max','上限（万円）']].map(([key,label])=>'<label style="flex:1;min-width:7em"><span class="field-label">'+label+'</span><input class="field" data-cap="'+key+'" type="number" min="0" step="1" required value="'+(cap[key]??'')+'"></label>').join('')+
+    '<button type="button" class="btn small" data-cap-remove>削除</button></div>';
+}
+document.addEventListener('click',e=>{
+  const form=e.target.closest('#doorPriceRanges');
+  if(!form)return;
+  if(e.target.closest('[data-cap-add]')){
+    const list=form.querySelector('[data-cap-list]');
+    list.insertAdjacentHTML('beforeend',doorCapRow());
+    list.lastElementChild.querySelector('input').focus();
+  }else if(e.target.closest('[data-cap-remove]'))e.target.closest('[data-cap-row]').remove();
+});
 function doorRangeForm(){
   const ranges=currentDoorRanges(data.operatorSettings);
-  const fields=[['cheap','最安'],['normal','普通'],['high','最高']].map(([key,label])=>
+  const depths=currentDoorDepths(data.operatorSettings);
+  const fields=doorBands.map(([key,label])=>
     '<fieldset style="min-width:0;margin:0 0 10px;border:1px solid #dce6de;border-radius:8px;padding:10px"><legend>'+label+'</legend><div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px">'+
-    [['Min','下限'],['Max','上限']].map(([suffix,title])=>'<label><span class="field-label">'+title+'（万円）</span><input class="field" type="number" min="0" step="1" required aria-label="'+label+'の'+title+'（万円）" name="'+key+suffix+'" value="'+ranges[key+suffix]+'"></label>').join('')+'</div></fieldset>').join('');
+    [['Min','下限'],['Max','上限']].map(([suffix,title])=>'<label><span class="field-label">'+title+'（万円）</span><input class="field" type="number" min="0" step="1" required aria-label="'+label+'の'+title+'（万円）" name="'+key+suffix+'" value="'+ranges[key+suffix]+'"></label>').join('')+'</div><label><span class="field-label">出現する最終層（空欄は無制限）</span><input class="field" type="number" min="0" step="1" name="'+key+'End" aria-label="'+label+'の最終層" value="'+(depths[key+'End']??'')+'"></label></fieldset>').join('');
   return '<details class="card" id="doorPriceSettings"><summary style="padding:14px 18px;cursor:pointer"><strong>扉の価格帯を設定</strong></summary>'+
-    '<form id="doorPriceRanges" style="padding:0 18px 16px;max-width:40rem"><p class="field-hint">次の価格抽選から適用します。深度50までは普通の扉が最低1枚出ます。最高の扉は、深くなるほど設定した上限に近づきます。</p>'+
-    fields+'<button type="submit" class="btn primary">価格帯を保存</button> <span role="status" aria-live="polite"></span></form></details>';
+    '<form id="doorPriceRanges" style="padding:0 18px 16px;max-width:40rem"><p class="field-hint">次の価格抽選から適用します。入口は0層です。最終層を含み、その次の層から出現しません。普通の扉は出現対象の深度50まで最低1枚です。最高の扉は、深くなるほど設定した上限に近づきます。</p>'+
+    fields+'<fieldset style="min-width:0;margin:0 0 12px;padding:10px;border:1px solid #dce6de;border-radius:8px"><legend>階層ごとの料金上限</legend>'+
+    '<p class="field-hint">例：5層まで100万円、10層まで300万円とすると、6〜10層は300万円まで。最後の指定より奥は通常料金です。上限が価格帯の下限を下回る場合も、扉の種類を保って料金を上限まで下げます。</p>'+
+    '<div data-cap-list data-original="'+esc(JSON.stringify(depths.caps))+'">'+depths.caps.map(doorCapRow).join('')+'</div><button type="button" class="btn small" data-cap-add>上限を追加</button></fieldset>'+
+    '<button type="submit" class="btn primary">価格帯を保存</button> <span role="status" aria-live="polite"></span></form></details>';
 }
 document.addEventListener('submit',async e=>{
   const form=e.target;
   if(form.id!=='doorPriceRanges')return;
   e.preventDefault();
   const fields=Object.keys(doorRangeDefaults).map(k=>form.elements.namedItem(k));
-  const button=form.querySelector('button'),status=form.querySelector('[role="status"]');
+  const button=form.querySelector('[type="submit"]'),status=form.querySelector('[role="status"]');
   if(button.disabled||!form.reportValidity())return;
+  const depthEdits={};
+  const depths={};
+  for(const [key] of doorBands){
+    const f=form.elements.namedItem(key+'End'),n=f.value===''?null:f.valueAsNumber;
+    depths[f.name]=n;
+    if(n!==(f.defaultValue===''?null:Number(f.defaultValue)))depthEdits[f.name]=n;
+  }
+  const originalCaps=form.querySelector('[data-cap-list]').dataset.original;
+  depths.caps=[...form.querySelectorAll('[data-cap-row]')].map(r=>({through:r.querySelector('[data-cap=through]').valueAsNumber,max:r.querySelector('[data-cap=max]').valueAsNumber})).sort((a,b)=>a.through-b.through);
+  if(JSON.stringify(depths.caps)!==originalCaps)depthEdits.caps=depths.caps;
+  const depthError='最終層は0以上の整数で、少なくとも1種類は無制限にしてください。料金上限には重複しない最終層と0以上の整数の金額が必要です。';
+  if(!validDoorDepths(depths)){status.textContent=depthError;return}
   const values=Object.fromEntries(fields.map(f=>[f.name,f.valueAsNumber]));
   const edits=Object.fromEntries(fields.filter(f=>Number(f.defaultValue)!==f.valueAsNumber).map(f=>[f.name,f.valueAsNumber]));
   const invalid='各価格は0以上の整数で、下限を上限以下にし、最安・普通・最高の範囲が重ならないようにしてください。';
   if(!validDoorRanges(values)){status.textContent=invalid;return}
-  if(!Object.keys(edits).length){status.textContent='価格帯は保存済みの設定と同じです。';return}
-  fields.forEach(f=>f.disabled=true);button.disabled=true;status.textContent='保存中…';
+  if(!Object.keys(edits).length&&!Object.keys(depthEdits).length){status.textContent='価格帯は保存済みの設定と同じです。';return}
+  const controls=[...form.querySelectorAll('input,button')];
+  controls.forEach(f=>f.disabled=true);status.textContent='保存中…';
   const auditId=id(),at=time(),actor=$('#operator').textContent;
   try{
     data=await queuedSave(latest=>{
@@ -974,10 +1017,21 @@ document.addEventListener('submit',async e=>{
       const row={...currentDoorRanges(latest.operatorSettings),...edits,id:'door-price-ranges',_version:previous?._version||0};
       if(!validDoorRanges(row))throw Error(invalid);
       const details='最安 '+row.cheapMin+'〜'+row.cheapMax+'、普通 '+row.normalMin+'〜'+row.normalMax+'、最高 '+row.highMin+'〜'+row.highMax+'万円';
-      return {operatorSettings:[row],audit:[{id:auditId,at,action:'扉の価格帯を変更',type:'ダンジョン',label:'扉の価格帯',details,actor}]};
+      const updates=Object.keys(edits).length?[row]:[];
+      let summary=details;
+      if(Object.keys(depthEdits).length){
+        const previousDepth=latest.operatorSettings?.find(r=>r.id==='door-depth-rules');
+        const current=currentDoorDepths(latest.operatorSettings);
+        if(depthEdits.caps&&JSON.stringify(current.caps)!==originalCaps)throw Error('他の運営者が階層別上限を更新しました。再読み込みして確認してください。');
+        const merged={...current,...depthEdits,id:'door-depth-rules',_version:previousDepth?._version||0};
+        if(!validDoorDepths(merged))throw Error(depthError);
+        updates.push(merged);
+        summary+=' ／ 最終層 '+doorBands.map(([key,label])=>label+' '+(merged[key+'End']??'無制限')).join('、')+' ／ 上限 '+(merged.caps.map(c=>c.through+'層まで'+c.max+'万円').join('、')||'なし');
+      }
+      return {operatorSettings:updates,audit:[{id:auditId,at,action:'扉の価格帯を変更',type:'ダンジョン',label:'扉の価格帯',details:summary,actor}]};
     });
     if(page==='rooms'){render();$('#doorPriceSettings').open=true;$('#doorPriceRanges [role="status"]').textContent='保存しました。次の価格抽選から適用します。'}
-  }catch(err){status.textContent=err.message}finally{fields.forEach(f=>f.disabled=false);button.disabled=false}
+  }catch(err){status.textContent=err.message}finally{controls.forEach(f=>f.disabled=false)}
 });
 
 function rooms(){
