@@ -53,22 +53,40 @@ function roomOperatorRole(guild, state, config) {
   return roleId === guild.id ? null : roleId;
 }
 
-async function inviteCurrentOperators(guild, thread, state, config) {
+async function currentOperatorRole(guild, state, config) {
   const roleId = roomOperatorRole(guild, state, config);
-  if (!roleId) return;
-  const role = await guild.roles.fetch(roleId).catch(() => null);
+  return roleId ? guild.roles.fetch(roleId).catch(() => null) : null;
+}
+
+async function inviteCurrentOperators(thread, role, alreadyInvited) {
   for (const member of role?.members?.values() || []) {
+    if (alreadyInvited.has(member.id) || thread.members.cache?.has(member.id)) continue;
     await thread.members.add(member.id).catch(() => {});
   }
 }
 
-async function announceNewRoomThread(guild, thread, state, config) {
+async function announceNewRoomThread(guild, thread, state, config, alreadyInvited, userId) {
   const roleId = roomOperatorRole(guild, state, config);
-  if (!roleId) return;
-  await thread.send({
-    content: "<@&" + roleId + "> 新しい部屋のプライベートスレッドを作成しました。",
-    allowedMentions: { parse: [], roles: [roleId] },
-  }).catch(error => recordRuntimeError("新規部屋の運営メンション", error, { threadId: thread.id, roleId }));
+  if (!roleId) {
+    if (userId) await announceArrival(thread, userId);
+    return;
+  }
+  const role = await currentOperatorRole(guild, state, config);
+  const allowedMentions = { parse: [], roles: [roleId] };
+  let content = "<@&" + roleId + "> 新しい部屋のプライベートスレッドを作成しました。";
+  if (userId) {
+    const member = role?.members?.get(userId) || await guild.members.fetch(userId).catch(() => null);
+    if (!member?.roles?.cache?.has(roleId) && !role?.members?.has(userId)) allowedMentions.users = [userId];
+    content += "\n" + arrivalText(userId);
+  }
+  await thread.send({ content, allowedMentions }).catch(error =>
+    recordRuntimeError("新規部屋の通知", error, { threadId: thread.id, roleId }));
+  // A role mention can itself invite operators. Only add missing members afterwards.
+  if (role?.members?.size && [...role.members.keys()].some(id => !alreadyInvited.has(id))) {
+    const joined = await thread.members.fetch().catch(() => null);
+    for (const id of joined?.keys() || []) alreadyInvited.add(id);
+  }
+  await inviteCurrentOperators(thread, role, alreadyInvited);
 }
 
 async function setLayerChannel(stateClient, layer, channelId, actionId) {
@@ -311,9 +329,13 @@ async function syncArrivalPanel(thread, room, state, stateClient) {
   catch (error) { await recordRuntimeError("Room panel update", error, { roomId: room.id, threadId: thread.id }); }
 }
 
+function arrivalText(userId) {
+  return "<@" + userId + "> さんがこの部屋に到着しました。個別の描写は探索者専用チャンネルか /look で確認できます。";
+}
+
 async function announceArrival(thread, userId) {
   await thread.send({
-    content: "<@" + userId + "> さんがこの部屋に到着しました。個別の描写は探索者専用チャンネルか /look で確認できます。",
+    content: arrivalText(userId),
     allowedMentions: { users: [userId] },
   }).catch((error) => recordRuntimeError("Arrival notification", error, { threadId: thread.id }));
 }
@@ -328,7 +350,7 @@ async function connectRoomThread({ guild, roomId, explorerId, userId, stateClien
     if (userId) {
       await oldThread.members.add(userId).catch((error) => { throw new Error("訪問者をプライベートスレッドに招待できません: " + error.message); });
     }
-    await inviteCurrentOperators(guild, oldThread, state, config);
+    await inviteCurrentOperators(oldThread, await currentOperatorRole(guild, state, config), new Set([userId]));
     await syncArrivalPanel(oldThread, room, state, stateClient);
     if (explorerId && !room.visitorIds?.includes(explorerId)) {
       await stateClient.transact("room-visit:" + room.id + ":" + explorerId, (draft) => {
@@ -353,12 +375,12 @@ async function connectRoomThread({ guild, roomId, explorerId, userId, stateClien
   const visitors = new Set(room.visitorIds || []);
   if (explorerId) visitors.add(explorerId);
   const explorers = (state.explorers || []).filter((x) => visitors.has(x.id));
-  for (const explorer of explorers) {
-    await thread.members.add(explorer.discordUserId).catch((error) => {
+  const invitedIds = new Set(explorers.map(explorer => explorer.discordUserId));
+  for (const id of invitedIds) {
+    await thread.members.add(id).catch((error) => {
       throw new Error("探索者をプライベートスレッドに招待できません: " + error.message);
     });
   }
-  await inviteCurrentOperators(guild, thread, state, config);
   // Thread IDs change when a deleted Discord thread is recreated. Include the
   // new ID in the receipt key so the idempotency guard does not suppress that update.
   const saved = await stateClient.transact("room-thread:" + room.id + ":" + thread.id, (draft) => {
@@ -376,11 +398,10 @@ async function connectRoomThread({ guild, roomId, explorerId, userId, stateClien
     await thread.delete("部屋スレッドを状態に保存できなかったため削除").catch(() => {});
     throw new Error(saved.value?.error || "新しい部屋スレッドIDを保存できませんでした。/statusを再実行するか運営へお知らせください。");
   }
-  await announceNewRoomThread(guild, thread, saved.state, config);
+  await announceNewRoomThread(guild, thread, saved.state, config, invitedIds, quiet ? null : userId);
   state = await stateClient.read();
   room = (state.rooms || []).find((item) => item.id === roomId && !item.voided && !item.archived) || room;
   await syncArrivalPanel(thread, room, state, stateClient);
-  if (userId && !quiet) await announceArrival(thread, userId);
   return thread;
 }
 
@@ -412,7 +433,7 @@ export async function rebuildRoomThread({ guild, roomId, stateClient, config }) 
       if (!userId) continue;
       await oldThread.members.add(userId).catch((error) => warnings.push("訪問者 " + userId + " を追加できません: " + error.message));
     }
-    await inviteCurrentOperators(guild, oldThread, state, config);
+    await inviteCurrentOperators(oldThread, await currentOperatorRole(guild, state, config), new Set());
     await ensureRoomPanel(oldThread, room, state, stateClient);
     return { thread: oldThread, rebuilt: false, channelCreated: parent.created === true, channelRenamed: parent.renamed === true, warning: warnings.join(" / ") };
   }
@@ -426,11 +447,12 @@ export async function rebuildRoomThread({ guild, roomId, stateClient, config }) 
     ...(Number.isInteger(oldThread?.rateLimitPerUser) ? { rateLimitPerUser: oldThread.rateLimitPerUser } : {}),
     reason: "部屋スレッドを正しい階層チャンネルに再配置",
   });
+  const joined = new Set();
   for (const userId of invitedUsers) {
     if (!userId) continue;
-    await thread.members.add(userId).catch((error) => warnings.push("訪問者 " + userId + " を新しいスレッドへ追加できません: " + error.message));
+    try { await thread.members.add(userId); joined.add(userId); }
+    catch (error) { warnings.push("訪問者 " + userId + " を新しいスレッドへ追加できません: " + error.message); }
   }
-  await inviteCurrentOperators(guild, thread, state, config);
 
   const saved = await stateClient.transact("room-rebuild:" + room.id + ":" + thread.id, (draft) => {
     const target = (draft.rooms || []).find((item) => item.id === roomId && !item.voided && !item.archived);
@@ -446,7 +468,7 @@ export async function rebuildRoomThread({ guild, roomId, stateClient, config }) 
     await thread.delete("部屋再配置の記録に失敗したため削除").catch(() => {});
     throw new Error(saved.value?.error || "新しいスレッドIDを保存できませんでした。");
   }
-  await announceNewRoomThread(guild, thread, saved.state, config);
+  await announceNewRoomThread(guild, thread, saved.state, config, joined);
   state = await stateClient.read();
   room = (state.rooms || []).find((item) => item.id === roomId && !item.voided && !item.archived) || room;
   await ensureRoomPanel(thread, room, state, stateClient);

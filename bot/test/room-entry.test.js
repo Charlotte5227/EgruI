@@ -133,6 +133,48 @@ test("new private room threads ping the configured operator role once after savi
   assert.match(notices[1][1].content, /<@&42>/);
 });
 
+test("room creation combines arrival and operator mentions without pinging the same recipient twice", async t => {
+  const { ensureRoomThread } = await import("../src/discord-world.js");
+  const f = fixture(t);
+  f.config.layerCategoryId = "layers";
+  f.config.operatorRoleIds = ["43"];
+  const operator = { id:"21", roles:{cache:new Map([["43", {}]])} };
+  // The arriving operator is missing from the role cache on a cold start.
+  const others = new Map([["31",{id:"31"}],["32",{id:"32"}]]);
+  f.guild.roles.fetch = async () => ({members:others});
+  f.guild.members.fetch = async id => id===operator.id ? operator : {id,roles:{cache:new Map()}};
+  const notices = [];
+  const send = f.channels.get("entry").send;
+  f.channels.get("entry").send = async function(payload) {
+    if (payload.content.includes("<@")) {
+      notices.push(payload);
+      // Discord admitted one observer through the role mention, but another still needs an invite.
+      this.members.fetch = async () => new Map([["31",{id:"31"}]]);
+    }
+    return send(payload);
+  };
+  const enter = async (id, quiet = false) => {
+    f.state.rooms.push({id, name:"中庭", depth:2});
+    f.state.explorers.push({id,discordUserId:id});
+    return ensureRoomThread({guild:f.guild,stateClient:f.db,config:f.config,roomId:id,explorerId:id,userId:id,quiet});
+  };
+  const first = await enter("21");
+  assert.equal(notices.length,1);
+  assert.deepEqual(notices[0].allowedMentions,{parse:[],roles:["43"]});
+  assert.match(notices[0].content, /<@21> さんがこの部屋に到着/);
+  assert.deepEqual(f.invites.filter(([id])=>id===first.id), [[first.id,"21"],[first.id,"32"]]);
+  await enter("22");
+  assert.equal(notices.length,2);
+  assert.deepEqual(notices[1].allowedMentions,{parse:[],roles:["43"],users:["22"]});
+  await enter("23", true);
+  assert.equal(notices.length,3);
+  assert.doesNotMatch(notices[2].content, /<@23>|到着/);
+  f.config.operatorRoleIds=[];
+  await enter("24");
+  assert.equal(notices.length,4);
+  assert.deepEqual(notices[3].allowedMentions,{users:["24"]});
+});
+
 test("existing entrance: two explorers get separate guides and share one shop and thread", async (t) => {
   const f = fixture(t);
   await f.register("21");
