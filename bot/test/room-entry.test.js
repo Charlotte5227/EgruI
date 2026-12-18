@@ -1540,6 +1540,28 @@ test("existing open cases receive one thread, survive partial creation, and acce
   assert.equal(f.state.botHandoffs.filter(x=>x.status==="open").length,0);
 });
 
+test("restart recovers existing operator threads after binding writes failed, without posting a second notice",async t=>{
+  const {syncHandoffThreads}=await import("../src/handoff-threads.js");
+  const f=fixture(t), client=f.guild.client;
+  const parent={id:"ops",type:ChannelType.GuildText,guildId:f.guild.id};
+  const channels=new Map([[parent.id,parent]]), starters=new Map();
+  parent.messages={fetch:async id=>starters.get(id)};
+  f.config.operatorChannelId=parent.id;
+  f.state.botHandoffs=["a","b"].map((id,i)=>{
+    const threadId="thread-"+id;
+    starters.set(threadId,{id:threadId});
+    const notice={id:"notice-"+id,author:client.user,content:"**運営確認 "+id+"**"};
+    channels.set(threadId,{id:threadId,parentId:parent.id,messages:{fetch:async()=>({first:()=>notice})}});
+    return {id,status:"open",operatorParentId:parent.id,operatorStarterId:threadId,
+      operatorThreadId:i ? threadId : "",operatorNoticeId:""};
+  });
+  client.channels={fetch:async id=>channels.get(id)};
+  await syncHandoffThreads(client,f.db,f.config,true);
+  await syncHandoffThreads(client,f.db,f.config,true);
+  assert.deepEqual(f.state.botHandoffs.map(h=>[h.operatorThreadId,h.operatorNoticeId]),
+    [["thread-a","notice-a"],["thread-b","notice-b"]]);
+});
+
 test("thread rulings support one-off descriptions, scoped conditions and discussion",async()=>{
   const {parseRuling}=await import("../src/handoff-threads.js");
   assert.deepEqual(parseRuling("今回のみ\n触れた物は分かる\n指先の感触"),{appliesTo:"once",ruling:"触れた物は分かる",rationale:"指先の感触"});

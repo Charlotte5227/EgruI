@@ -85,6 +85,10 @@ test("game writes do not write back stale metering snapshots",async t=>{
     if(request.method==="POST"){post=JSON.parse(request.body);return Response.json({ok:true});}
     return Response.json({operatorSettings:[{id:"global"},{kind:"aiUsageV1",id:"meter"}]});
   });
-  await new StateClient("https://test.invalid").transact("id",()=>({changed:true,value:{}}));
-  assert.deepEqual(post.operatorSettings,[{id:"global"}]);
+  await new StateClient("https://test.invalid").transact("id",draft=>{
+    draft.operatorSettings[0].gameMode="running";
+    draft.operatorSettings[1].tokens=12;
+    return {changed:true,value:{}};
+  });
+  assert.deepEqual(post.operatorSettings,[{id:"global",gameMode:"running"}]);
 });
