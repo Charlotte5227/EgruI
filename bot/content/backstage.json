@@ -1,0 +1,283 @@
+{
+  "items": [
+    {
+      "id": "eg-backstage-i-blue",
+      "name": "裏が波打つ整理札",
+      "catalogKey": "裏が波打つ整理札",
+      "rank": "ジャンク",
+      "effect": "片面に『放送室へ』、裏面に指で追える三つの波。薄い樹脂板で、縁をなぞると長・短・長の間隔が分かる。発行先の名前はない。",
+      "status": "採用済み",
+      "eventOnly": true,
+      "location": "catalog",
+      "ownerId": "",
+      "roomId": "",
+      "price": "",
+      "carrySize": "small"
+    },
+    {
+      "id": "eg-backstage-i-score",
+      "name": "休符だけの穴譜",
+      "catalogKey": "休符だけの穴譜",
+      "rank": "リター",
+      "effect": "『潮が満ちたら、休むところで鳴らす』と鉛筆書きされた厚紙。三列の切れ込みがあり、波形の札と重ねると順番を目でも指でも読める。",
+      "status": "採用済み",
+      "eventOnly": true,
+      "location": "catalog",
+      "ownerId": "",
+      "roomId": "",
+      "price": "",
+      "carrySize": "small"
+    },
+    {
+      "id": "eg-backstage-i-hand",
+      "name": "大道具係の留め手",
+      "catalogKey": "大道具係の留め手",
+      "rank": "コモン",
+      "effect": "腕を失った側の肩に帯で留める舞台用義手。木製のあごで軽い板・紙の端・布を一か所挟んで保持でき、反対の手や仲間が留め金を開閉する。重い人や家具を支えられず、細かく指を動かしたり触覚を取り戻したりはできない。紙のホームを重ねたまま支えるのに向く。",
+      "status": "採用済み",
+      "eventOnly": true,
+      "location": "catalog",
+      "ownerId": "",
+      "roomId": "",
+      "price": ""
+    },
+    {
+      "id": "eg-backstage-i-wedge",
+      "name": "譜面台のくさび",
+      "catalogKey": "譜面台のくさび",
+      "rank": "ジャンク",
+      "effect": "先がゴム張りの小さなくさび。薄い板の下に差して角度を保ったり、折り畳んだ紙の縁を軽く押さえたりできる。人の乗る床や重い扉を固定する強度はない。",
+      "status": "採用済み",
+      "eventOnly": true,
+      "location": "catalog",
+      "ownerId": "",
+      "roomId": "",
+      "price": "",
+      "carrySize": "small"
+    },
+    {
+      "id": "eg-backstage-i-bell",
+      "name": "ただいまの呼び鈴",
+      "catalogKey": "ただいまの呼び鈴",
+      "rank": "レア",
+      "effect": "通常の部屋で「ただいまの呼び鈴を使う」とBotに伝えると、本人と携帯品が入口へ戻る。深度が5の倍数でなくても使える。転移が成立すると1個消費。入口・進行中のイベント・未設置の携帯不可家具がある状態では使えない。",
+      "status": "採用済み",
+      "eventOnly": true,
+      "location": "catalog",
+      "ownerId": "",
+      "roomId": "",
+      "price": "",
+      "carrySize": "small"
+    },
+    {
+      "id": "eg-backstage-i-button",
+      "name": "迷子係のボタン",
+      "catalogKey": "迷子係のボタン",
+      "rank": "レア",
+      "effect": "通常の部屋で「迷子係のボタンを使う」とBotに伝えると、本人が通った現在より浅い階層の既存の通常部屋から一室を抽選して転移する。その部屋自体は初訪問でもよい。入口は候補外。行き先なし・イベント中・未設置の携帯不可家具がある場合は消費せず、成功時だけ1個消費。",
+      "status": "採用済み",
+      "eventOnly": true,
+      "location": "catalog",
+      "ownerId": "",
+      "roomId": "",
+      "price": "",
+      "carrySize": "small"
+    }
+  ],
+  "events": [
+    {
+      "id": "eg-backstage-e-tank",
+      "title": "休館日の水族館",
+      "kind": "イベント",
+      "isEventTemplate": true,
+      "description": "魚のいない水槽の中で整理券の番号だけが泳いでいる。受取口に波打つ札が一枚ある。出口は開いている。",
+      "priceGuidance": "任意の寄り道。条件と所持品を優先。",
+      "eventRules": {
+        "trigger": "optional",
+        "frequency": "person",
+        "cheapChance": 5,
+        "normalChance": 6,
+        "highChance": 5,
+        "bodyMode": "none",
+        "death": "none",
+        "warp": "none",
+        "moneyDelta": 0,
+        "minDepth": 1,
+        "clearCondition": "札を拾うか受取口から引き出す。",
+        "clearScene": "指に三つの波が当たる。どこかの校内放送が一音だけ鳴る。",
+        "failureScene": "目的を果たせずに立ち去れば終了。報酬も追加の罰もない。",
+        "skipScene": "脇を通って次の部屋に進む。報酬も損失もない。",
+        "reward": "items",
+        "rewardIds": [
+          "eg-backstage-i-blue"
+        ]
+      }
+    },
+    {
+      "id": "eg-backstage-e-roll",
+      "title": "一拍遅れの朝礼",
+      "kind": "イベント",
+      "isEventTemplate": true,
+      "description": "誰もいない校庭で指揮棒だけが振られている。譜面台の紙は音符のところだけきれいに抜けている。洗濯ばさみを外せば持ち帰れる。",
+      "priceGuidance": "任意の寄り道。条件と所持品を優先。",
+      "eventRules": {
+        "trigger": "optional",
+        "frequency": "person",
+        "cheapChance": 5,
+        "normalChance": 6,
+        "highChance": 5,
+        "bodyMode": "none",
+        "death": "none",
+        "warp": "none",
+        "moneyDelta": 0,
+        "minDepth": 1,
+        "clearCondition": "紙を取り、持ち帰る意思を示す。",
+        "clearScene": "紙が外れると指揮棒は律儀に一礼する。",
+        "failureScene": "目的を果たせずに立ち去れば終了。報酬も追加の罰もない。",
+        "skipScene": "脇を通って次の部屋に進む。報酬も損失もない。",
+        "reward": "items",
+        "rewardIds": [
+          "eg-backstage-i-score"
+        ]
+      }
+    },
+    {
+      "id": "eg-backstage-e-radio",
+      "title": "海鳴りの放送室",
+      "kind": "イベント",
+      "isEventTemplate": true,
+      "description": "学校の放送室なのに窓の外は水の底だ。机のベルは音と一緒に台を震わせる。機械に札を載せる溝と紙を挟む枠があり、『次は、帰りを待っている方への放送です』と流れる。",
+      "priceGuidance": "任意の寄り道。条件と所持品を優先。",
+      "eventRules": {
+        "trigger": "optional",
+        "frequency": "person",
+        "cheapChance": 35,
+        "normalChance": 35,
+        "highChance": 35,
+        "bodyMode": "none",
+        "death": "none",
+        "warp": "none",
+        "moneyDelta": 500,
+        "minDepth": 3,
+        "clearCondition": "整理札と穴譜を重ね、三つの休符に合わせて長・短・長の合図を送る。見て重ねる、指でたどる、仲間に合図を頼むのも可。札と譜面は手元に残る。",
+        "clearScene": "窓の向こうの家々が一軒ずつ明かりをつける。最後に受信箱で小さな呼び鈴が鳴る。",
+        "failureScene": "目的を果たせずに立ち去れば終了。報酬も追加の罰もない。",
+        "skipScene": "脇を通って次の部屋に進む。報酬も損失もない。",
+        "reward": "items",
+        "rewardIds": [
+          "eg-backstage-i-bell"
+        ],
+        "hasItems": "裏が波打つ整理札、休符だけの穴譜"
+      }
+    },
+    {
+      "id": "eg-backstage-e-stage",
+      "title": "手を貸す貸衣装室",
+      "kind": "イベント",
+      "isEventTemplate": true,
+      "description": "袖から離れた義手が、衣装室のカーテンをずっと持ち上げている。床には幕を結ぶ帯と低い留め金。『終演後はご自由に』の札がついている。",
+      "priceGuidance": "任意の寄り道。条件と所持品を優先。",
+      "eventRules": {
+        "trigger": "optional",
+        "frequency": "person",
+        "cheapChance": 5,
+        "normalChance": 6,
+        "highChance": 5,
+        "bodyMode": "none",
+        "death": "none",
+        "warp": "none",
+        "moneyDelta": 0,
+        "minDepth": 2,
+        "clearCondition": "幕を帯で結ぶ、床に下ろす、仲間に支えてもらうなど、重みを逃がして義手を外す。腕の欠損は参加条件ではない。",
+        "clearScene": "幕が落ち着くと義手のあごが開く。肩帯ごと持ち帰れる。",
+        "failureScene": "目的を果たせずに立ち去れば終了。報酬も追加の罰もない。",
+        "skipScene": "脇を通って次の部屋に進む。報酬も損失もない。",
+        "reward": "items",
+        "rewardIds": [
+          "eg-backstage-i-hand"
+        ]
+      }
+    },
+    {
+      "id": "eg-backstage-e-stand",
+      "title": "傾いた合奏室",
+      "kind": "イベント",
+      "isEventTemplate": true,
+      "description": "合奏室が少しだけ傾いている。譜面台の下ではゴムのくさびが楽譜を押さえており、外せば楽譜が床に滑っていきそうだ。",
+      "priceGuidance": "任意の寄り道。条件と所持品を優先。",
+      "eventRules": {
+        "trigger": "optional",
+        "frequency": "person",
+        "cheapChance": 5,
+        "normalChance": 6,
+        "highChance": 5,
+        "bodyMode": "none",
+        "death": "none",
+        "warp": "none",
+        "moneyDelta": 0,
+        "minDepth": 1,
+        "clearCondition": "楽譜を押さえたり台を寝かせたりして、くさびを取り出す。",
+        "clearScene": "くさびの先には何年も押さえていた譜線の跡がある。",
+        "failureScene": "目的を果たせずに立ち去れば終了。報酬も追加の罰もない。",
+        "skipScene": "脇を通って次の部屋に進む。報酬も損失もない。",
+        "reward": "items",
+        "rewardIds": [
+          "eg-backstage-i-wedge"
+        ]
+      }
+    },
+    {
+      "id": "eg-backstage-e-hat",
+      "title": "迷子を預かる帽子掛け",
+      "kind": "イベント",
+      "isEventTemplate": true,
+      "description": "迷子センターには帽子が三つ。椅子に残ったのは濡れた丸い跡、長い羽の影、赤い毛糸のほつれ。持ち主の代わりに椅子が待っている。",
+      "priceGuidance": "任意の寄り道。条件と所持品を優先。",
+      "eventRules": {
+        "trigger": "optional",
+        "frequency": "person",
+        "cheapChance": 5,
+        "normalChance": 6,
+        "highChance": 5,
+        "bodyMode": "none",
+        "death": "none",
+        "warp": "none",
+        "moneyDelta": 350,
+        "minDepth": 4,
+        "clearCondition": "痕跡の合う帽子をそれぞれの椅子に返す。水滴や毛糸、羽は触っても照合できる。",
+        "clearScene": "帽子をかぶった三脚の椅子が連れ立って帰る。迷子係の制服からボタンがひとつ転がり落ちる。",
+        "failureScene": "目的を果たせずに立ち去れば終了。報酬も追加の罰もない。",
+        "skipScene": "脇を通って次の部屋に進む。報酬も損失もない。",
+        "reward": "items",
+        "rewardIds": [
+          "eg-backstage-i-button"
+        ]
+      }
+    },
+    {
+      "id": "eg-backstage-e-bow",
+      "title": "お辞儀を売る自販機",
+      "kind": "イベント",
+      "isEventTemplate": true,
+      "description": "白い自販機に投入口も商品もない。正面のガラスに映った自分だけが、こちらより少し早くお辞儀をする。出口はすぐ横。",
+      "priceGuidance": "任意の寄り道。条件と所持品を優先。",
+      "eventRules": {
+        "trigger": "optional",
+        "frequency": "person",
+        "cheapChance": 3,
+        "normalChance": 2,
+        "highChance": 1,
+        "bodyMode": "none",
+        "death": "none",
+        "warp": "none",
+        "moneyDelta": 0,
+        "minDepth": 1,
+        "clearCondition": "お辞儀を返す、見届けるなど、映り込みに応じる。",
+        "clearScene": "ガラスに『毎度』の二文字が一瞬だけ灯る。何も出てこない。",
+        "failureScene": "目的を果たせずに立ち去れば終了。報酬も追加の罰もない。",
+        "skipScene": "脇を通って次の部屋に進む。報酬も損失もない。",
+        "reward": "none"
+      }
+    }
+  ]
+}

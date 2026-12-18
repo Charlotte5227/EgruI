@@ -6,7 +6,7 @@ import { ensureRoomThread, moveExplorerChannelToGraveyard } from "./discord-worl
 import { eventClearRules, settleEventTurn } from "./event-sessions.js";
 import { productList } from "./catalog.js";
 import { runRoomSerial } from "./room-queue.js";
-import { active, characterChannel, body, perceivedView, roomView, senses, settings } from "./perception.js";
+import { active, characterChannel, body, perceivedView, readAudioGuide, roomView, senses, settings } from "./perception.js";
 import { currentQuote, cancelTrade, trade, takeItem, salesFor } from "./shop.js";
 import { dialogue, logTurn } from "./conversation-log.js";
 import { explicitMethod, manageMemo, methods, negated, recall, rememberRequest, unavailable } from "./memory.js";
@@ -19,6 +19,8 @@ import { effectInstructions, prepareEffects, verified, noteIntent } from "./effe
 import { acceptedMethod, carryDecision, carryFacts, carryRules, loadView, rememberCarry, standardLoad } from "./carrying.js";
 import { placementBlock, stationary } from "./savings.js";
 import { handleParcel, itemIntent, resolveTicketPlan } from "./item-use.js";
+import { travelRequest } from "./travel-items.js";
+import { ordinaryRequest, applyOrdinary } from "./ordinary-items.js";
 
 const mutedMentions = { parse: [], repliedUser: false };
 const clean = (v) => String(v || "").normalize("NFKC").trim();
@@ -109,16 +111,28 @@ async function moveWithHelp(ctx, plan) {
   return moveByText(ctx,plan);
 }
 
+function declaredTool(text,name) {
+  if (!name || /[?？]|もし|仮に|使わず|使わな|使いません|使用せず|使用しな|使ったら|を持ったまま|使えますか|使えるか/u.test(text)) return false;
+  const aliases = {"裏が波打つ整理札":"整理札","休符だけの穴譜":"穴譜","譜面台のくさび":"くさび","大道具係の留め手":"留め手"};
+  const normalized = text.normalize("NFKC");
+  const referred = [name,aliases[name]].find(label=>label && normalized.includes(label));
+  if (!referred) return false;
+  const after = normalized.split(referred)[1].replace(/^[」』]/u,"");
+  return /^(?:で|を|に|と|の)/u.test(after) && !/^(?:を持っている|を持ってい[たる]|の説明|の効果|の使い方|のこと)/u.test(after);
+}
+
 async function interpret(ctx) {
   const { state, text, explorer, room, config } = ctx;
   const condition = body(state, explorer);
   const use = itemIntent(ctx);
   if (use?.action === "chat") return use;
+  if (use?.action === "applyCoupon") return use;
   const canHandleParcel = ["deliverParcel","openParcel"].includes(use?.action) &&
     condition.missingParts.every(part => ["口","左耳","右耳","両耳"].includes(part));
   const canLocateDoor = use?.action === "open" && condition.missingParts.every(part=>["口","左耳","右耳","両耳","左目","右目"].includes(part)) && !condition.blind;
   if (use && !condition.bodyNotes && (!condition.missingParts.length || canHandleParcel || canLocateDoor) &&
-      (use.action !== "open" || standardLoad(condition))) return { ...use, allowed:true };
+      (use.action !== "open" || standardLoad(condition)) &&
+      (use.action !== "buy" || fitsInventory(condition,roomView(state,room),use))) return { ...use, allowed:true };
   const quote = currentQuote(ctx);
   if (/^(キャンセル|取り消し|取消)[。！!]?$/u.test(text)) return { action: "cancel" };
   if (confirmation(text)) return { action: "confirm" };
@@ -168,8 +182,9 @@ async function interpret(ctx) {
   const context = {
     actor: { body: loadView(condition,explorer), appearance:currentLook(explorer,state.items), money: explorer.money },
     ...(use?.ticketId ? {doorPayment:{item:"白紙の切符",door:use.door,amountDue:0}} : {}),
+    ...(use?.couponId ? {payment:{item:"銀色の優待券",target:use.target||use.door,rule:"元値の8割を万円単位で四捨五入。Botが支払い時に残高を判定する。"}} : {}),
     keeperProfile: role==="keeper" ? portrait(localKeeper(state,room),explorer) : undefined, support: helper,
-    room: /手探り|触|案内|誘導|教わ|辿|店員|買|売|交渉|音声|手引|杖/u.test(text) ? view : perceivedView(view, condition),
+    room: perceivedView(view, condition),
     saleOptions: salesFor(explorer).map((o) => ({ part: o.label, price: o.price })),
     offer: quote && { kind: quote.kind, name: quote.name, price: quote.price },
     ...scene(state,room,explorer),
@@ -179,6 +194,7 @@ async function interpret(ctx) {
   ctx.seenTraces=context.traces;
   const instructions = [
     effectInstructions,
+    "道具を新しく使うには今回の本人の使用宣言が必要。所持品を勝手に選んで効果を発動したり消費したりしない。装着済みの状態、合意済みの筆談は維持する。",
     senses,
     carryRules,
     storyRules, role==="keeper"?keeperRules:"", "supportは相互承諾済みの協力。代弁なら合図を他人が声で伝えられる。筆談なら聞いた内容を文字で伝えてもらえる。支援者の同意なく取引を実行しない。",
@@ -200,6 +216,12 @@ async function interpret(ctx) {
   const raw = await askAI({ judgment:{...ctx, kind:role, query:role==="keeper"?"店員 売買 交渉":"行動 進行"}, config, task: role, role, operatorSettings: settings(state), timeoutMs: config.aiTimeoutMs, input: instructions.join("\n") });
   const plan = JSON.parse(raw.slice(raw.indexOf("{"), raw.lastIndexOf("}") + 1));
   delete plan.ticketId;
+  delete plan.couponId;
+  if (plan.aid && condition.carried.some(i=>i.name===plan.aid) && !declaredTool(text,plan.aid))
+    return {action:"chat",reply:plan.aid+"を使いますか？　使う場合は、どう使うか教えてください。"};
+  if (!use && /優待券/u.test(text) && ["open","buy"].includes(plan.action) &&
+      !(plan.target==="銀色の優待券" && plan.action==="buy" && !/使|適用/u.test(text)))
+    return {action:"chat",reply:"優待券を使う場合は「優待券で2番の扉を通る」または「優待券で鉛筆を買う」と指定できます。"};
   const clarification = !use && resolveTicketPlan(ctx,plan);
   if (clarification) return clarification;
   if (use && plan.allowed === true && !plan.needs_operator) Object.assign(plan,use);
@@ -246,7 +268,8 @@ async function interpret(ctx) {
   const alternative = (pattern) => {
     const method = clean(plan.method);
     return (method && (text.includes(method) || memory.habits.some((x) => x.includes(method))) && pattern.test(method)) ||
-      condition.carried.some((x) => x.name === plan.aid && pattern.test(x.name + " " + x.effect));
+      condition.carried.some((x) => !x.packedIn && x.name!=="眼帯" && !(x.name==="音声ガイド" && condition.deaf) &&
+        x.name === plan.aid && pattern.test(x.name + " " + x.effect));
   };
   if (condition.blind && ["open", "take"].includes(plan.action) &&
       !alternative(/案内|誘導|手探り|たど|辿|触|触覚|手を引|手引|教え|教わ|覚え|記憶|視覚|視力|見え|義眼|読み上|音声|点字|杖|探知/u)) {
@@ -325,10 +348,12 @@ function makeContext(message, guild, channel, state, room, explorer, text, scope
   return ctx;
 }
 
-async function playEvent(ctx) {
+async function playEvent(ctx, ordinary) {
   const { room, explorer, state, config } = ctx;
   const run = room.eventRun;
   ctx.clearRules = eventClearRules(state, run);
+  const actorBody = body(state,explorer);
+  const declared = actorBody.carried.filter(i=>!i.packedIn && declaredTool(ctx.text,i.name));
   let result;
   try {
     if (!rulebookStatus().loaded) throw Error("ルールブックが未読込です。");
@@ -336,6 +361,7 @@ async function playEvent(ctx) {
       operatorSettings: settings(state), judgment: { ...ctx, kind: "event-effect" },
       system: senses + " あなたはイベントの進行役。登録内容・裁定・実際の身体と道具に沿って、探索者の行動に応え、今何が起きたかと次に働きかけられる状況を描く。" +
         "body.carriedには本人が使える携帯品の名前・effect・現在の状態が入る。道具を使う提案はその説明と状況に照らし、成立する工夫は進行や達成の根拠にする。白紙の切符の免除対象は階層間の扉代だけ。" +
+        "今回の使用品はusedItemsに実名で列挙。本人が今回使うと宣言した道具だけが使用可能。所持・装着・効果の質問は新たな操作への同意にはならない。過去に実行済みの作業は舞台の状態として扱い、再使用・再消費しない。" +
         "clearConditionがあれば今回のクリア条件、clearSceneは達成時の描写。未設定なら登録内容から自然な結末を判断し、追加の謎や合言葉を作らない。" +
         "outcomeはongoing（まだ試せる・離脱できていない）、success（本人または協力した一行が条件を達成）、failure（挑戦が失敗に終わった）、skipped（関わらず通過・断念して退出）の一つ。退出できること自体を達成の証拠にしない。" +
         "例：仕掛けを無視して脇を通るならskipped。避けること自体が明示された達成条件ならsuccess。成功時はevidenceに、今回または履歴のどの行動で条件を満たしたかを短く記す。単なる自己申告は証拠にならない。すでに達成した行動は繰り返させない。" +
@@ -343,19 +369,25 @@ async function playEvent(ctx) {
         "replyはこの探索者が知覚できる描写。sceneには今後参加する人向けの共有可能な舞台の現状だけを記す。解答、隠し条件、個人の秘密は伏せる。" +
         "効果は完了時に行動と設定に即して決める。指定ルールを優先し、資料にない罰や報酬を作らない。迷ったらneeds_operator=true。" +
         "報酬品は成功時のみBotが付与して通知する。replyとsceneでは報酬の受け渡しを確定したり、拾うよう促したりしない。" +
-        'JSONのみ {"reply":"描写","scene":"現在の舞台","outcome":"ongoing","evidence":"","group_exit":false,"needs_operator":false,"uncertainty":"","effects":{"money_delta":0,"add_missing_parts":[],"restore_parts":[],"item_rewards":[],"death":false}}',
+        'JSONのみ {"reply":"描写","scene":"現在の舞台","outcome":"ongoing","usedItems":[],"evidence":"","group_exit":false,"needs_operator":false,"uncertainty":"","effects":{"money_delta":0,"add_missing_parts":[],"restore_parts":[],"item_rewards":[],"death":false}}',
       input: JSON.stringify({ habits: (await recall(ctx)).habits, event: run.title, premise: run.premise, rules: { ...run.rules, ...ctx.clearRules }, scene: room.description,
         publicTurns: run.turns, recent: (await dialogue(ctx)).history,
         peoplePresent: state.explorers.filter(x => active(x) && x.status === "探索中" && x.locationId === room.id).length,
-        body: body(state, explorer), money: explorer.money, actorId: explorer.id, action: ctx.text,
+        body: {...actorBody,carried:actorBody.carried.filter(i=>i.worn || declared.includes(i))}, money: explorer.money, actorId: explorer.id, action: ctx.text,
         ordinaryRewards: productList(state, BASE_ITEMS).map(x => x.name), knowledge: buildKnowledgeContext(run.title + " " + ctx.text) }) });
     const turn = JSON.parse(raw.slice(raw.indexOf("{"), raw.lastIndexOf("}") + 1));
+    if (Array.isArray(turn.usedItems) && turn.usedItems.some(name=>!declared.some(i=>i.name===name)))
+      return ctx.reply("道具を使う場合は、使う品とその使い方を教えてください。");
     if (turn.needs_operator || typeof turn.reply !== "string" || !turn.reply.trim())
       throw Error(String(turn.uncertainty || "イベントの進行・終了条件を確定できません。"));
-    result = await ctx.commit((draft, actor, current) => settleEventTurn(draft, actor, current,
-      { reply: turn.reply.trim().slice(0, 1200), scene: String(turn.scene || "").slice(0, 900),
+    result = await ctx.commit((draft, actor, current) => {
+      const used = ordinary && applyOrdinary(draft,actor,current,ordinary);
+      if (used?.error) return {changed:false,value:used};
+      return settleEventTurn(draft, actor, current,
+      { reply: [turn.reply.trim().slice(0, 1200),used?.text].filter(Boolean).join("\n"), scene: String(turn.scene || "").slice(0, 900),
         outcome: turn.outcome, evidence: turn.evidence, groupExit: turn.group_exit === true, effects: turn.effects }, ctx,
-      { baseItems: BASE_ITEMS, die: applyEventDeath, refreshPrices: refreshRoomDoorPrices }));
+      { baseItems: BASE_ITEMS, die: applyEventDeath, refreshPrices: refreshRoomDoorPrices });
+    });
   } catch (error) {
     return ctx.handoff(error.message, "event-effect");
   }
@@ -427,7 +459,20 @@ async function execute(ctx) {
       return ctx.reply(carried[0].name+"　"+descriptions.join("\n"));
     }
   }
-  if (ctx.room.eventRun) return playEvent(ctx);
+  if (/^音声ガイド(?:を(?:使う|使います|使用する|起動する)|で(?:扉の値段|商品|価格)を聞く)[。！!]?$/u.test(ctx.text))
+    return ctx.reply(readAudioGuide(roomView(ctx.state,ctx.room),body(ctx.state,ctx.explorer)));
+  const travel = travelRequest(ctx.text);
+  if (travel?.reply) return ctx.reply(travel.reply);
+  if (travel) return moveByText(ctx,travel);
+  const ordinary = ordinaryRequest(ctx.text);
+  if (ctx.room.eventRun) return playEvent(ctx,ordinary);
+  if (ordinary) {
+    const result = await ctx.commit((draft,actor,current)=>{
+      const value = applyOrdinary(draft,actor,current,ordinary);
+      return {changed:!value.error,value};
+    });
+    return ctx.reply(result.value.error || result.value.text);
+  }
   if (await social(ctx,moveWithHelp)) return;
   ctx.dialogue = await dialogue(ctx);
   const plan = await interpret(ctx);
@@ -458,6 +503,7 @@ async function execute(ctx) {
     case "open":
     case "return": return moveByText(ctx, plan);
     case "take": return takeItem(ctx, plan.target);
+    case "applyCoupon":
     case "buy":
     case "sell":
     case "bargain":

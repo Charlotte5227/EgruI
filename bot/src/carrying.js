@@ -1,6 +1,8 @@
 import { createHash } from "node:crypto";
 
 export const smallItemLimit = 9;
+export const inSealedBag = (items,item) => Boolean(item.packedIn && items.some(b=>b.id===item.packedIn &&
+  b.name==="潜り屋の防水鞄" && b.ownerId===item.ownerId && !b.archived && !b.voided && (!b.location || b.location==="explorer")));
 const largeName = /大型|特大|巨大|大き(?:い|な)|大箱|トランク|箪笥|タンス|金庫|家具|机|椅子|梯子|荷車|台車|白杖|長い棒/u;
 const compactName = /鉛筆|ペン|消しゴム|筆記具|紙|ノート|手帳|メモ帳|小冊子|硬貨|小銭|札|鍵|小石|鉱片|小瓶|小鈴|木札|貯金箱|ハンカチ|財布|ビー玉|指輪|腕時計|腕輪|ボタン|ロケット|お守り|ピン|針|カード|ポーチ/u;
 

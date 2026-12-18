@@ -88,6 +88,10 @@ export function applyEffects(ctx,plan,draft,actor,room,proof) {
     if(plan.performed!==true || found.length!==1 || !name || !ctx.text.includes(name) ||
         !["wear","remove","condition","drop"].includes(op))return invalid("所持品の対象と操作を特定できません。");
     const item=found[0];
+    if (item.packedIn && draft.items.some(b=>b.id===item.packedIn && b.ownerId===actor.id && !b.archived && !b.voided))
+      return invalid("防水鞄に収納している品です。密閉中は水濡れしません。取り出してから操作してください。");
+    if (op==="drop" && draft.items.some(x=>x.packedIn===item.id && x.ownerId===actor.id && !x.archived && !x.voided))
+      return invalid("中身を防水鞄から取り出してから置いてください。");
     if(item.savingId || item.storedAmount || ["タンス","金庫","貯金箱"].includes(name))return invalid("貯蓄設備は専用のDMで確認してください。");
     if(op==="drop"){
       if(!/置|落と|手放|放り|捨て|残す|残し/u.test(ctx.text) || /隠|紙片|ちぎ|千切|破い/u.test(ctx.text))return invalid("品物を手放す意思を確認してください。");
@@ -96,9 +100,12 @@ export function applyEffects(ctx,plan,draft,actor,room,proof) {
     } else if(op==="wear"){
       if(!/着|身につけ|装備|かぶ|被|掛け|履|はめ|付け|つけ/u.test(ctx.text))return invalid("装着の意思を確認してください。");
       item.wornBy=actor.id;
+      if (name==="眼帯") item.coveredEye = /右目|右眼/u.test(ctx.text) ? "右目" : /左目|左眼/u.test(ctx.text) ? "左目" :
+        actor.missingParts?.includes("右目") ? "右目" : "左目";
     } else if(op==="remove"){
       if(item.wornBy!==actor.id || !/外|脱|取り|はず|取る/u.test(ctx.text))return invalid("取り外す品を確認できません。");
       delete item.wornBy;
+      delete item.coveredEye;
     } else {
       if(text!=="" && !valid(text,80))return invalid("品物の状態を確認してください。");
       if (name==="宛名のない小包" && (damagedSeal(item.conditionNote) || damagedSeal(text))) item.parcelSealBroken=true;

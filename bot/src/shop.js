@@ -1,5 +1,6 @@
 import { limitedKeys,isLimited,physical,forSale } from "./catalog.js";
-import { rememberCarry } from "./carrying.js";
+import { rememberCarry, inSealedBag } from "./carrying.js";
+import { consumeItem, heldCoupon, couponPrice } from "./item-use.js";
 import { stationary, placementNote } from "./savings.js";
 import { createHash, randomUUID } from "node:crypto";
 import { trackLook } from "./appearance.js";
@@ -148,7 +149,8 @@ async function present(ctx, offer, text) {
   cancelTrade(ctx);
   const prompt = offer.kind === "sell" ? "売却を確定" : "購入を確定"+(offer.codeWord?" "+offer.codeWord:"");
   const product = offer.kind === "buy" && ctx.state.items.find(x => x.id === offer.itemId);
-  const sent = await ctx.reply(text + placementNote(product) + "\n15分以内に「" + prompt + "」または「キャンセル」と伝えてください。");
+  const discount = offer.couponId ? "\n銀色の優待券1枚を使用。今回の支払額 "+couponPrice(offer.price)+"万円（2割引・万円単位で四捨五入）。" : "";
+  const sent = await ctx.reply(text + discount + placementNote(product) + "\n15分以内に「" + prompt + "」または「キャンセル」と伝えてください。");
   quote.messageId = sent?.id;
   pending.set(key, quote);
   shopActivity(ctx,true);
@@ -224,9 +226,9 @@ async function offerPurchase(ctx, keeper, item, pricePlan) {
   return quoteItem(ctx,keeper,item,pricePlan,false);
 }
 
-function transferable(item,actor){
+function transferable(item,actor,items){
   return active(item)&&item.ownerId===actor.id&&(!item.location||item.location==="explorer")&&
-    !item.wornBy&&!item.savingId&&!item.storedAmount;
+    !item.wornBy&&!item.savingId&&!item.storedAmount&&!inSealedBag(items,item)&&!items.some(i=>i.packedIn===item.id && active(i) && i.ownerId===actor.id);
 }
 async function quoteItem(ctx,keeper,item,pricePlan,selling){
   const {state}=ctx;
@@ -236,9 +238,9 @@ async function quoteItem(ctx,keeper,item,pricePlan,selling){
   if (!Number.isSafeInteger(price) || price < 0) return ctx.handoff("商品価格を確認してください。");
   if(selling)return present(ctx,{kind:"sell",itemId:item.id,name:item.name,price,keeperId:keeper.id},
     greeting(pricePlan.shopLine)+"「"+item.name+"」1点の買取額は"+price+"万円です。売却するとこの店の店頭に並びます。");
-  if(await whisper(ctx,keeper,item,price,pricePlan.whisper))return;
+  if(!pricePlan.couponId && await whisper(ctx,keeper,item,price,pricePlan.whisper))return;
   if(ctx.scope==="room" && currentQuote({...ctx,scope:"dm"})?.codeWord) cancelTrade({...ctx,scope:"dm"});
-  return present(ctx, { kind: "buy", itemId: item.id, name: item.name, price, keeperId: keeper.id },
+  return present(ctx, { kind: "buy", itemId: item.id, name: item.name, price, keeperId: keeper.id, couponId:pricePlan.couponId },
     greeting(pricePlan.whisper ? "" : pricePlan.shopLine) + "「" + item.name + "」　" + price + "万円" + (!fixed ? "\n希望額を伝えて交渉することもできます。" : ""));
 }
 
@@ -263,7 +265,7 @@ async function confirm(ctx, quote) {
     if (!keeper || keeper.id !== quote.keeperId || quote.until <= Date.now()) return { changed: false, value: { error: "見積もりが無効になりました。" } };
     if (quote.kind === "sell") {
       if(quote.itemId){
-        const sold=draft.items.find(x=>x.id===quote.itemId&&x.name===quote.name&&transferable(x,actor));
+        const sold=draft.items.find(x=>x.id===quote.itemId&&x.name===quote.name&&transferable(x,actor,draft.items));
         if(!sold)return {changed:false,value:{error:"売却する品の状態が変わりました。"}};
         const fixed=fixedPrice(draft,sold);
         if((fixed && Number(fixed.price)!==quote.price)||(priced(sold)&&Number(sold.price)!==quote.price))
@@ -306,10 +308,13 @@ async function confirm(ctx, quote) {
       return {changed:false,value:{error:"提案の条件が変わりました。もう一度店員に確認してください。"}};
     }
     if (fixed && Number(fixed.price)!==regular) return {changed:false,value:{error:"価格が更新されました。再度確認してください。"}};
-    const offer = quote;
+    const coupon = quote.couponId && heldCoupon(draft,actor,quote.couponId);
+    if (quote.couponId && !coupon) return {changed:false,value:{error:"提示に使った銀色の優待券を所持していません。"}};
+    const offer = coupon ? {...quote,price:couponPrice(quote.price)} : quote;
     if (Number(actor.money || 0) < offer.price) return { changed: false, value: { error: "所持金が不足しています。" } };
     if (item.price !== "" && item.price != null && Number(item.price) !== regular) return { changed: false, value: { error: "商品価格がすでに確定しています。商品を選び直してください。" } };
     actor.money = Number(actor.money || 0) - offer.price; actor.updatedAt = now();
+    if (coupon) consumeItem(coupon,actor,now());
     item.price = regular;
     const key = item.catalogKey || item.name.toLocaleLowerCase("ja");
     for (const other of draft.items || []) if ((other.catalogKey || other.name?.toLocaleLowerCase("ja")) === key && (other.price === "" || other.price == null)) other.price = regular;
@@ -336,7 +341,7 @@ async function confirm(ctx, quote) {
       remember(keeper,actor,"返礼",item.name+"の取引で恩を返した。");
     }
     audit(draft, "商品を購入", actor.name, actor.name + " が「" + item.name + "」を " + offer.price + "万円で購入。" + (offer.codeWord ? " 通常"+regular+"万円、恩義により"+offer.discount+"万円引き。店員 "+keeper.id : ""), user.id,
-      { explorerId: actor.id, roomId: room.id, itemId: purchasedItemId, amount: offer.price, keeperId:keeper.id, regularPrice:regular, discount:offer.discount||0 });
+      { explorerId: actor.id, roomId: room.id, itemId: purchasedItemId, amount: offer.price, keeperId:keeper.id, regularPrice:regular, discount:regular-offer.price,...(coupon?{couponId:coupon.id}:{}) });
     return { changed: true, value: { text: actor.name + " が「" + item.name + "」を" + offer.price + "万円で購入しました。所持金 " + actor.money + "万円。" + placementNote(item) } };
   }, { confirmedTrade: true });
   cancelTrade(ctx);
@@ -349,6 +354,10 @@ async function confirm(ctx, quote) {
 export async function trade(ctx, plan) {
   const { room, explorer } = ctx;
   const quote = currentQuote(ctx);
+  if (plan.action==="applyCoupon") {
+    if (!quote || quote.kind!=="buy") return ctx.reply("「優待券で2番の扉を通る」「優待券で鉛筆を買う」のように、使う先を指定してください。");
+    return present(ctx,{...quote,couponId:plan.couponId},"「"+quote.name+"」 提示額 "+quote.price+"万円。");
+  }
   if (plan.action === "cancel") { cancelTrade(ctx); return ctx.reply("取引を取り消しました。"); }
   if (plan.action === "confirm") {
     if (!quote) return ctx.reply("有効な提示がありません。この場でもう一度取引内容を伝えてください。");
@@ -370,7 +379,7 @@ export async function trade(ctx, plan) {
     if(owned.length&&offer)return ctx.reply("同名の部位と所持品があります。取り違えを防ぐため運営に確認してください。");
     if(owned.length>1)return ctx.reply("同じ名前の品を複数持っています。売る品を1点に絞ってください。");
     if(owned.length){
-      if(!transferable(owned[0],explorer))return ctx.reply("着用中や貯蓄中の品は、そのままでは売れません。");
+      if(!transferable(owned[0],explorer,ctx.state.items))return ctx.reply("着用・貯蓄・収納中の品は、外すか中身を取り出してから売れます。");
       return quoteItem(ctx,keeper,owned[0],plan,true);
     }
     if (!offer) return ctx.reply("売却する部位か、所持している品の名前を一つ指定してください。");
@@ -412,6 +421,7 @@ export async function takeItem(ctx, name) {
     const current = draft.items?.find((x) => active(x) && x.id === item.id && x.roomId === room.id && x.location === "room" && x.name === item.name);
     if (!current) return { changed: false, value: { error: "その品はすでにありません。" } };
     current.location = "explorer"; current.ownerId = actor.id; current.pickedUpFromRoomId = room.id; current.roomId = stationary(current) ? room.id : ""; current.pickedUpAt = now();
+    if (current.name==="折り目の道標" && current.conditionNote?.endsWith("矢印は来た向きを指している。")) delete current.conditionNote;
     rememberCarry(actor, body(draft,actor), ctx.carryMethod, ctx.scope==="dm");
     audit(draft, "部屋の品を拾得", actor.name, actor.name + " が「" + item.name + "」を拾った。", ctx.user.id,
       { explorerId: actor.id, roomId: room.id, itemId: current.id });

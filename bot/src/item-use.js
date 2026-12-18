@@ -1,9 +1,15 @@
 import { localKeeper } from "./story.js";
+import { inSealedBag } from "./carrying.js";
 
 const ticket = "白紙の切符";
 const parcel = "宛名のない小包";
+export const couponName = "銀色の優待券";
+export const couponPrice = price => Math.round(price * 0.8);
+export function heldCoupon(state, actor, id) {
+  return held(state,actor,couponName).find(i=>id===undefined || i.id===id);
+}
 const held = (state, actor, name) => (state.items || []).filter(i => i.name === name && i.ownerId === actor.id &&
-  !i.voided && !i.archived && (!i.location || i.location === "explorer") && !i.savingId);
+  !i.voided && !i.archived && (!i.location || i.location === "explorer") && !i.savingId && !inSealedBag(state.items,i));
 const numbers = {一:1, 二:2, 三:3};
 const doorNumber = s => numbers[s] || Number(s);
 const ticketMove = /^(?:手持ちの|持っている|所持している)?白紙の切符(?:で|を(?:使って|使用して|出して|渡して|かざして|使い|使用し|使うので))[、,\s]*(?:第?([1-3一二三])番(?:目)?(?:の)?)?(?:扉|ドア)?(?:を|から|に|へ)?(?:通る|通ります|通過する|くぐる|進む|進みます|入る|開く|開ける|開けます)$/u;
@@ -25,6 +31,21 @@ export function ticketText(ctx) {
 
 export function itemIntent(ctx) {
   const text = ticketText(ctx);
+  const voucher = text.match(/^(?:銀色の)?優待券(?:を(?:1枚|一枚)?(?:使って|使用して|使い|使用し)|で)[、,\s]*(.+)$/u);
+  const buyWith = text.match(/^[「『]?([^「」『』?？]+?)[」』]?を(?:銀色の)?優待券(?:で|を使って)(?:買う|買います|購入する|購入します)$/u);
+  const atDoor = text.match(/^([1-3一二三])番(?:の)?(?:扉|ドア)(?:で|に)(?:銀色の)?優待券を(?:使う|使用する|使います)$/u);
+  const doorWith = text.match(/^([1-3一二三])番(?:の)?(?:扉|ドア)を(?:銀色の)?優待券(?:で|を使って)(?:通る|開ける|通ります|開けます)$/u);
+  const afterQuote = /^(?:銀色の)?優待券を(?:使う|使います|使用する|適用する)$/u.test(text);
+  if (voucher || atDoor || afterQuote || buyWith || doorWith) {
+    const coupon = heldCoupon(ctx.state,ctx.explorer);
+    if (!coupon) return {action:"chat",reply:"所持品に銀色の優待券がありません。"};
+    const targetDoor = atDoor || doorWith || voucher?.[1].match(/^(?:第)?([1-3一二三])番(?:の?(?:扉|ドア))?(?:を|に|へ|から)?(?:開ける|開けます|通る|通ります|進む|進みます|くぐる)$/u);
+    if (targetDoor) return {action:"open",door:doorNumber(targetDoor[1]),couponId:coupon.id};
+    const buy = buyWith || voucher?.[1].match(/^[「『]?([^「」『』?？]+?)[」』]?を(?:買う|買います|購入する|購入します)$/u);
+    if (buy) return {action:"buy",target:buy[1],couponId:coupon.id};
+    if (afterQuote) return {action:"applyCoupon",couponId:coupon.id};
+    return {action:"chat",reply:"「優待券で2番の扉を通る」「優待券で鉛筆を買う」のように指定してください。"};
+  }
   if (ctx.dialogue?.pending?.action === "ticketDoor" && /^(?:キャンセル|取り消し|やめる)$/u.test(text))
     return {action:"chat",reply:"切符の使用を取りやめました。"};
   let door = ticketMove.exec(text) || ticketAtDoor.exec(text) || doorWithTicket.exec(text) || /^白紙の切符を(?:使う|使います|使いたい|使いたいです|使用する|使用します|使用したい)$/u.exec(text);
@@ -42,9 +63,7 @@ export function itemIntent(ctx) {
     return {action:"open",door:doorNumber(door[1]),ticketId:item.id};
   }
   if (parcelDelivery.test(text)) {
-    // When the player omits the object, only resolve an unambiguous delivery.
-    if (!text.includes("小包") && (!held(ctx.state,ctx.explorer,parcel).length ||
-        !/始まりの部屋|はじまりの部屋|入り?口/u.test(text))) return {action:"chat",reply:"店員に何を渡しますか？　品名を教えてください。"};
+    if (!text.includes("小包")) return {action:"chat",reply:"店員に何を渡しますか？　品名を教えてください。"};
     return {action:"deliverParcel"};
   }
   if (/^(?:宛名のない)?小包(?:の封(?:蝋)?|の紐)?を(?:開ける|開けます|開封する|破る|切る)$/u.test(text)) return {action:"openParcel"};

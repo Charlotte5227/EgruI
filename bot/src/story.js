@@ -106,11 +106,13 @@ export function portrait(k, actor) {
 }
 export function sensesOf(state, x) {
   const lost = new Set(x.missingParts || []);
-  const aid = (state.items || []).filter(i=>live(i) && i.ownerId===x.id && (!i.location || i.location==="explorer"))
-    .map(i=>i.name+" "+i.effect).join(" ");
+  const worn = (state.items || []).filter(i=>live(i) && i.ownerId===x.id && i.wornBy===x.id && (!i.location || i.location==="explorer"));
+  for (const patch of worn.filter(i=>i.name==="眼帯")) lost.add(patch.coveredEye || (lost.has("右目")?"右目":"左目"));
   const both = part => lost.has(part)||lost.has("両"+part)||(lost.has("左"+part)&&lost.has("右"+part));
-  return { sight: !(both("目")||lost.has("両眼")) || /視力を回復|視覚を代替|視覚を補う/u.test(aid),
-    sound: !both("耳") || /聴力を回復|聴覚を代替/u.test(aid),
+  const supports = pattern => [x.bodyNotes,...worn.filter(i=>i.name!=="眼帯").map(i=>i.effect)].some(value=>
+    String(value||"").split(/[。；]/u).some(line=>pattern.test(line) && !/ない|不可|できず|不能/u.test(line)));
+  return { sight: !(both("目")||lost.has("両眼")) || supports(/視力を?回復|視覚を代替|視覚を補|義眼を装着/u),
+    sound: !both("耳") || supports(/聴力を回復|聴覚を代替/u),
     smell: !lost.has("鼻"), touch:true };
 }
 

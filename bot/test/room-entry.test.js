@@ -234,6 +234,103 @@ test("a blank ticket pays for one chosen door only on a successful crossing", as
   assert.match(f.rooms.at(-1),/所持品に白紙の切符がありません/);
 });
 
+test("silver voucher charges the same rounded price at the shop and door, only on completion",async t=>{
+  const f=fixture(t); await f.register("21");
+  const actor=()=>f.state.explorers[0], send=text=>f.act("21","entry",text);
+  actor().money=20;
+  const product=f.state.items.find(i=>i.location==="shop");
+  product.price=13;
+  f.state.keepers[0].money=100;
+  for(const id of ["coupon1","coupon2"]) f.state.items.push({id,name:"銀色の優待券",ownerId:actor().id,location:"explorer",carrySize:"small"});
+  const remaining=()=>f.state.items.filter(i=>i.name==="銀色の優待券" && i.ownerId===actor().id).length;
+  await send("優待券で"+product.name+"を買う"); assert.match(f.rooms.at(-1),/支払額 10万円/);
+  await send("キャンセル");assert.equal(remaining(),2);assert.equal(actor().money,20);
+  await send("優待券で"+product.name+"を買う");await send("購入を確定");
+  assert.equal(f.state.keepers[0].money,110);assert.equal(actor().money,10);assert.equal(remaining(),1);
+  assert.equal(f.state.items.find(i=>i.id===product.id).price,13);
+  assert.ok(f.state.items.some(i=>i.name===product.name && i.ownerId===actor().id));
+  f.state.rooms[0].doors=[{price:14,destinationId:"dst"}];
+  f.state.rooms.push({id:"dst",depth:1,description:"庭",name:"庭",discordThreadId:"next",doors:[{price:5}]});
+  await send("優待券で1番の扉を通る"); assert.equal(remaining(),1);assert.equal(actor().locationId,"start");
+  actor().money=11;
+  const narrate=f.respond;
+  f.respond=p=>p.actor?{action:"open",allowed:true,door:1,carry:"ok"}:narrate(p);
+  await send("1番の扉を銀色の優待券で通る");
+  assert.equal(actor().money,0);assert.equal(remaining(),0);assert.equal(actor().locationId,"dst");
+});
+
+test("travel items move only this explorer into an existing eligible room and consume once",async t=>{
+  const f=fixture(t);await f.register("21");
+  const actor=()=>f.state.explorers[0];
+  f.state.rooms.push({id:"deep",depth:9,name:"九層",description:"部屋",discordThreadId:"next",doors:[{price:5}]});
+  actor().locationId="deep";
+  for(const [id,name] of [["button","迷子係のボタン"],["bell","ただいまの呼び鈴"]])
+    f.state.items.push({id,name,location:"explorer",ownerId:actor().id});
+  const button=()=>f.state.items.find(i=>i.id==="button");
+  await f.act("21","next","ただいまの呼び鈴を使ったら？");
+  assert.equal(actor().locationId,"deep");
+  assert.equal(f.state.items.find(i=>i.id==="bell").ownerId,actor().id);
+  await f.act("21","next","迷子係のボタンを使う");assert.equal(button().ownerId,actor().id);
+  f.state.rooms.push({id:"past",depth:2,archived:true,visitorIds:[actor().id]},
+    {id:"other",depth:2,name:"初めての部屋",description:"舞台",discordThreadId:"stage-thread",doors:[{price:7}]},
+    {id:"never",depth:3,name:"未訪問層"},{id:"ev",eventRun:{},depth:2});
+  f.channels.set("stage-thread",{...f.channels.get("next"),id:"stage-thread"});
+  await f.act("21","next","迷子係のボタンを押す");assert.equal(button().location,"consumed");assert.equal(actor().locationId,"other");
+  await f.act("21","stage-thread","ただいまの呼び鈴を鳴らす");assert.equal(actor().locationId,"start");
+  assert.equal(f.state.items.find(i=>i.id==="bell").location,"consumed");
+  assert.equal(actor().money,10);assert.equal(actor().passedDoors,0);
+});
+
+test("having payment items never authorizes the model to spend them on an ordinary crossing",async t=>{
+  const f=fixture(t);await f.register("21");
+  const actor=()=>f.state.explorers[0];
+  actor().money=100;
+  f.state.items.push(...["白紙の切符","銀色の優待券"].map(name=>({id:name,name,location:"explorer",ownerId:actor().id})));
+  f.state.rooms[0].doors=[{price:40,destinationId:"dst"}];
+  f.state.rooms.push({id:"dst",depth:1,name:"庭",description:"庭",discordThreadId:"next",doors:[{price:1}]});
+  const narrate=f.respond;
+  f.respond=data=>data.actor?{action:"open",allowed:true,door:1,carry:"ok",ticketId:"白紙の切符",couponId:"銀色の優待券"}:narrate(data);
+  await f.act("21","entry","1番の扉を通る");
+  assert.equal(actor().locationId,"dst");
+  assert.equal(actor().money,60);
+  assert.ok(f.state.items.filter(i=>i.id==="白紙の切符" || i.id==="銀色の優待券").every(i=>i.ownerId===actor().id && !i.archived));
+});
+
+test("consumables, packed items and a placed direction marker change the physical records",async t=>{
+  const f=fixture(t);await f.register("21");const actor=()=>f.state.explorers[0];
+  for (const name of ["乾パン","干し肉","紙巻きタバコ","マッチ","潜り屋の防水鞄","ノート","折り目の道標"])
+    f.state.items.push({id:"test-"+name,name,ownerId:actor().id,location:"explorer"});
+  const get=name=>f.state.items.find(i=>i.id==="test-"+name),send=text=>f.act("21","entry",text);
+  actor().missingParts=["口"];await send("乾パンを食べる");assert.equal(get("乾パン").location,"explorer");actor().missingParts=[];
+  await send("乾パンを一口かじる");assert.equal(get("乾パン").conditionNote,"食べかけ");
+  await send("乾パンを全部食べる");await send("干し肉を食べる");
+  assert.equal(get("乾パン").archived,true);assert.equal(get("干し肉").archived,true);
+  await send("紙巻きタバコを吸う");
+  assert.equal(get("マッチ").remainingSticks,undefined);
+  assert.equal(get("紙巻きタバコ").location,"explorer");
+  await send("マッチを一本擦る");await send("紙巻きタバコをマッチで点けて最後まで吸う");
+  assert.equal(get("マッチ").remainingSticks,8);assert.equal(get("紙巻きタバコ").archived,true);
+  await send("ノートを防水鞄に入れる");assert.equal(get("ノート").packedIn,get("潜り屋の防水鞄").id);
+  await send("防水鞄からノートを取り出す");assert.equal(get("ノート").packedIn,undefined);
+  await send("折り目の道標を2番の扉に掛ける");
+  assert.equal(get("折り目の道標").roomId,"start");assert.equal(get("折り目の道標").location,"room");
+  assert.match(get("折り目の道標").conditionNote,/2番/);
+});
+
+test("an eyepatch cannot grant sight, and audio-only guidance requires hearing",async()=>{
+  const {body,perceivedView,readAudioGuide}=await import("../src/perception.js");
+  const x={id:"x",missingParts:["両目"]}, view={depth:1,base:"秘密の絵",doors:[{number:1,price:50,appearance:"赤"}]};
+  const s={items:[{name:"眼帯",effect:"視覚を復元する効果はない。",ownerId:"x",wornBy:"x"}]};
+  assert.equal(perceivedView(view,body(s,x)).doors,undefined);
+  s.items.push({name:"音声ガイド",ownerId:"x"});
+  assert.equal(perceivedView(view,body(s,x)).doors,undefined);
+  assert.match(readAudioGuide(view,body(s,x)),/1番の扉　50万円/);
+  assert.doesNotMatch(readAudioGuide(view,body(s,x)),/赤|秘密/);
+  assert.equal(perceivedView(view,body(s,x)).base,undefined);
+  x.missingParts.push("両耳");assert.equal(perceivedView(view,body(s,x)).doors,undefined);
+  assert.match(readAudioGuide(view,body(s,x)),/聞き取れません/);
+});
+
 test("ticket shorthand and a polite follow-up work at zero balance when generating a new room",async t=>{
   const f=fixture(t); await f.register("21");
   const actor=()=>f.state.explorers[0];
@@ -294,6 +391,13 @@ test("ordinary and event actions read the carried tool's own description and con
   await f.act("21","entry","釣り合い秤で比べる");
   assert.deepEqual(received,[[effect,"皿の縁に欠けがある"],[effect,"皿の縁に欠けがある"]]);
   assert.equal(f.rooms.filter(text=>text?.includes("皿が傾く")).length,2);
+  f.respond=data=>{
+    assert.equal(data.body.carried.length,0);
+    return {outcome:"success",reply:"皿が傾く。",usedItems:["釣り合い秤"],evidence:"秤を使用",effects:{}};
+  };
+  await f.act("21","entry","周りの様子を見る");
+  assert.equal(f.state.explorers[0].locationId,room.id);
+  assert.match(f.rooms.at(-1),/使う品/);
 });
 
 test("the entrance keeper settles an intact parcel once; wear, broken seals and speculative damage have distinct outcomes", async t=>{
@@ -309,6 +413,8 @@ test("the entrance keeper settles an intact parcel once; wear, broken seals and 
     assert.equal(itemIntent({text,state:f.state,explorer:actor(),room:f.state.rooms[0]}),null);
   }
   await send("始まりの部屋の店員に受け渡す");
+  assert.equal(f.state.items.find(i=>i.id==="ok").location,"explorer");
+  await send("始まりの部屋の店員に小包を渡す");
   assert.equal(actor().money,110);
   assert.equal(f.state.items.find(i=>i.id==="ok").location,"consumed");
   await send("小包を店員に渡す");
