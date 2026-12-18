@@ -43,7 +43,8 @@ test("each help topic opens from the slash command and returns one private answe
     assert.ok(answer.content.startsWith("**"+option.label+"**"));
     answers.add(answer.content);
   }
-  assert.equal(answers.size,8);
+  assert.equal(answers.size,9);
+  assert.match([...answers].find(answer=>answer.includes("イベントを進める")),/自動的に決着/);
   assert.match([...answers].find(answer=>answer.includes("持ち物を運ぶ")),/9点まで/);
 });
 

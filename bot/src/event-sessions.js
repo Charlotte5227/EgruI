@@ -8,6 +8,13 @@ const emptyWindow = 5 * 60_000;
 const occupants = (state, room) => state.explorers.filter(x =>
   activeRow(x) && x.status === "探索中" && x.locationId === room.id);
 
+// Operators can clarify a stalled scene. All mechanical effects stay pinned to entry.
+export function eventClearRules(state, run) {
+  const template = state.events?.find(e => e.id === run.templateId && e.isEventTemplate && activeRow(e));
+  const rules = (template ? template.eventRules : run.rules) || {};
+  return { clearCondition: rules.clearCondition || "", clearScene: rules.clearScene || "" };
+}
+
 // Discord membership includes former visitors. Only game positions count.
 export function reusableEventRoom(state, sourceId, doorNumber, destinationId, templateId, time) {
   return state.rooms.find(room => {
@@ -52,7 +59,8 @@ export function enterRouteEvent(state, { source, door, doorNumber, destination, 
 export function settleEventTurn(state, actor, room, turn, ctx, { baseItems, die, refreshPrices }, time = Date.now()) {
   const run = room.eventRun;
   if (!run || actor.locationId !== room.id || actor.arrivalId !== ctx.explorer.arrivalId ||
-      JSON.stringify(run) !== JSON.stringify(ctx.room.eventRun)) {
+      JSON.stringify(run) !== JSON.stringify(ctx.room.eventRun) ||
+      (ctx.clearRules && JSON.stringify(eventClearRules(state, run)) !== JSON.stringify(ctx.clearRules))) {
     return { changed: false, value: { error: "イベントの状況が変わりました。もう一度行動してください。" } };
   }
   const destination = state.rooms.find(r => r.id === run.destinationId && activeRow(r) && !r.eventRun);

@@ -558,7 +558,7 @@ test("a fixed warp plays in a private event thread before applying the outcome a
   f.config.layerCategoryId="layers";
   f.respond=data=>data.actor?{action:"open",allowed:true,door:1}:data.generate?
     {name:"生成用",description:"新しい部屋",event_opening:"扉の先で鏡が揺れている。",stock:[{name:"鉛筆"}],event_id:"",event_effects:{money_delta:-100,death:true,item_rewards:["存在しない品"]}}:
-    data.premise ? {reply:"鏡が動く。",finished:data.action==="鏡を抜ける",effects:{}} :
+    data.premise ? {reply:"鏡が動く。",finished:data.action===data.rules.clearCondition,effects:{}} :
     data.room?.doors?.length === 0 ? {reply:"鏡が揺れている。"} : narrate(data);
   await f.act("21","entry","1番の扉を開ける");
   const eventRoom=f.state.rooms.find(r=>r.eventRun);
@@ -580,7 +580,20 @@ test("a fixed warp plays in a private event thread before applying the outcome a
   await f.act("21",thread,"鏡を調べる");
   assert.equal(f.state.explorers[0].locationId,eventRoom.id);
   assert.equal(f.state.rooms.find(r=>r.id===eventRoom.id).eventRun.turns.length,1);
+  // The old run had no clear instructions. An operator can unblock it without rebuilding the thread.
+  const template=f.state.events.find(e=>e.isEventTemplate);
+  Object.assign(template.eventRules,{clearCondition:"鏡を抜ける",clearScene:"出口に光が灯る",moneyDelta:80});
+  let notifiedBeforeArrivalGuide = false;
+  f.respond = data => {
+    if (data.room?.doors?.length && !data.actor) {
+      notifiedBeforeArrivalGuide = f.rooms.some(msg=>msg?.includes("イベント終了")) &&
+        f.rooms.some(msg=>msg?.includes("<#next>"));
+    }
+    return judge(data);
+  };
   await f.act("21",thread,"鏡を抜ける");
+  assert.equal(notifiedBeforeArrivalGuide,true);
+  assert.equal(f.prompts.findLast(x=>x.premise).rules.clearScene,"出口に光が灯る");
   const actor=f.state.explorers[0];
   assert.equal(actor.locationId,"dest");
   assert.equal(actor.money,12);

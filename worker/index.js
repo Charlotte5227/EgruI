@@ -1590,6 +1590,9 @@ function eventPanel(x){
       field('hasItems','持っている品','text','ノート、鉛筆')+field('noItems','持っていない品','text','白杖')+
       field('missing','欠損している部位','text','口、左腕')+field('intact','残っている部位','text','右腕')+
       note('すべての条件が一致したときに対象になります。品名や部位は登録名を「、」で区切ります。空欄は制限なし。'))+
+    group('イベントのクリア',area('クリア条件（AI・運営用）','ev_clearCondition',r.clearCondition,true,'例　鏡の向きを変えて光を出口に当てる。同じ結果になる工夫も認める。')+
+      area('クリアしたときに起こること','ev_clearScene',r.clearScene,true,'例　光が届くと鏡が扉に変わり、次の部屋へ通れる。')+
+      note('各300字まで。空欄のときはイベント内容をもとに進行します。この2欄の変更は進行中の同じイベントにも次の行動から適用されます。品物・所持金・身体の効果はそれぞれの設定欄で指定してください。'),true)+
     group('報酬・所持金',pick('reward','アイテム報酬',[['ai','内容に沿ってAI判断'],['items','指定した品を置く'],['none','アイテムなし']])+
       field('moneyDelta','所持金の増減（万円）','number','空欄はAI、0は変化なし')+
       row('prizeFields',note('選択した品が各1点、到着した部屋に出現します。最大4種類です。')+
@@ -1640,6 +1643,10 @@ function readRules(f,x){
   }
   delete x[''];
   if(!x.isEventTemplate){x.eventRules=null;return}
+  for(const key of ['clearCondition','clearScene']){
+    if(!r[key])delete r[key];
+    else if(typeof r[key]!=='string'||r[key].length>300)throw Error('クリア条件・クリア時の内容は各300字以内で入力してください。');
+  }
   const chanceKeys=['cheapChance','normalChance','highChance'];
   for(const k of chanceKeys){
     if(r.trigger==='fixed')delete r[k];

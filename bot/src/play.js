@@ -3,7 +3,7 @@ import { actionHash, forcedKeeperPassage, selectRulings, visitKey } from "./ruli
 import { askAI, buildKnowledgeContext, rulebookStatus } from "./ai.js";
 import { applyEventDeath, BASE_ITEMS, createAiHandoff, findRoomForThread, introduce, moveByText, refreshRoomDoorPrices } from "./commands.js";
 import { ensureRoomThread, moveExplorerChannelToGraveyard } from "./discord-world.js";
-import { settleEventTurn } from "./event-sessions.js";
+import { eventClearRules, settleEventTurn } from "./event-sessions.js";
 import { productList } from "./catalog.js";
 import { runRoomSerial } from "./room-queue.js";
 import { active, characterChannel, body, perceivedView, roomView, senses, settings } from "./perception.js";
@@ -309,17 +309,20 @@ function makeContext(message, guild, channel, state, room, explorer, text, scope
 async function playEvent(ctx) {
   const { room, explorer, state, config } = ctx;
   const run = room.eventRun;
+  ctx.clearRules = eventClearRules(state, run);
   let result;
   try {
     if (!rulebookStatus().loaded) throw Error("ルールブックが未読込です。");
     const raw = await askAI({ config, role: "progress", task: "progress", category: "eventPlay",
       operatorSettings: settings(state), judgment: { ...ctx, kind: "event-effect" },
       system: senses + " あなたはイベントの進行役。登録内容・裁定・実際の身体と道具に沿って、探索者の行動に応え、今何が起きたかと次に働きかけられる状況を描く。" +
-        "観察や質問だけで未達のイベントを完了させない。終了条件を満たせばfinished=true。共通の障害を解決し全員が一緒に退出する場合だけgroup_exit=true。" +
+        "clearConditionがあれば今回のクリア条件、clearSceneは達成時の描写。未設定なら登録内容から自然な結末を判断し、追加の謎や合言葉を作らない。" +
+        "現在の行動と履歴を合わせて判定する。条件を満たせばそのターンでfinished=true、replyで決着を描く。「終わった」「出口が開いた」と描写済みなら、先へ進む人に同じ操作を繰り返させない。本人のクリア宣言だけを根拠にしない。" +
+        "未達ならfinished=false。探索者が迷っている時は、今知覚できる手掛かりや次に試せる行動を一つ伝える。共通の障害を解決し全員が一緒に退出する場合だけgroup_exit=true。" +
         "replyはこの探索者が知覚できる描写。sceneには今後参加する人向けの共有可能な舞台の現状だけを記す。解答、隠し条件、個人の秘密は伏せる。" +
         "効果は完了時に行動と設定に即して決める。指定ルールを優先し、資料にない罰や報酬を作らない。迷ったらneeds_operator=true。" +
         'JSONのみ {"reply":"描写","scene":"現在の舞台","finished":false,"group_exit":false,"needs_operator":false,"uncertainty":"","effects":{"money_delta":0,"add_missing_parts":[],"restore_parts":[],"item_rewards":[],"death":false}}',
-      input: JSON.stringify({ habits: (await recall(ctx)).habits, event: run.title, premise: run.premise, rules: run.rules, scene: room.description,
+      input: JSON.stringify({ habits: (await recall(ctx)).habits, event: run.title, premise: run.premise, rules: { ...run.rules, ...ctx.clearRules }, scene: room.description,
         publicTurns: run.turns, recent: (await dialogue(ctx)).history,
         peoplePresent: state.explorers.filter(x => active(x) && x.status === "探索中" && x.locationId === room.id).length,
         body: body(state, explorer), money: explorer.money, actorId: explorer.id, action: ctx.text,
@@ -339,28 +342,53 @@ async function playEvent(ctx) {
   if (outcome.error) return ctx.reply(outcome.error);
   const response = [outcome.reply, outcome.resultText].filter(Boolean).join("\n");
   if (outcome.death) {
-    await ctx.bury(outcome.death, result.state);
-    return ctx.reply(response);
+    try { await ctx.reply("**イベント終了**\n" + response); }
+    finally { await ctx.bury(outcome.death, result.state); }
+    return;
   }
   if (!outcome.moved?.length) return ctx.reply(response);
   const destination = result.state.rooms.find(r => r.id === outcome.destinationId);
+  // Movement is committed. A slow narrator or a deleted source message must not strand visitors.
+  const notify = async text => {
+    try { await ctx.reply(text); }
+    catch (error) {
+      if (error.rawError?.errors?.message_reference || error.code === 10008) {
+        try {
+          const target = ctx.scope === "dm" ? ctx.user : ctx.channel;
+          await target.send({content:text.slice(0,1950), allowedMentions:mutedMentions});
+          await logTurn(ctx,"Bot",text);
+          return;
+        } catch (retryError) { error = retryError; }
+      }
+      await recordRuntimeError("イベント結果の送信", error, { roomId: room.id, messageId: ctx.id });
+    }
+  };
+  await notify(["**イベント終了　" + run.title + "**", response, destination.name + "へ移動しました。次は移動先のスレッドで行動してください。/status でも現在地を確認できます。"].join("\n"));
   let thread;
   const failed = [];
+  const invited = [];
   for (const id of outcome.moved) {
     const person = result.state.explorers.find(x => x.id === id);
     try {
       thread = await ensureRoomThread({ guild: ctx.guild, stateClient: ctx.stateClient, config,
         roomId: destination.id, explorerId: id, userId: person.discordUserId, quiet: ctx.scope === "dm" });
-      if (id === explorer.id) await ctx.arrive(destination.id);
-      else await introduce(ctx, ctx.stateClient, config, id, destination.id, { id: person.discordUserId });
+      invited.push(person);
     } catch (error) {
       await recordRuntimeError("イベント退出後の案内", error, { roomId: destination.id, explorerId: id });
       failed.push(person.name);
     }
   }
+  await notify([thread ? "次の部屋はこちらです。 <#" + thread.id + ">" : "",
+    failed.length ? failed.join("、") + " は /status で移動先に再接続してください。" : ""].filter(Boolean).join("\n"));
+  for (const person of invited) {
+    try {
+      if (person.id === explorer.id) await ctx.arrive(destination.id);
+      else await introduce(ctx, ctx.stateClient, config, person.id, destination.id, { id: person.discordUserId });
+    } catch (error) {
+      await recordRuntimeError("イベント退出後の描写", error, { roomId: destination.id, explorerId: person.id });
+    }
+  }
   await passage(ctx, result.state, destination, true, outcome.moved, outcome.pricesChanged);
-  return ctx.reply([response, "イベントを終え、" + destination.name + "へ移動しました。", thread?.toString(),
-    failed.length ? failed.join("、") + " は /status で移動先に再接続できます。" : ""].filter(Boolean).join("\n"));
 }
 
 async function execute(ctx) {

@@ -250,7 +250,7 @@ async function layerChannel(guild, room, state, stateClient, config) {
 function roomPanel(room) {
   const text = [
     "部屋識別コード（運営用）: `" + (room.code || room.id) + "`",
-    room.eventRun ? "イベント進行中。Botに返信するかメンションして行動を伝えてください。イベントを終えると移動先の部屋へ進みます。" : "ゲームの操作は文章で行います。Botにメンションするか、Botの案内に返信して行動を入力してください。",
+    room.eventRun ? "イベント進行中。Botに返信またはメンションで行動を伝えてください。迷ったら「今、何を試せそう？」と聞けます。条件を満たすと自動で決着し、生存者には次の部屋のリンクが届きます。" : "ゲームの操作は文章で行います。Botにメンションするか、Botの案内に返信して行動を入力してください。",
     "案内は探索者専用チャンネルに届きます。/look で自分だけに再表示できます。通常の返答はこの部屋で共有します。秘密の行動はBotに直接DMしてください。Botとの会話はDMも含め運営が確認できます。",
   ].join("\n").slice(0, 1950);
   return { content: text, components: [], allowedMentions: { parse: [] } };

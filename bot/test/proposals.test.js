@@ -86,10 +86,12 @@ test("event reviews are bound to each post, rejection is final and approval carr
   f.state.items.push({ name: "鈴", location: "catalog", id: "bell", eventOnly: true });
   f.answers.push({ title: "鐘の間", description: "鈴が落ちている", eventRules: {
     trigger: "fixed", fixedDepth: 5, reward: "items", rewardNames: ["鈴"], warp: "existing", distance: 3,
-  } }, { title: "回廊", description: "音が反響する" });
+    clearCondition:"鐘を鳴らす",clearScene:"余韻の先に通路が現れる",
+  } }, { title: "回廊", description: "音が反響する", eventRules:{clearCondition:"回廊を通る",clearScene:"残響が静まる"} });
   const first = await f.send(events, "<@!99> 鈴を拾える場所");
   const second = await f.send(events, "<@99> 音のイベント");
   assert.match(first.content, /固定深度 5.*鈴/);
+  assert.match(first.content, /クリア条件 鐘を鳴らす/);
   await f.send(events, "他と似ている\n不採用", second);
   await f.send(events, "採用", second);
   assert.equal(f.state.events.length, 0);
@@ -100,6 +102,7 @@ test("event reviews are bound to each post, rejection is final and approval carr
   assert.equal(event.title, "鐘の間");
   assert.equal(event.isEventTemplate, true);
   assert.equal(event.eventRules.fixedDepth, 5);
+  assert.equal(event.eventRules.clearScene,"余韻の先に通路が現れる");
   assert.deepEqual(event.eventRules.rewardIds, ["bell"]);
 });
 
@@ -121,12 +124,13 @@ test("old pending proposals survive channel changes and can only be reviewed on 
 test("proposal previews and approvals preserve zero, fractional and omitted door rates", async t=>{
   const f=fixture(t);
   await f.configure("event",events);
-  f.answers.push({title:"雨",description:"天井から雨が降る",eventRules:{cheapChance:0,highChance:12.5}});
+  const ending={clearCondition:"雨を抜ける",clearScene:"雨が止む"};
+  f.answers.push({title:"雨",description:"天井から雨が降る",eventRules:{cheapChance:0,highChance:12.5,...ending}});
   const post=await f.send(events,"<@99> 最安0%、最高12.5%で雨");
   assert.match(post.content,/最安の出現率 0%/);
   assert.match(post.content,/最高の出現率 12.5%/);
   await f.send(events,"採用：天井の変化",post);
-  assert.deepEqual(f.state.events[0].eventRules,{cheapChance:0,highChance:12.5,trigger:"optional"});
+  assert.deepEqual(f.state.events[0].eventRules,{cheapChance:0,highChance:12.5,...ending,trigger:"optional"});
 });
 
 test("individual door rates, fixed priority and stable selection during revalidation", async()=>{
