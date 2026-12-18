@@ -316,7 +316,15 @@ let data={explorers:[],rooms:[],items:[],savings:[],keepers:[],events:[],audit:[
 const $=s=>document.querySelector(s), esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])), id=()=>crypto.randomUUID(), time=()=>new Date().toISOString(), fmt=n=>n===''||n==null?'—':Number(n).toLocaleString('ja-JP')+'万円';
 function log(action,type,label,details){data.audit.unshift({id:id(),at:time(),action,type,label,details:details||'',actor:$('#operator').textContent});data.audit=data.audit.slice(0,500)}
 async function load(){let r=await fetch(API_BASE+'/api/state');if(!r.ok)throw Error('保存データを読み込めませんでした');data=await r.json();for(const k of ['explorers','rooms','items','savings','keepers','events','audit'])if(!Array.isArray(data[k]))data[k]=[];if(!Number.isInteger(data._revision))data._revision=0;$('#operator').textContent=document.querySelector('meta[name="operator"]')?.content||'運営者';}
-async function persist(){let r=await fetch(API_BASE+'/api/state',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({...data,operatorSettings:data.operatorSettings?.filter(x=>!usageRow(x))})});if(r.status===409)throw Error('同じ記録が別の操作で先に変更されました。入力内容はこの画面に残っています。内容を控えてから再読み込みし、最新記録を確認してください。');if(!r.ok)throw Error('保存できませんでした。通信を確認してもう一度お試しください');let result=await r.json();data=result.state||data;data._revision=result.revision;}
+function syncEventOccupancy(){
+  const occupied=new Set(data.explorers.filter(x=>!x.archived&&!x.voided&&x.status==='探索中').map(x=>x.locationId));
+  for(const room of data.rooms){
+    if(!room.eventRun||room.archived||room.voided)continue;
+    if(occupied.has(room.id))room.eventRun.emptySince=null;
+    else if(room.eventRun.emptySince==null)room.eventRun.emptySince=Date.now();
+  }
+}
+async function persist(){syncEventOccupancy();let r=await fetch(API_BASE+'/api/state',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({...data,operatorSettings:data.operatorSettings?.filter(x=>!usageRow(x))})});if(r.status===409)throw Error('同じ記録が別の操作で先に変更されました。入力内容はこの画面に残っています。内容を控えてから再読み込みし、最新記録を確認してください。');if(!r.ok)throw Error('保存できませんでした。通信を確認してもう一度お試しください');let result=await r.json();data=result.state||data;data._revision=result.revision;}
 function nav(){let html=NAV.map(n=>'<button data-page="'+n[0]+'" class="'+(page===n[0]?'active':'')+'"><span class="ico">'+n[1]+'</span>'+n[2]+'</button>').join('');$('#sideNav').innerHTML=html;$('#mobileNav').innerHTML=NAV.filter(n=>['dashboard','explorers','rooms','items','economy','lore','rulings','maintenance','void','usage','history'].includes(n[0])).map(n=>'<button data-page="'+n[0]+'" class="'+(page===n[0]?'active':'')+'"><span class="ico">'+n[1]+'</span>'+n[2]+'</button>').join('');$('#crumb').textContent=NAV.find(n=>n[0]===page)?.[2]||''}
 function heading(title,sub,actions){return '<div class="heading"><div><p class="eyebrow">EGRUI · OPERATIONS</p><h1>'+title+'</h1><p class="sub">'+sub+'</p></div><div class="actions">'+(actions||'')+'</div></div>'}
 function btn(label,action,kind){return '<button class="btn '+(kind||'')+'" data-action="'+action+'">'+label+'</button>'}
@@ -326,7 +334,7 @@ function getName(kind,key){if(!key)return '—';let list={explorer:data.explorer
 function titleFor(x,kind){return x.name||x.title||x.code||kind}
 // AI billing is estimated in the browser using only monthly aggregate rows from the Bot.
 const yenRate=150, monthlyGuide=5000;
-const usageLabels=new Map(Object.entries({progress:'行動判定・会話',keeper:'店員・売買',room:'部屋生成',guide:'部屋の描写',storage:'貯蓄・探索',memory:'記憶の確認',item:'アイテム提案',event:'イベント提案',chores:'その他'}));
+const usageLabels=new Map(Object.entries({progress:'行動判定・会話',keeper:'店員・売買',room:'部屋生成',guide:'部屋の描写',storage:'貯蓄・探索',memory:'記憶の確認',item:'アイテム提案',event:'イベント提案',eventPlay:'イベント進行',chores:'その他'}));
 const usageRow=x=>x?.kind==='aiUsageV1';
 const todayJst=()=>new Date(Date.now()+32400000).toISOString().slice(0,10);
 const numberLabel=n=>n.toLocaleString('ja-JP');
@@ -797,6 +805,7 @@ function roomCards(list,present){
   return '<div class="grid cards3">'+list.map(r=>{
     const here=present.get(r.id)||[];
     const keeper=data.keepers.find(k=>inPlay(k)&&k.roomId===r.id&&k.id===r.keeperId)||data.keepers.find(k=>inPlay(k)&&k.roomId===r.id);
+    if(r.eventRun)return '<article class="card room-card"><div class="card-head"><h3>'+esc(r.name)+'</h3>'+btn('編集','edit-room:'+esc(r.id),'small')+'</div><div class="room-meta">'+esc(r.code)+' · 滞在 '+here.length+'人 '+esc(here.map(personText).join('、'))+'</div><p>'+esc(getName('room',r.eventRun.sourceId))+' の扉 '+esc(r.eventRun.doorNumber)+' → '+esc(getName('room',r.eventRun.destinationId))+'</p><div class="room-meta">'+esc(r.description||'')+'</div></article>';
     return '<article class="card room-card"><div class="card-head"><div><h3>'+esc(r.name||'部屋')+'</h3><div class="room-meta">'+esc(depthText(r))+' · '+esc(r.code||'識別情報なし')+'</div></div><div class="actions">'+assistButton('move','',r.id,'ここへ移動')+btn('編集','edit-room:'+esc(r.id),'small')+'</div></div>'+
       '<div class="room-meta"><span class="badge '+(here.length?'green':'')+'">滞在 '+here.length+'人</span> '+esc(here.map(x=>duplicate.has(x.name)?personText(x):x.name).join('、'))+'</div>'+
       '<div class="room-meta">店員　'+esc(keeper?.name||'未設定')+'</div>'+
@@ -1976,7 +1985,7 @@ return '<div class="form-grid">'+f+'</div>'}
 const KIND_NAME={explorer:'探索者',room:'部屋',item:'アイテム',saving:'貯蓄・残留物',keeper:'店員',event:'出来事・取引'};
 function openEditor(kind,record){let x=record||null,dlg=$('#editor');$('#dialogTitle').textContent=(x?'編集':'登録')+'：'+KIND_NAME[kind];$('#dialogBody').innerHTML=formFor(kind,x);$('#dialogLeft').innerHTML=x&&kind==='room'?'<button type="button" class="btn danger" data-record="delete:room:'+x.id+'">部屋を完全削除</button>':'';dlg.dataset.kind=kind;dlg.dataset.id=x?.id||'';lockLinkedFields(kind,x);syncRules();dlg.showModal()}
 function readForm(form){let o={};new FormData(form).forEach((v,k)=>{if(k==='missingParts'){(o[k]||(o[k]=[])).push(v)}else o[k]=v});form.querySelectorAll('input[type=number]').forEach(el=>{if(el.name)o[el.name]=el.value===''?'':Number(el.value)});form.querySelectorAll('input[type=checkbox]:not([name=missingParts])').forEach(el=>o[el.name]=el.checked);return o}
-function saveRecord(kind,x){let list=data[kind==='explorer'?'explorers':kind==='room'?'rooms':kind==='item'?'items':kind==='saving'?'savings':kind==='keeper'?'keepers':'events'];let was=list.find(y=>y.id===x.id),action=was?'更新':'登録',before=was?JSON.stringify(was):'';if(kind==='room'){let roomDepth=Number(x.depth)||0;x.layer=x.isInitial||roomDepth<=0?'入口':'第'+Math.floor(roomDepth)+'層';x.doors=[0,1,2].map(i=>({price:x['door'+i+'_price'],status:x['door'+i+'_status'],destinationId:was?.doors?.[i]?.destinationId||'',warpTo:was?.doors?.[i]?.warpTo||'',event:was?.doors?.[i]?.event||'',notes:x['door'+i+'_notes']}));delete x.visitorsText;for(let i=0;i<3;i++)for(let k of ['price','status','notes'])delete x['door'+i+'_'+k];x.visitorIds=(($('#editForm [name=visitorsText]').value||'').split(/\r?\n/).map(n=>data.explorers.find(e=>e.name===n)?.id).filter(Boolean));}
+function saveRecord(kind,x){let list=data[kind==='explorer'?'explorers':kind==='room'?'rooms':kind==='item'?'items':kind==='saving'?'savings':kind==='keeper'?'keepers':'events'];let was=list.find(y=>y.id===x.id),action=was?'更新':'登録',before=was?JSON.stringify(was):'';if(kind==='room'){let roomDepth=Number(x.depth)||0;x.layer=was?.eventRun?'イベント':x.isInitial||roomDepth<=0?'入口':'第'+Math.floor(roomDepth)+'層';x.doors=was?.eventRun?[]:[0,1,2].map(i=>({...was?.doors?.[i],price:x['door'+i+'_price'],status:x['door'+i+'_status'],destinationId:was?.doors?.[i]?.destinationId||'',warpTo:was?.doors?.[i]?.warpTo||'',event:was?.doors?.[i]?.event||'',notes:x['door'+i+'_notes']}));delete x.visitorsText;for(let i=0;i<3;i++)for(let k of ['price','status','notes'])delete x['door'+i+'_'+k];x.visitorIds=(($('#editForm [name=visitorsText]').value||'').split(/\r?\n/).map(n=>data.explorers.find(e=>e.name===n)?.id).filter(Boolean));}
 if(kind==='saving'){x.attempts={...was?.attempts};for(const e of data.explorers)x.attempts[e.id]=Number(x['attempt_'+e.id]||0);for(const k of Object.keys(x))if(k.startsWith('attempt_'))delete x[k]}
 if(kind==='item'){
   x.createdBy=x.createdBy||'';

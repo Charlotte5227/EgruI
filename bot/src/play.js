@@ -1,8 +1,10 @@
 import { ChannelType } from "discord.js";
 import { actionHash, forcedKeeperPassage, selectRulings, visitKey } from "./rulings.js";
 import { askAI, buildKnowledgeContext, rulebookStatus } from "./ai.js";
-import { applyEventDeath, createAiHandoff, findRoomForThread, introduce, moveByText } from "./commands.js";
-import { moveExplorerChannelToGraveyard } from "./discord-world.js";
+import { applyEventDeath, BASE_ITEMS, createAiHandoff, findRoomForThread, introduce, moveByText, refreshRoomDoorPrices } from "./commands.js";
+import { ensureRoomThread, moveExplorerChannelToGraveyard } from "./discord-world.js";
+import { settleEventTurn } from "./event-sessions.js";
+import { productList } from "./catalog.js";
 import { runRoomSerial } from "./room-queue.js";
 import { active, characterChannel, body, perceivedView, roomView, senses, settings } from "./perception.js";
 import { currentQuote, cancelTrade, trade, takeItem, salesFor } from "./shop.js";
@@ -10,7 +12,7 @@ import { dialogue, logTurn } from "./conversation-log.js";
 import { explicitMethod, manageMemo, methods, negated, recall, rememberRequest, unavailable } from "./memory.js";
 import { recordRuntimeError } from "./runtime-log.js";
 import { storageMessage } from "./storage-dm.js";
-import { broadcast, localKeeper, givePocketMoney, portrait, scene, storyRules, keeperRules, recordScene } from "./story.js";
+import { broadcast, localKeeper, givePocketMoney, passage, portrait, scene, storyRules, keeperRules, recordScene } from "./story.js";
 import { social, support } from "./cooperation.js";
 import { currentLook, reviewOnce } from "./appearance.js";
 import { effectInstructions, prepareEffects, verified, noteIntent } from "./effects.js";
@@ -304,6 +306,63 @@ function makeContext(message, guild, channel, state, room, explorer, text, scope
   return ctx;
 }
 
+async function playEvent(ctx) {
+  const { room, explorer, state, config } = ctx;
+  const run = room.eventRun;
+  let result;
+  try {
+    if (!rulebookStatus().loaded) throw Error("ルールブックが未読込です。");
+    const raw = await askAI({ config, role: "progress", task: "progress", category: "eventPlay",
+      operatorSettings: settings(state), judgment: { ...ctx, kind: "event-effect" },
+      system: senses + " あなたはイベントの進行役。登録内容・裁定・実際の身体と道具に沿って、探索者の行動に応え、今何が起きたかと次に働きかけられる状況を描く。" +
+        "観察や質問だけで未達のイベントを完了させない。終了条件を満たせばfinished=true。共通の障害を解決し全員が一緒に退出する場合だけgroup_exit=true。" +
+        "replyはこの探索者が知覚できる描写。sceneには今後参加する人向けの共有可能な舞台の現状だけを記す。解答、隠し条件、個人の秘密は伏せる。" +
+        "効果は完了時に行動と設定に即して決める。指定ルールを優先し、資料にない罰や報酬を作らない。迷ったらneeds_operator=true。" +
+        'JSONのみ {"reply":"描写","scene":"現在の舞台","finished":false,"group_exit":false,"needs_operator":false,"uncertainty":"","effects":{"money_delta":0,"add_missing_parts":[],"restore_parts":[],"item_rewards":[],"death":false}}',
+      input: JSON.stringify({ habits: (await recall(ctx)).habits, event: run.title, premise: run.premise, rules: run.rules, scene: room.description,
+        publicTurns: run.turns, recent: (await dialogue(ctx)).history,
+        peoplePresent: state.explorers.filter(x => active(x) && x.status === "探索中" && x.locationId === room.id).length,
+        body: body(state, explorer), money: explorer.money, actorId: explorer.id, action: ctx.text,
+        ordinaryRewards: productList(state, BASE_ITEMS).map(x => x.name), knowledge: buildKnowledgeContext(run.title + " " + ctx.text) }) });
+    const turn = JSON.parse(raw.slice(raw.indexOf("{"), raw.lastIndexOf("}") + 1));
+    if (turn.needs_operator || typeof turn.finished !== "boolean" || typeof turn.reply !== "string" || !turn.reply.trim())
+      throw Error(String(turn.uncertainty || "イベントの進行・終了条件を確定できません。"));
+    if (turn.finished && (!turn.effects || typeof turn.effects !== "object" || Array.isArray(turn.effects))) throw Error("決着時の効果を確認できません。");
+    result = await ctx.commit((draft, actor, current) => settleEventTurn(draft, actor, current,
+      { reply: turn.reply.trim().slice(0, 1200), scene: String(turn.scene || "").slice(0, 900),
+        finished: turn.finished, groupExit: turn.group_exit === true, effects: turn.effects }, ctx,
+      { baseItems: BASE_ITEMS, die: applyEventDeath, refreshPrices: refreshRoomDoorPrices }));
+  } catch (error) {
+    return ctx.handoff(error.message, "event-effect");
+  }
+  const outcome = result.value;
+  if (outcome.error) return ctx.reply(outcome.error);
+  const response = [outcome.reply, outcome.resultText].filter(Boolean).join("\n");
+  if (outcome.death) {
+    await ctx.bury(outcome.death, result.state);
+    return ctx.reply(response);
+  }
+  if (!outcome.moved?.length) return ctx.reply(response);
+  const destination = result.state.rooms.find(r => r.id === outcome.destinationId);
+  let thread;
+  const failed = [];
+  for (const id of outcome.moved) {
+    const person = result.state.explorers.find(x => x.id === id);
+    try {
+      thread = await ensureRoomThread({ guild: ctx.guild, stateClient: ctx.stateClient, config,
+        roomId: destination.id, explorerId: id, userId: person.discordUserId, quiet: ctx.scope === "dm" });
+      if (id === explorer.id) await ctx.arrive(destination.id);
+      else await introduce(ctx, ctx.stateClient, config, id, destination.id, { id: person.discordUserId });
+    } catch (error) {
+      await recordRuntimeError("イベント退出後の案内", error, { roomId: destination.id, explorerId: id });
+      failed.push(person.name);
+    }
+  }
+  await passage(ctx, result.state, destination, true, outcome.moved, outcome.pricesChanged);
+  return ctx.reply([response, "イベントを終え、" + destination.name + "へ移動しました。", thread?.toString(),
+    failed.length ? failed.join("、") + " は /status で移動先に再接続できます。" : ""].filter(Boolean).join("\n"));
+}
+
 async function execute(ctx) {
   const request = rememberRequest(ctx.text);
   if (request) {
@@ -311,6 +370,7 @@ async function execute(ctx) {
     if (/^(?:一覧|停止|削除|編集|再開)/u.test(request)) return ctx.reply("記憶の確認・変更は /memo で行えます。");
     return ctx.reply(await manageMemo(ctx, request));
   }
+  if (ctx.room.eventRun) return playEvent(ctx);
   if (await social(ctx,moveWithHelp)) return;
   ctx.dialogue = await dialogue(ctx);
   const plan = await interpret(ctx);
@@ -485,7 +545,7 @@ export async function processRoomMessage(message, stateClient, config) {
     try {
       const privateAnswer = dm && (/^購入を確定 [a-f0-9]{8}$/u.test(text) ||
         (currentQuote(ctx)?.codeWord && /^(?:購入を確定|キャンセル|取消|取り消し)[。！!]?$/u.test(text)));
-      if(!privateAnswer && (dm || !noteIntent(text)) && await storageMessage(ctx, message.content, dm)) return;
+      if(!ctx.room.eventRun && !privateAnswer && (dm || !noteIntent(text)) && await storageMessage(ctx, message.content, dm)) return;
     } catch (error) {
       await recordRuntimeError("Storage DM", new Error("貯蓄DMを送信・処理できませんでした。"), { messageId: message.id });
       return message.reply({ content: "貯蓄の操作はBotとのDMで行います。DMの受信設定を確認し、改めてBotにDMしてください。", allowedMentions: mutedMentions });

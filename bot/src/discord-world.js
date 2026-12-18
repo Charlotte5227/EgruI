@@ -87,17 +87,18 @@ async function setCanonicalLayerName(channel, layer) {
   return true;
 }
 
-function mostUsedRoomParent(state, depth) {
+function mostUsedRoomParent(state, layer) {
   const counts = new Map();
   for (const candidate of state.rooms || []) {
-    if (candidate.voided || Number(candidate.depth) !== depth || !candidate.discordParentChannelId) continue;
+    if (candidate.voided || canonicalLayer(candidate) !== layer || !candidate.discordParentChannelId) continue;
     const id = candidate.discordParentChannelId;
     counts.set(id, (counts.get(id) || 0) + 1);
   }
   return [...counts.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] || "";
 }
 
-function canonicalLayer(room) {
+export function canonicalLayer(room) {
+  if (room.eventRun) return "イベント";
   const depth = Number(room.depth);
   return room.isInitial || !(depth > 0) ? "入口" : "第" + Math.floor(depth) + "層";
 }
@@ -181,12 +182,7 @@ export async function normalizeLayerChannels({ guild, state, stateClient, config
 
 async function layerChannel(guild, room, state, stateClient, config) {
   const values = settings(state);
-  const depth = Number(room.depth);
-  // Depth is the sole layer key. Every room at one depth shares one channel;
-  // the starting room uses the entrance channel.
-  const layer = room.isInitial || !(depth > 0)
-    ? "入口"
-    : "第" + Math.floor(depth) + "層";
+  const layer = canonicalLayer(room);
   const map = values.layerChannels || {};
   const mappedForAnotherLayer = (source, channelId) => Object.entries(settings(source).layerChannels || {})
     .some(([otherLayer, id]) => id === channelId && otherLayer !== layer);
@@ -198,7 +194,7 @@ async function layerChannel(guild, room, state, stateClient, config) {
   // keys were introduced. This avoids creating yet another channel and
   // converges future rooms on the same depth to one shared parent channel.
   if (!mappedId) {
-    mappedId = mostUsedRoomParent(state, depth);
+    mappedId = mostUsedRoomParent(state, layer);
     if (mappedId && (mappedForAnotherLayer(state, mappedId) || usedByAnotherDepth(state, mappedId))) mappedId = "";
   }
   if (mappedId) {
@@ -221,7 +217,7 @@ async function layerChannel(guild, room, state, stateClient, config) {
         return { channel, layer, created: false, renamed };
       }
     }
-    const existingDepthChannelId = mostUsedRoomParent(latest, depth);
+    const existingDepthChannelId = mostUsedRoomParent(latest, layer);
     if (existingDepthChannelId && !mappedForAnotherLayer(latest, existingDepthChannelId) && !usedByAnotherDepth(latest, existingDepthChannelId)) {
       const channel = await guild.channels.fetch(existingDepthChannelId).catch(() => null);
       if (channel?.type === ChannelType.GuildText) {
@@ -241,7 +237,7 @@ async function layerChannel(guild, room, state, stateClient, config) {
     });
     try {
       await channel.lockPermissions();
-      await setLayerChannel(stateClient, layer, channel.id, "layer-channel:" + guild.id + ":" + layer);
+      await setLayerChannel(stateClient, layer, channel.id, "layer-channel:" + guild.id + ":" + layer + ":" + channel.id);
     } catch (error) {
       await channel.delete("層チャンネル設定を保存できなかったため削除").catch(() => {});
       throw error;
@@ -254,7 +250,7 @@ async function layerChannel(guild, room, state, stateClient, config) {
 function roomPanel(room) {
   const text = [
     "部屋識別コード（運営用）: `" + (room.code || room.id) + "`",
-    "ゲームの操作は文章で行います。Botにメンションするか、Botの案内に返信して行動を入力してください。",
+    room.eventRun ? "イベント進行中。Botに返信するかメンションして行動を伝えてください。イベントを終えると移動先の部屋へ進みます。" : "ゲームの操作は文章で行います。Botにメンションするか、Botの案内に返信して行動を入力してください。",
     "案内は探索者専用チャンネルに届きます。/look で自分だけに再表示できます。通常の返答はこの部屋で共有します。秘密の行動はBotに直接DMしてください。Botとの会話はDMも含め運営が確認できます。",
   ].join("\n").slice(0, 1950);
   return { content: text, components: [], allowedMentions: { parse: [] } };

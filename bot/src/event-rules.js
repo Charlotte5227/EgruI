@@ -6,14 +6,14 @@ const within=(value,lo,hi)=>value>=(lo??0)&&value<=(hi??Infinity);
 const names=s=>String(s||"").split(/[,、\n]/u).map(x=>x.trim()).filter(Boolean);
 const choose=list=>list[Math.floor(Math.random()*list.length)];
 
-function matches(state,actor,at,price,event){
+export function matchesEvent(state,actor,at,price,event,joiningRunId){
   const r=event.eventRules||{};
   if(!activeRow(event)||!event.isEventTemplate)return false;
   if(r.trigger==="fixed" && r.fixedDepth!==at)return false;
   if(!within(at,r.minDepth,r.maxDepth)||!within(price,r.minPrice,r.maxPrice)||
      !within(Number(actor.money||0),r.minMoney,r.maxMoney))return false;
   if(r.frequency==="once" || r.frequency==="person"){
-    if(state.events.some(x=>activeRow(x)&&x.templateId===event.id&&(r.frequency==="once"||x.explorerId===actor.id)))return false;
+    if(state.events.some(x=>activeRow(x)&&x.templateId===event.id&&!(joiningRunId && r.frequency==="once" && x.eventRoomId===joiningRunId)&&(r.frequency==="once"||x.explorerId===actor.id)))return false;
   }
   const missing=new Set(actor.missingParts||[]);
   if(names(r.missing).some(p=>!missing.has(p))||names(r.intact).some(p=>missing.has(p)))return false;
@@ -33,9 +33,16 @@ function doorRoll(roomId, doorNumber, eventId, purpose) {
   return createHash("sha256").update(seed).digest().readUInt32BE() / 2**32;
 }
 
+export function passesDoorRate(event, sourceId, doorNumber, price) {
+  const rate = event.eventRules?.[rateKeyForDoor(price)];
+  if (event.eventRules?.trigger === "fixed" || rate == null || rate === "") return true;
+  if (!Number.isFinite(rate) || rate < 0 || rate > 100) throw Error("イベント「"+event.title+"」の出現率を確認してください。");
+  return doorRoll(sourceId, doorNumber, event.id, "chance") < rate / 100;
+}
+
 export function eventsForDoor(state,actor,source,price,doorNumber=1){
   const at=depth(source)+1;
-  const candidates=(state.events||[]).filter(e=>matches(state,actor,at,price,e));
+  const candidates=(state.events||[]).filter(e=>matchesEvent(state,actor,at,price,e));
   const fixed=candidates.filter(e=>e.eventRules?.trigger==="fixed");
   if(fixed.length>1)throw Error("同じ深度で固定イベントの条件が重複しています。");
   const key = rateKeyForDoor(price);
@@ -44,8 +51,7 @@ export function eventsForDoor(state,actor,source,price,doorNumber=1){
   if (!fixed.length) for (const event of candidates) {
     const rate = event.eventRules?.[key];
     if (rate == null || rate === "") { unconfigured.push(event); continue; }
-    if (!Number.isFinite(rate) || rate < 0 || rate > 100) throw Error("イベント「"+event.title+"」の出現率を確認してください。");
-    if (doorRoll(source.id,doorNumber,event.id,"chance") >= rate / 100) continue;
+    if (!passesDoorRate(event,source.id,doorNumber,price)) continue;
     const priority = doorRoll(source.id,doorNumber,event.id,"tie");
     if (priority < best || (priority === best && event.id < winner.id)) { best = priority; winner = event; }
   }
@@ -67,7 +73,7 @@ function warpTarget(state,source,at,r,suggested){
   const lo=Math.max(0,r.warpMin??0,at-(r.distance??10000),r.direction==="deep"?at+1:0);
   const hi=Math.min(10000,r.warpMax??10000,at+(r.distance??10000),r.direction==="shallow"?at-1:10000);
   if(r.warp==="existing"){
-    const pool=state.rooms.filter(x=>activeRow(x)&&x.id!==source.id&&Number.isSafeInteger(depth(x))&&within(depth(x),lo,hi));
+    const pool=state.rooms.filter(x=>activeRow(x)&&!x.eventRun&&x.id!==source.id&&Number.isSafeInteger(depth(x))&&within(depth(x),lo,hi));
     if(pool.length){
       const preferred=pool.filter(x=>depth(x)===suggested);
       const room=choose(preferred.length?preferred:pool);

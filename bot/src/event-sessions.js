@@ -1,0 +1,157 @@
+import { randomUUID } from "node:crypto";
+import { generateRoomCode } from "./room-codes.js";
+import { matchesEvent, passesDoorRate, resolveEvent } from "./event-rules.js";
+import { activeRow, itemKey, productList } from "./catalog.js";
+import { trackLook } from "./appearance.js";
+
+const emptyWindow = 5 * 60_000;
+const occupants = (state, room) => state.explorers.filter(x =>
+  activeRow(x) && x.status === "探索中" && x.locationId === room.id);
+
+// Discord membership includes former visitors. Only game positions count.
+export function reusableEventRoom(state, sourceId, doorNumber, destinationId, templateId, time) {
+  return state.rooms.find(room => {
+    const run = room.eventRun;
+    if (!activeRow(room) || !run || run.sourceId !== sourceId || run.doorNumber !== doorNumber ||
+        run.destinationId !== destinationId || run.templateId !== templateId) return false;
+    if (occupants(state, room).length) return true;
+    return run.emptySince != null && time - run.emptySince < emptyWindow;
+  });
+}
+
+export function enterRouteEvent(state, { source, door, doorNumber, destination, actor, companion, price, actionId }, time = Date.now()) {
+  const route = door.routeEvent;
+  if (!route || route.destinationId !== destination.id) return null;
+  const template = state.events.find(e => e.id === route.templateId);
+  if (!activeRow(template)) return null;
+  let room = reusableEventRoom(state, source.id, doorNumber, destination.id, template.id, time);
+  const depth = (source.isInitial ? 0 : Number(source.depth || 0)) + 1;
+  if (!matchesEvent(state, actor, depth, price, template, room?.id) ||
+      !passesDoorRate(template, source.id, doorNumber, price)) return null;
+  if (!room) {
+    const opening = route.opening || "扉の先で行く手に異変が起きている。Botに何を確かめたいか伝えてください。";
+    room = { id: randomUUID(), code: generateRoomCode(state.rooms), name: "イベント・" + template.title,
+      layer: "イベント", depth, description: opening, doors: [], visitorIds: [], createdAt: new Date(time).toISOString(),
+      eventRun: { sourceId: source.id, doorNumber, destinationId: destination.id, templateId: template.id,
+        title: template.title, premise: template.description || template.title, rules: structuredClone(template.eventRules || {}),
+        turns: [], emptySince: null, rewardKeys: [] } };
+    state.rooms.unshift(room);
+  }
+  room.eventRun.emptySince = null;
+  room.eventRun.lastEntryId = actionId;
+  for (const person of [actor, companion].filter(Boolean)) {
+    state.events.unshift({ id: "door-event-" + actionId + "-" + person.id, kind: "イベント", title: template.title,
+      description: "扉を通ってイベントに参加", templateId: template.id, triggerDepth: depth, doorPrice: price,
+      roomId: room.id, eventRoomId: room.id, explorerId: person.id, at: new Date(time).toISOString() });
+  }
+  // The template's version serializes once-only draws across different source rooms.
+  if (["once", "person"].includes(template.eventRules?.frequency)) template.lastTriggerId = actionId;
+  return room;
+}
+
+export function settleEventTurn(state, actor, room, turn, ctx, { baseItems, die, refreshPrices }, time = Date.now()) {
+  const run = room.eventRun;
+  if (!run || actor.locationId !== room.id || actor.arrivalId !== ctx.explorer.arrivalId ||
+      JSON.stringify(run) !== JSON.stringify(ctx.room.eventRun)) {
+    return { changed: false, value: { error: "イベントの状況が変わりました。もう一度行動してください。" } };
+  }
+  const destination = state.rooms.find(r => r.id === run.destinationId && activeRow(r) && !r.eventRun);
+  if (!destination) throw Error("イベントの移動予定先が見つかりません。運営による確認が必要です。");
+  const at = new Date(time).toISOString();
+  if (ctx.scope === "room") {
+    run.turns.push({ actorId: actor.id, action: ctx.text.slice(0, 600), reply: turn.reply.slice(0, 900) });
+    run.turns = run.turns.slice(-12);
+  }
+  if (ctx.scope === "room" && turn.scene) room.description = turn.scene;
+  room.updatedAt = at;
+  if (!turn.finished) return { changed: true, value: { reply: turn.reply } };
+
+  // The destination (including any warp) was pinned when the door first opened.
+  const template = { eventRules: { ...run.rules, warp: "none" } };
+  const resolved = run.completedIds?.includes(actor.id) ? { raw: {}, allowed: [] } :
+    resolveEvent(state, room, template, turn.effects, productList(state, baseItems));
+  const effects = normalizeEventEffects(resolved.raw, resolved.allowed);
+  const dropped = [];
+  state.items ||= [];
+  effects.itemRewards = effects.itemRewards.filter(product => !run.rewardKeys.includes(itemKey(product.name)));
+  for (const product of effects.itemRewards) {
+    const key = itemKey(product.name);
+    const priced = state.items.find(x => activeRow(x) && itemKey(x.catalogKey || x.name) === key &&
+      x.price != null && x.price !== "" && Number.isFinite(Number(x.price)));
+    const id = randomUUID();
+    state.items.unshift({ id, catalogKey: key, name: product.name, rank: product.rank, effect: product.effect,
+      price: priced ? Number(priced.price) : "", location: "room", ownerId: "", roomId: destination.id,
+      sourceEventId: "event-result-" + ctx.id, createdAt: at });
+    run.rewardKeys.push(key);
+    dropped.push(id);
+  }
+  actor.money = Math.max(0, Number(actor.money || 0) + effects.moneyDelta);
+  if (effects.addMissingParts.length || effects.restoreParts.length) {
+    const parts = new Set([...(actor.missingParts || []), ...effects.addMissingParts]);
+    for (const p of effects.restoreParts) parts.delete(p);
+    actor.missingParts = [...parts];
+    trackLook(actor, state.items, "イベントによる身体変化");
+  }
+  const members = turn.groupExit && ctx.scope === "room" && !effects.death ? occupants(state, room) : [actor];
+  const death = effects.death ? die(state, actor, room, run.title, ctx.user.id, ctx.id) : null;
+  let pricesChanged = false;
+  const moved = [];
+  if (!death) for (const member of members) {
+    member.locationId = destination.id;
+    member.arrivalId = ctx.id + "-" + member.id;
+    member.updatedAt = at;
+    member.routeNotes = [member.routeNotes, room.name + " → " + destination.name].filter(Boolean).join("\n");
+    moved.push(member.id);
+    pricesChanged = refreshPrices(destination) || pricesChanged;
+  }
+  if (!occupants(state, room).length) run.emptySince = time;
+  run.completedIds = [...new Set([...(run.completedIds || []), actor.id, ...moved])];
+  const resultText = eventEffectsText(effects);
+  state.events.unshift({ id: "event-result-" + ctx.id, kind: "イベント", title: run.title + "・決着",
+    eventRoomId: room.id, explorerId: actor.id, roomId: death ? room.id : destination.id, at,
+    description: [ctx.scope === "dm" ? "非公開の行動で決着" : turn.reply, resultText].filter(Boolean).join("\n"), moved, effects: { ...effects, itemRewards: dropped } });
+  return { changed: true, value: { reply: turn.reply, resultText, moved, death, destinationId: destination.id, pricesChanged } };
+}
+
+function normalizeEventEffects(raw, approvedItems) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new Error("イベント効果がJSONオブジェクトではありません。");
+  const moneyDelta = raw.money_delta == null ? 0 : Number(raw.money_delta);
+  if (!Number.isSafeInteger(moneyDelta) || Math.abs(moneyDelta) > 100000000) throw new Error("イベントの所持金変化が有効な整数ではありません。");
+  const destinationDepth = raw.destination_depth == null ? null : Number(raw.destination_depth);
+  if (destinationDepth != null && (!Number.isSafeInteger(destinationDepth) || destinationDepth < 0 || destinationDepth > 10000)) throw new Error("イベントの移動先深度が有効ではありません。");
+  const parts = (value, label) => {
+    if (value == null) return [];
+    if (!Array.isArray(value) || value.length > 12 || value.some((x) => typeof x !== "string" || !x.trim() || x.length > 50)) throw new Error("イベントの身体状態「" + label + "」を読み取れません。");
+    return [...new Set(value.map((x) => x.trim()))];
+  };
+  const requestedItems = raw.item_rewards == null ? [] : raw.item_rewards;
+  if (!Array.isArray(requestedItems) || requestedItems.length > 4 || requestedItems.some((x) => typeof x !== "string" || !x.trim())) throw new Error("イベントのアイテム報酬を読み取れません。");
+  const catalog = new Map(approvedItems.map((x) => [x.name.trim().toLocaleLowerCase("ja"), x]));
+  const itemRewards = [...new Set(requestedItems.map((x) => x.trim().toLocaleLowerCase("ja")))].map((key) => {
+    const item = catalog.get(key);
+    if (!item) throw new Error("未採用のアイテムがイベント報酬に指定されました。");
+    return item;
+  });
+  if (raw.death != null && typeof raw.death !== "boolean") throw new Error("イベントの死亡判定が真偽値ではありません。");
+  return {
+    moneyDelta,
+    destinationDepth,
+    addMissingParts: parts(raw.add_missing_parts, "欠損"),
+    restoreParts: parts(raw.restore_parts, "回復"),
+    itemRewards,
+    death: raw.death === true,
+  };
+}
+
+function eventEffectsText(effects) {
+  const changes = [];
+  if (effects.moneyDelta) changes.push("所持金 " + (effects.moneyDelta > 0 ? "+" : "") + effects.moneyDelta.toLocaleString("ja-JP") + "万円");
+  if (effects.destinationDepth != null) changes.push("移動先深度 " + effects.destinationDepth);
+  if (effects.warpSkipped) changes.push("条件に合う移動先がなく、ワープは発生しなかった");
+  if (effects.addMissingParts.length) changes.push("欠損: " + effects.addMissingParts.join("、"));
+  if (effects.restoreParts.length) changes.push("回復: " + effects.restoreParts.join("、"));
+  if (effects.itemRewards.length) changes.push("部屋に出現: " + effects.itemRewards.map((x) => x.name).join("、"));
+  if (effects.death) changes.push("死亡");
+  return changes.length ? "イベント効果: " + changes.join(" / ") : "";
+}
+

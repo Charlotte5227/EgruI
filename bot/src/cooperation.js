@@ -113,7 +113,7 @@ export async function social(ctx,move) {
   offers.set(k,p);
   setTimeout(()=>{if(offers.get(k)===p)offers.delete(k);},300000).unref();
   const fee=!door?"":door+"番の扉。"+(kind==="肩代わり"?"申出者が"+price+"万円を払い、相手だけが移動。":
-    "各自"+price+"万円を払い、2人で移動。新規イベントの対象は承諾者。");
+    "各自"+price+"万円を払い、2人で移動。途中でイベントが発生したら同じイベントスレッドに入ります。");
   return answer(kind+"の申し出。"+fee+"相手が5分以内にBot宛てに「協力承諾 "+code+"」と送ると実行します。「協力解除」で中止。");
 }
 const noArms=x=>x.missingParts?.includes("両腕")||["左腕","右腕"].every(v=>x.missingParts?.includes(v));

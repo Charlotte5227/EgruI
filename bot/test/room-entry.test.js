@@ -34,7 +34,21 @@ function fixture(t) {
   const client = { user: { id: "99" } };
   const guild = { id: "10", client, roles:{fetch:async()=>null}, members: { fetch: async (id) => ({ user: { id } }) }, channels: {
     fetch: async (id) => channels.get(id),
-    create: async ({ permissionOverwrites }) => {
+    create: async ({ permissionOverwrites, name, parent }) => {
+      if (!permissionOverwrites && name === "イベント") {
+        const channel = { id: "events", parentId: parent, name, type: ChannelType.GuildText,
+          lockPermissions: async () => {}, send: async () => {}, threads: { create: async options => {
+            assert.equal(options.type, ChannelType.PrivateThread);
+            assert.equal(options.invitable, false);
+            const id = "event-" + channels.size;
+            const thread = { ...channels.get("entry"), id, parentId: "events",
+              members: { add: async uid => invites.push([id, uid]) } };
+            channels.set(id, thread);
+            return thread;
+          } } };
+        channels.set(channel.id, channel);
+        return channel;
+      }
       const cache = new Map(permissionOverwrites.map(({ id, allow, deny }) => [id, { id, allow: new Set(allow), deny: new Set(deny) }]));
       cache.some = (fn) => [...cache.values()].some(fn);
       const id = "private-" + channels.size;
@@ -530,7 +544,7 @@ test("warp bounds exclude the source, deleted rooms and out-of-range depths, fal
   assert.throws(warp,/報酬/);
 });
 
-test("a fixed warp reuses one existing room and stock, with validated loot, money and body effects once",async t=>{
+test("a fixed warp plays in a private event thread before applying the outcome and admitting the explorer to the existing room",async t=>{
   const f=fixture(t);
   f.state.items.push({...limited});
   await f.register("21");
@@ -541,21 +555,47 @@ test("a fixed warp reuses one existing room and stock, with validated loot, mone
   f.state.events.push({id:"event",title:"移動",isEventTemplate:true,eventRules:{trigger:"fixed",fixedDepth:1,warp:"existing",distance:5,
     reward:"items",rewardIds:["cat"],moneyDelta:3,bodyMode:"set",lose:"左腕",death:"none"}});
   const narrate=f.respond;
+  f.config.layerCategoryId="layers";
   f.respond=data=>data.actor?{action:"open",allowed:true,door:1}:data.generate?
-    {name:"生成用",description:"新しい部屋",stock:[{name:"鉛筆"}],event_id:"",event_effects:{money_delta:-100,death:true,item_rewards:["存在しない品"]}}:narrate(data);
+    {name:"生成用",description:"新しい部屋",event_opening:"扉の先で鏡が揺れている。",stock:[{name:"鉛筆"}],event_id:"",event_effects:{money_delta:-100,death:true,item_rewards:["存在しない品"]}}:
+    data.premise ? {reply:"鏡が動く。",finished:data.action==="鏡を抜ける",effects:{}} :
+    data.room?.doors?.length === 0 ? {reply:"鏡が揺れている。"} : narrate(data);
   await f.act("21","entry","1番の扉を開ける");
+  const eventRoom=f.state.rooms.find(r=>r.eventRun);
+  const thread=eventRoom.discordThreadId;
+  assert.equal(eventRoom.discordParentChannelId,"events");
+  assert.equal(f.state.explorers[0].locationId,eventRoom.id);
+  assert.equal(f.state.explorers[0].money,9);
+  assert.ok(!f.invites.some(([id])=>id==="next"));
+  assert.ok(!f.state.items.some(x=>x.sourceEventId));
+  const judge = f.respond;
+  f.respond = () => ({needs_operator:true,uncertainty:"鏡が割れた場合の裁定が必要です。"});
+  await f.act("21",thread,"鏡を割る");
+  assert.equal(f.state.botHandoffs.at(0).roomThreadId,thread);
+  assert.equal(f.state.explorers[0].locationId,eventRoom.id);
+  assert.equal(f.state.explorers[0].money,9);
+  await f.status("21");
+  assert.ok(!f.invites.some(([id])=>id==="next"));
+  f.respond = judge;
+  await f.act("21",thread,"鏡を調べる");
+  assert.equal(f.state.explorers[0].locationId,eventRoom.id);
+  assert.equal(f.state.rooms.find(r=>r.id===eventRoom.id).eventRun.turns.length,1);
+  await f.act("21",thread,"鏡を抜ける");
   const actor=f.state.explorers[0];
   assert.equal(actor.locationId,"dest");
   assert.equal(actor.money,12);
   assert.deepEqual(actor.missingParts,["左腕"]);
-  assert.equal(f.state.rooms.length,2);
-  assert.equal(f.state.rooms[1].keeperId,"k");
-  assert.equal(f.state.rooms[1].doors[0].destinationId,"start");
-  assert.equal(f.state.rooms[1].traces[0].text,"目印");
-  assert.equal(f.state.rooms[0].doors[0].destinationId,"dest");
+  assert.equal(f.state.rooms.length,3);
+  const dest=f.state.rooms.find(r=>r.id==="dest"),start=f.state.rooms.find(r=>r.id==="start");
+  assert.equal(dest.keeperId,"k");
+  assert.equal(dest.doors[0].destinationId,"start");
+  assert.equal(dest.traces[0].text,"目印");
+  assert.equal(start.doors[0].destinationId,"dest");
   assert.equal(f.state.items.filter(x=>x.sourceEventId&&x.roomId==="dest").length,1);
   actor.locationId="start";
   await f.act("21","entry","1番の扉を開ける");
+  assert.equal(f.state.explorers[0].locationId,eventRoom.id);
+  await f.act("21",thread,"鏡を抜ける");
   assert.equal(f.state.items.filter(x=>x.sourceEventId).length,1);
   assert.equal(f.state.explorers[0].money,11);
 });
@@ -630,6 +670,61 @@ test("no warp target with operator policy does not charge, consume an event or c
   assert.equal(f.state.explorers[0].money,10);
   assert.equal(f.state.rooms.length,1);
   assert.equal(f.state.events.some(e=>e.templateId==="e"),false);
+});
+
+test("party and later arrivals share a route until it has been continuously empty for five minutes", async t => {
+  const { enterRouteEvent, settleEventTurn } = await import("../src/event-sessions.js");
+  const { payAndFollow } = await import("../src/cooperation.js");
+  const f = fixture(t);
+  const state = f.state, source = state.rooms[0];
+  const destination = { id: "B", name: "中庭", depth: 1, doors: [] };
+  state.rooms.push(destination);
+  source.doors = [{price: 1, destinationId: "B", routeEvent: { templateId: "N", destinationId: "B" }}];
+  state.events.push({ id:"N", title:"霧", isEventTemplate:true });
+  const [first, helper, late] = ["1","2","3"].map(id => ({ id, discordUserId: id, locationId: source.id,
+    status:"探索中", money:10, arrivalId:id }));
+  state.explorers.push(first,helper,late);
+  const entry = (person, time, companion = null, from = source) => {
+    const room = enterRouteEvent(state, { source:from, destination, door:source.doors[0], doorNumber:1,
+      actor:person, companion, price:1, actionId:person.id+"-"+time }, time);
+    person.locationId = room.id;
+    return room;
+  };
+  const leave = (person, room, time, groupExit = false) => {
+    const ctx = { id:person.id+"-"+time, user:{id:person.id}, text:"出口を抜ける", scope:"room",
+      room:structuredClone(room), explorer:structuredClone(person) };
+    return settleEventTurn(state,person,room,{reply:"霧を抜けた。",finished:true,groupExit,effects:{}},ctx,
+      {baseItems:[],refreshPrices:()=>false}, time).value;
+  };
+  const room = entry(first, 0, helper);
+  payAndFollow({helper,both:true},source,room,1,"joint");
+  assert.equal(helper.locationId,room.id);
+  leave(first,room,60_000);
+  assert.equal(room.eventRun.emptySince,null);
+  assert.equal(entry(late,9*3600_000).id,room.id);
+  assert.deepEqual(leave(helper,room,10*3600_000,true).moved.sort(),[helper.id,late.id]);
+  assert.equal(room.eventRun.emptySince,10*3600_000);
+  assert.equal(entry(first,10*3600_000+299_999).id,room.id);
+  assert.equal(room.eventRun.emptySince,null);
+  leave(first,room,11*3600_000);
+  assert.notEqual(entry(late,11*3600_000+300_000).id,room.id);
+  const otherSource = {id:"C",depth:0};
+  assert.notEqual(entry(helper,11*3600_000+300_001,null,otherSource).id,late.locationId);
+});
+
+test("once-only event admits followers to the active instance, then expires without a second draw", async () => {
+  const { enterRouteEvent } = await import("../src/event-sessions.js");
+  const source={id:"A",depth:0}, destination={id:"B",depth:1};
+  const template={id:"N",title:"鐘",isEventTemplate:true,eventRules:{frequency:"once"}};
+  const state={rooms:[source,destination],events:[template],explorers:[]};
+  const actor={id:"p",status:"探索中"}, follower={id:"q",status:"探索中"};
+  state.explorers.push(actor,follower);
+  const args={source,destination,doorNumber:1,actor,price:1,actionId:"one",door:{routeEvent:{templateId:"N",destinationId:"B"}}};
+  const room=enterRouteEvent(state,args,0);
+  actor.locationId=room.id;
+  assert.equal(enterRouteEvent(state,{...args,actor:follower,actionId:"two"},3600_000).id,room.id);
+  actor.locationId="B";room.eventRun.emptySince=3600_000;
+  assert.equal(enterRouteEvent(state,{...args,actor:follower,actionId:"three"},3900_000),null);
 });
 
 async function writer(t) {
