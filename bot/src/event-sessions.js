@@ -5,9 +5,9 @@ import { activeRow, itemKey, productList } from "./catalog.js";
 import { trackLook } from "./appearance.js";
 import { stationary } from "./savings.js";
 
-const emptyWindow = 5 * 60_000;
+export const eventEmptyWindow = 5 * 60_000;
 const outcomeNames = { success: "成功", failure: "失敗", skipped: "見送り" };
-const occupants = (state, room) => state.explorers.filter(x =>
+export const eventOccupants = (state, room) => state.explorers.filter(x =>
   activeRow(x) && x.status === "探索中" && x.locationId === room.id);
 
 // Operators can clarify a stalled scene. All mechanical effects stay pinned to entry.
@@ -24,8 +24,8 @@ export function reusableEventRoom(state, sourceId, doorNumber, destinationId, te
     const run = room.eventRun;
     if (!activeRow(room) || !run || run.sourceId !== sourceId || run.doorNumber !== doorNumber ||
         run.destinationId !== destinationId || run.templateId !== templateId) return false;
-    if (occupants(state, room).length) return true;
-    return run.emptySince != null && time - run.emptySince < emptyWindow;
+    if (eventOccupants(state, room).length) return true;
+    return run.emptySince != null && time - run.emptySince < eventEmptyWindow;
   });
 }
 
@@ -123,7 +123,7 @@ export function settleEventTurn(state, actor, room, turn, ctx, { baseItems, die,
     actor.missingParts = [...parts];
     trackLook(actor, state.items, "イベントによる身体変化");
   }
-  const members = success && turn.groupExit && ctx.scope === "room" && !effects.death ? occupants(state, room) : [actor];
+  const members = success && turn.groupExit && ctx.scope === "room" && !effects.death ? eventOccupants(state, room) : [actor];
   const death = effects.death ? die(state, actor, room, run.title, ctx.user.id, ctx.id) : null;
   let pricesChanged = false;
   const moved = [];
@@ -135,7 +135,7 @@ export function settleEventTurn(state, actor, room, turn, ctx, { baseItems, die,
     moved.push(member.id);
     pricesChanged = refreshPrices(destination) || pricesChanged;
   }
-  if (!occupants(state, room).length) run.emptySince = time;
+  if (!eventOccupants(state, room).length) run.emptySince = time;
   if (success) run.completedIds = [...new Set([...(run.completedIds || []), actor.id, ...moved])];
   const resultText = eventEffectsText(effects, actor.name || "探索者");
   state.events.unshift({ id: "event-result-" + ctx.id, kind: "イベント", title: run.title + "・" + outcomeNames[outcome], outcome,

@@ -2,6 +2,7 @@ import { Client, Events, GatewayIntentBits, MessageFlags, Partials } from "disco
 import { loadConfig } from "./config.js";
 import { handleCommand, handleComponent, handleModal, handleHandoffReply, BASE_ITEMS } from "./commands.js";
 import { syncHandoffThreads } from "./handoff-threads.js";
+import { cleanEventThreads } from "./event-cleanup.js";
 import { StateClient } from "./state-client.js";
 import { createMeter } from "./usage.js";
 import { backfillRoomCodes } from "./room-codes.js";
@@ -53,6 +54,12 @@ client.once(Events.ClientReady, (readyClient) => {
     .catch(error=>recordRuntimeError("運営スレッドの同期",error));
   void sync(true);
   setInterval(()=>void sync(false), 5 * 60_000).unref();
+  const cleanEvents = async () => {
+    try { await cleanEventThreads(readyClient, stateClient, config); }
+    catch (error) { await recordRuntimeError("イベント空室の確認", error); }
+    finally { setTimeout(cleanEvents, 60_000).unref(); }
+  };
+  void cleanEvents();
   stateClient.read().then((state) => retireRoomButtons(readyClient, state, config))
     .catch((error) => recordRuntimeError("Room panel migration", error));
 });
