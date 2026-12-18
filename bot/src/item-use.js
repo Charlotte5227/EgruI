@@ -6,20 +6,35 @@ const held = (state, actor, name) => (state.items || []).filter(i => i.name === 
   !i.voided && !i.archived && (!i.location || i.location === "explorer") && !i.savingId);
 const numbers = {一:1, 二:2, 三:3};
 const doorNumber = s => numbers[s] || Number(s);
-const ticketMove = /^(?:手持ちの|持っている)?白紙の切符(?:で|を(?:使って|使用して|出して|渡して|かざして|使い|使うので))[、\s]*(?:第?([1-3一二三])番(?:目)?(?:の)?)?(?:扉|ドア)(?:を|から|に|へ)?(?:通る|通ります|通過する|くぐる|進む|開く|開ける|開けます)$/u;
-const ticketAtDoor = /^第?([1-3一二三])番(?:目)?(?:の)?(?:扉|ドア)(?:で|に)白紙の切符を(?:使う|使います|使用する)$/u;
-const doorWithTicket = /^第?([1-3一二三])番(?:目)?(?:の)?(?:扉|ドア)を白紙の切符(?:で|を使って)(?:通る|くぐる|開ける|通ります|開けます)$/u;
+const ticketMove = /^(?:手持ちの|持っている|所持している)?白紙の切符(?:で|を(?:使って|使用して|出して|渡して|かざして|使い|使用し|使うので))[、,\s]*(?:第?([1-3一二三])番(?:目)?(?:の)?)?(?:扉|ドア)?(?:を|から|に|へ)?(?:通る|通ります|通過する|くぐる|進む|進みます|入る|開く|開ける|開けます)$/u;
+const ticketAtDoor = /^第?([1-3一二三])番(?:目)?(?:の)?(?:扉|ドア)?(?:で|に)白紙の切符を(?:使う|使います|使用する|使用します)$/u;
+const doorWithTicket = /^第?([1-3一二三])番(?:目)?(?:の)?(?:扉|ドア)?(?:を|へ|に)白紙の切符(?:で|を使って|を使用して)(?:通る|くぐる|開ける|進む|進みます|通ります|開けます)$/u;
 const parcelDelivery = /^(?:(?:(?:宛名のない)?小包を)?(?:始まりの部屋の|はじまりの部屋の|入り?口の)?(?:店員|受取箱)(?:さん)?に(?:(?:宛名のない)?小包を)?|(?:宛名のない)?小包を)(?:手渡す|手渡します|受け渡す|渡す|渡します|届ける|届けます|納める|納品する)$/u;
 
+// Only treat an abbreviated ticket name as this item when the inventory resolves it uniquely.
+export function ticketText(ctx) {
+  let text = ctx.text.normalize("NFKC").trim().replace(/^\(([^()]*)\)$/u,"$1").replace(/[。！!]+$/u,"");
+  if (!text.includes(ticket) && /切符|きっぷ/u.test(text)) {
+    const candidates = new Set((ctx.state.items || []).filter(i=>i.ownerId===ctx.explorer.id && !i.archived && !i.voided &&
+      (!i.location || i.location==="explorer") && !i.savingId && /切符|きっぷ/u.test(i.name)).map(i=>i.name));
+    if (candidates.size===1 && candidates.has(ticket) && /(?:^|この|その|の|に|で|を|へ|から|[、,\s])[「『]?(?:切符|きっぷ)[」』]?(?:を|で)/u.test(text))
+      text = text.replace(/切符|きっぷ/u,ticket);
+  }
+  return text.replace(/[「『]白紙の切符[」』]/gu,ticket);
+}
+
 export function itemIntent(ctx) {
-  const text = ctx.text.normalize("NFKC").trim().replace(/[。！!]+$/u,"");
-  let door = ticketMove.exec(text) || ticketAtDoor.exec(text) || doorWithTicket.exec(text) || /^白紙の切符を(?:使う|使います|使用する)$/u.exec(text);
-  if (!door && ctx.dialogue?.pending?.action === "ticketDoor") door = /^(?:第)?([1-3一二三])番(?:の扉)?(?:でお願いします|で|です)?$/u.exec(text);
+  const text = ticketText(ctx);
+  if (ctx.dialogue?.pending?.action === "ticketDoor" && /^(?:キャンセル|取り消し|やめる)$/u.test(text))
+    return {action:"chat",reply:"切符の使用を取りやめました。"};
+  let door = ticketMove.exec(text) || ticketAtDoor.exec(text) || doorWithTicket.exec(text) || /^白紙の切符を(?:使う|使います|使いたい|使いたいです|使用する|使用します|使用したい)$/u.exec(text);
+  if (!door && ctx.dialogue?.pending?.action === "ticketDoor") door = /^(?:第)?([1-3一二三])(?:番(?:目)?(?:の?(?:扉|ドア))?)?(?:でお願いします|をお願いします|を開け(?:る|ます|てください)|を通(?:る|ります)|に進(?:む|みます)|にします|で|です)?$/u.exec(text);
   if (door) {
     const item = held(ctx.state,ctx.explorer,ticket)[0];
     if (!item) return {action:"chat",reply:"所持品に白紙の切符がありません。"};
     if (!door[1]) {
       const open = (ctx.room.doors || []).map((d,i)=>d && !["閉鎖","closed"].includes(d.status) ? i+1 : 0).filter(Boolean);
+      if (!open.length) return {action:"chat",reply:"今は通れる扉がありません。切符は手元に残っています。"};
       if (open.length === 1) return {action:"open",door:open[0],ticketId:item.id};
       ctx.pending = {action:"ticketDoor"};
       return {action:"chat",reply:"白紙の切符をどの扉に使いますか？　扉の番号を教えてください。"};
@@ -36,13 +51,39 @@ export function itemIntent(ctx) {
   return null;
 }
 
+// Resolve the model’s free-form interpretation against the current request and a real held unit.
+export function resolveTicketPlan(ctx, plan) {
+  const {state,explorer,text} = ctx;
+  const ticketFollowup = ctx.dialogue.pending?.action === "ticketDoor" && /番|扉|ドア/u.test(text) && !/現金|所持金で|自腹/u.test(text);
+  if ((ticketText(ctx).includes("白紙の切符") || ticketFollowup) &&
+      (plan.action === "open" || plan.ticketUse === true ||
+      (plan.needs_operator || plan.action==="chat") && /扉|ドア|[一二三1-3]番/u.test(text) && /使|使用|かざ|通|進|開け/u.test(text))) {
+    const declaration = !/[?？]|もし|仮に|場合|使わず|使わな|使いたくな|使いません|使用しな|ずに|しない|ません|ですか|ますか|たら|なら|とは|教えて|と言|と書|と聞|と尋|と仮定|やめ|キャンセル|ないで/u.test(text);
+    if (declaration) {
+      const unit = heldTicket(state,explorer);
+      if (!unit) return {action:"chat",reply:"所持品に白紙の切符がありません。"};
+      const numbers = [...text.matchAll(/(\d+|[一二三])\s*番(?!高|安)/gu)].map(m=>({一:1,二:2,三:3})[m[1]] || Number(m[1]));
+      const explicitUse = /白紙の切符(?:を(?:一枚|1枚)?(?:使って|使用し|使い[、,]|かざし|差し出し)|で)/u.test(ticketText(ctx));
+      if (plan.allowed === true && !plan.needs_operator && plan.action==="open" && (plan.ticketUse===true && explicitUse || ticketFollowup) &&
+          numbers.length===1 && numbers[0]===plan.door && /(?:進む|通る|開ける|くぐる|進みます|通ります|開けます|通りたい|進みたい|開けたい)[。！!)]*$/u.test(text)) {
+        plan.ticketId = unit.id;
+      } else {
+        ctx.pending = {action:"ticketDoor"};
+        return {action:"chat",reply:"白紙の切符を1枚使って通りますか？　使う場合は通る扉の番号を、取りやめる場合は「キャンセル」と返してください。"};
+      }
+    } else if (plan.action==="open" || plan.ticketUse) return {action:"chat",reply:"白紙の切符を使うと、扉代が1回免除されます。移動する場合は使う品と扉を指定してください。現金なら「2番の扉を通る」のように指定できます。"};
+  }
+  if (plan.action==="open" && !plan.ticketId && (/切符|きっぷ/u.test(text) || plan.ticketUse===true))
+    return {action:"chat",reply:"使う品を確認します。品名と、通る扉を教えてください。"};
+}
+
 export function consumeItem(item, actor, at) {
   Object.assign(item,{location:"consumed",archived:true,ownerId:"",roomId:"",consumedAt:at,consumedBy:actor.id,updatedAt:at});
   delete item.wornBy;
 }
 
 export function heldTicket(state, actor, id) {
-  return held(state,actor,ticket).find(i=>i.id===id);
+  return held(state,actor,ticket).find(i=>id === undefined || i.id===id);
 }
 
 export function damagedSeal(note) {

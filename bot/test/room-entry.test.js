@@ -234,6 +234,68 @@ test("a blank ticket pays for one chosen door only on a successful crossing", as
   assert.match(f.rooms.at(-1),/所持品に白紙の切符がありません/);
 });
 
+test("ticket shorthand and a polite follow-up work at zero balance when generating a new room",async t=>{
+  const f=fixture(t); await f.register("21");
+  const actor=()=>f.state.explorers[0];
+  actor().money=0; actor().missingParts=["口"];
+  f.state.rooms[0].doors=[1,2,3].map(()=>({price:500,status:"未開封",destinationId:""}));
+  f.state.items.push({id:"ticket",name:"白紙の切符",ownerId:actor().id,location:"explorer"});
+  f.config.layerCategoryId="layers";
+  const narrate=f.respond;
+  f.respond=data=>data.generate?{name:"砂浜",description:"白い砂",stock:[{name:"鉛筆"}]}:narrate(data);
+  await f.act("21","entry","（切符を使用します）");
+  assert.match(f.rooms.at(-1),/どの扉/);
+  await f.act("21","entry","２番の扉を開けてください");
+  assert.notEqual(actor().locationId,"start");
+  assert.equal(actor().money,0);
+  assert.equal(f.state.items.find(i=>i.id==="ticket").location,"consumed");
+  assert.ok(f.inputs.some(p=>p.includes("本人の負担は0万円") && p.includes('"price":500')));
+});
+
+test("held effect goes to the AI and the player; a free-form ticket action reaches real payment",async t=>{
+  const f=fixture(t);await f.register("21");
+  const actor=()=>f.state.explorers[0];
+  actor().money=0;
+  f.state.rooms[0].doors=[{price:4200,destinationId:"dst"}];
+  f.state.rooms.push({id:"dst",depth:1,name:"庭",description:"庭",discordThreadId:"next",doors:[{price:1}]});
+  const effect="扉の通過料金を一度だけ免除する。";
+  f.state.items.push({id:"master",name:"白紙の切符",location:"catalog",effect},
+    {id:"ticket",name:"白紙の切符",ownerId:actor().id,location:"explorer"},
+    {id:"other",name:"別の品",location:"explorer",ownerId:actor().id,effect:"手に持てる。",carrySize:"small"});
+  await f.act("21","entry","白紙の切符の効果を教えて");
+  assert.ok(f.rooms.at(-1).includes(effect));
+  const narrate=f.respond;
+  f.respond=data=>data.actor?{action:"open",allowed:true,door:1,ticketUse:true,carry:"ok"}:narrate(data);
+  await f.act("21","entry","もし白紙の切符を使って1番の扉を通ったら？");
+  assert.equal(actor().locationId,"start");
+  assert.equal(f.state.items.find(i=>i.id==="ticket").ownerId,actor().id);
+  await f.act("21","entry","ポケットから出した白紙の切符を使って、目の前の1番の扉を通りたい");
+  assert.ok(f.prompts.some(p=>p.actor?.body.carried.some(i=>i.name==="白紙の切符" && i.effect===effect)));
+  assert.equal(actor().locationId,"dst");
+  assert.equal(actor().money,0);
+  assert.equal(f.state.items.find(i=>i.id==="ticket").location,"consumed");
+});
+
+test("ordinary and event actions read the carried tool's own description and condition",async t=>{
+  const f=fixture(t);await f.register("21");
+  const actor=f.state.explorers[0], room=f.state.rooms[0], effect="二品を皿に載せて重さを比べられる。正確な重量は量れない。";
+  f.state.items.push({id:"cat",location:"catalog",name:"釣り合い秤",effect:"標準の秤"},
+    {id:"tool",location:"explorer",ownerId:actor.id,name:"釣り合い秤",effect,conditionNote:"皿の縁に欠けがある"});
+  const received=[];
+  f.respond=data=>{
+    const tool=(data.actor?.body || data.body).carried.find(i=>i.name==="釣り合い秤");
+    received.push([tool.effect,tool.condition]);
+    return data.premise ? {outcome:"ongoing",reply:"皿が傾く。",effects:{}} :
+      {action:"chat",allowed:true,performed:false,carry:"ok",reply:"皿が傾く。"};
+  };
+  await f.act("21","entry","釣り合い秤で比べる");
+  f.state.rooms.push({id:"dst",depth:1});
+  f.state.rooms.find(r=>r.id===room.id).eventRun={templateId:"weigh",title:"重り",premise:"重さを比べる",destinationId:"dst",turns:[],rules:{}};
+  await f.act("21","entry","釣り合い秤で比べる");
+  assert.deepEqual(received,[[effect,"皿の縁に欠けがある"],[effect,"皿の縁に欠けがある"]]);
+  assert.equal(f.rooms.filter(text=>text?.includes("皿が傾く")).length,2);
+});
+
 test("the entrance keeper settles an intact parcel once; wear, broken seals and speculative damage have distinct outcomes", async t=>{
   const {damagedSeal,itemIntent}=await import("../src/item-use.js");
   for(const note of ["封蝋が破損した","受取札を紛失","中身がない","小包が大破した","封が保たれていない"]) assert.ok(damagedSeal(note),note);

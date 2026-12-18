@@ -3,7 +3,7 @@ import { judgmentText, selectRulings, visitKey } from "./rulings.js";
 import { carryFacts, loadView } from "./carrying.js";
 import { stationary } from "./savings.js";
 import { reviewOnce, hints, acceptGenerated } from "./appearance.js";
-import { limitedKeys,forSale } from "./catalog.js";
+import { catalogItems, itemKey, limitedKeys, forSale } from "./catalog.js";
 import { askAI, rulebookStatus } from "./ai.js";
 import { logTurn } from "./conversation-log.js";
 import { recordRuntimeError } from "./runtime-log.js";
@@ -15,12 +15,14 @@ export const settings = (state) => state.operatorSettings?.find((x) => x.id === 
 const itemInfo = ({ name, effect, rank, wornBy, ownerId, conditionNote, carrySize }) => ({ name, effect, rank, ...(carrySize?{carrySize}:{}), ...(wornBy && wornBy===ownerId ? {worn:true}:{}), ...(conditionNote?{condition:conditionNote}:{}) });
 export function body(state, explorer) {
   const lost = new Set(explorer.missingParts || []);
+  const catalog = new Map(catalogItems(state).map(item => [itemKey(item.catalogKey || item.name), item]));
   return {
     missingParts: [...lost], bodyNotes: explorer.bodyNotes || "",
     blind: lost.has("両目") || lost.has("両眼") || lost.has("目") || (lost.has("左目") && lost.has("右目")),
     mute: lost.has("口"), deaf: lost.has("両耳") || (lost.has("左耳") && lost.has("右耳")),
     carried: (state.items || []).filter((x) => active(x) && x.ownerId === explorer.id && (!x.location || x.location === "explorer")).map(x=>({
-      ...itemInfo(x), ...(stationary(x)?{awaitingPlacement:true}:{}), ...(x.storedAmount>0 ? { filled:true } : {})
+      ...itemInfo(x), effect: x.effect?.trim() || catalog.get(itemKey(x.catalogKey || x.name))?.effect || "",
+      ...(stationary(x)?{awaitingPlacement:true}:{}), ...(x.storedAmount>0 ? { filled:true } : {})
     })),
   };
 }

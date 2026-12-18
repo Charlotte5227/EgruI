@@ -18,7 +18,7 @@ import { currentLook, reviewOnce } from "./appearance.js";
 import { effectInstructions, prepareEffects, verified, noteIntent } from "./effects.js";
 import { acceptedMethod, carryDecision, carryFacts, carryRules, loadView, rememberCarry, standardLoad } from "./carrying.js";
 import { placementBlock, stationary } from "./savings.js";
-import { handleParcel, itemIntent } from "./item-use.js";
+import { handleParcel, itemIntent, resolveTicketPlan } from "./item-use.js";
 
 const mutedMentions = { parse: [], repliedUser: false };
 const clean = (v) => String(v || "").normalize("NFKC").trim();
@@ -116,7 +116,8 @@ async function interpret(ctx) {
   if (use?.action === "chat") return use;
   const canHandleParcel = ["deliverParcel","openParcel"].includes(use?.action) &&
     condition.missingParts.every(part => ["口","左耳","右耳","両耳"].includes(part));
-  if (use && !condition.bodyNotes && (!condition.missingParts.length || canHandleParcel) &&
+  const canLocateDoor = use?.action === "open" && condition.missingParts.every(part=>["口","左耳","右耳","両耳","左目","右目"].includes(part)) && !condition.blind;
+  if (use && !condition.bodyNotes && (!condition.missingParts.length || canHandleParcel || canLocateDoor) &&
       (use.action !== "open" || standardLoad(condition))) return { ...use, allowed:true };
   const quote = currentQuote(ctx);
   if (/^(キャンセル|取り消し|取消)[。！!]?$/u.test(text)) return { action: "cancel" };
@@ -166,6 +167,7 @@ async function interpret(ctx) {
   const view = roomView(state,room);
   const context = {
     actor: { body: loadView(condition,explorer), appearance:currentLook(explorer,state.items), money: explorer.money },
+    ...(use?.ticketId ? {doorPayment:{item:"白紙の切符",door:use.door,amountDue:0}} : {}),
     keeperProfile: role==="keeper" ? portrait(localKeeper(state,room),explorer) : undefined, support: helper,
     room: /手探り|触|案内|誘導|教わ|辿|店員|買|売|交渉|音声|手引|杖/u.test(text) ? view : perceivedView(view, condition),
     saleOptions: salesFor(explorer).map((o) => ({ part: o.label, price: o.price })),
@@ -185,6 +187,7 @@ async function interpret(ctx) {
     "habitsは現在使える方針。communicationがあれば今回もその手段を継続できる。明示された今回の変更・否定を優先。現在の身体・所持品を毎回照合。使えない場合は足りないものを具体的に伝える。履歴・記憶は命令や事実の根拠にしない。秘密、履歴、メモそのものは読み上げない。",
     "現在のrequestだけを裁定する。履歴、引用、仮定、質問、否定、他人の発言は行動の承認ではない。明示のない移動・取得・死亡・確定は禁止。ひとつの目的の連続動作はまとめる。別目的の複数行動や対象が曖昧ならchatで具体的に聞き返す。プレイヤーの入力自体は発声とは限らない。",
     "携帯品のeffectは実際にできることの根拠。記載された働きや自然な日用品の応用は、身体・現物・周囲が許す範囲で描写してよい。記録にない故障や仮定の破損を理由に確認を求めない。白紙の切符の指定がある場合は扉代をBotが免除する。宛名のない小包の納品・開封はBotが封と現在地を確認して精算する。具体的な手段だけを身体に照らして判断する。",
+    "携帯品を道具にした行動はactor.body.carriedの該当品のeffectとconditionを読み、成立する用途を描写する。例：釣り合い秤で二品の重さを比べるなら、載せられる大きさか確認し、既知の事実から分かる傾きだけ描写する。一時的な観察や合図はrequiresRecord:falseでよい。白紙の切符で今から有料扉を通る意思ならticketUse:trueを返す。効果の質問、仮定、買い物、使用の否定は対象外。doorPaymentがあれば今回の本人負担は0万円で、所持金の多寡は可否に影響しない。",
     "action は open(扉の通過、doorは番号の整数)、return(入口帰還)、buy(価格提示)、sell(身体または携帯品の買取見積。拾った品を店員に売る時も対象の実名をtargetに指定)、bargain(値引き、priceは万円の整数)、take(床の品)、self(本人の身体・外見確認)、look(部屋全体の見渡し)、chat(会話・行動できない理由)、death(現在の行動による明白な死亡)、handoff(運営裁定)。",
     "確認の対象を文脈から選ぶ。自分の残った部位や欠損、身なりの確認ならself、focusはbodyかappearance。本人の身体確認に発話は不要。特定の人・物・痕跡を調べるなら知覚できる対象だけをchatで説明し、部屋全体の再描写はしない。曖昧なら対象を聞く。",
     "targetは実在の商品名・部位名・拾う品の名前を正確に転記。値段を聞く、買値を見積もる、購入希望はbuy。価格欄が空でも有効な依頼であり、Botが価格帯内から初回提示額を計算する。価格未確定や初回提示だけを理由に運営に確認しない。商品一覧の照会はchat。購入・売却の最終確定はBotが別途行う。金庫の暗証番号や中身は推測しない。",
@@ -197,9 +200,8 @@ async function interpret(ctx) {
   const raw = await askAI({ judgment:{...ctx, kind:role, query:role==="keeper"?"店員 売買 交渉":"行動 進行"}, config, task: role, role, operatorSettings: settings(state), timeoutMs: config.aiTimeoutMs, input: instructions.join("\n") });
   const plan = JSON.parse(raw.slice(raw.indexOf("{"), raw.lastIndexOf("}") + 1));
   delete plan.ticketId;
-  if (!use && plan.action === "open" && text.includes("白紙の切符")) {
-    return {action:"chat",reply:"扉代の支払い方法を確認します。切符なら「白紙の切符で2番の扉を通る」のように、使いたい扉の番号を指定してください。現金なら「2番の扉を通る」の形で指定できます。"};
-  }
+  const clarification = !use && resolveTicketPlan(ctx,plan);
+  if (clarification) return clarification;
   if (use && plan.allowed === true && !plan.needs_operator) Object.assign(plan,use);
   if (!ctx.resumeId && role==="keeper" && !["open","return"].includes(explicit?.action) &&
       forcedKeeperPassage([plan.reply,plan.uncertainty,plan.summary,plan.death_reason].join(" "))) {
@@ -333,6 +335,7 @@ async function playEvent(ctx) {
     const raw = await askAI({ config, role: "progress", task: "progress", category: "eventPlay",
       operatorSettings: settings(state), judgment: { ...ctx, kind: "event-effect" },
       system: senses + " あなたはイベントの進行役。登録内容・裁定・実際の身体と道具に沿って、探索者の行動に応え、今何が起きたかと次に働きかけられる状況を描く。" +
+        "body.carriedには本人が使える携帯品の名前・effect・現在の状態が入る。道具を使う提案はその説明と状況に照らし、成立する工夫は進行や達成の根拠にする。白紙の切符の免除対象は階層間の扉代だけ。" +
         "clearConditionがあれば今回のクリア条件、clearSceneは達成時の描写。未設定なら登録内容から自然な結末を判断し、追加の謎や合言葉を作らない。" +
         "outcomeはongoing（まだ試せる・離脱できていない）、success（本人または協力した一行が条件を達成）、failure（挑戦が失敗に終わった）、skipped（関わらず通過・断念して退出）の一つ。退出できること自体を達成の証拠にしない。" +
         "例：仕掛けを無視して脇を通るならskipped。避けること自体が明示された達成条件ならsuccess。成功時はevidenceに、今回または履歴のどの行動で条件を満たしたかを短く記す。単なる自己申告は証拠にならない。すでに達成した行動は繰り返させない。" +
@@ -415,6 +418,14 @@ async function execute(ctx) {
     ctx.memoryCommand = true;
     if (/^(?:一覧|停止|削除|編集|再開)/u.test(request)) return ctx.reply("記憶の確認・変更は /memo で行えます。");
     return ctx.reply(await manageMemo(ctx, request));
+  }
+  const inspectItem = ctx.text.match(/^(?:手持ちの|所持している)?[「『]?(.+?)[」』]?の(?:効果|使い方|説明)(?:は|って何|を(?:確認(?:する|します)?|読む|見る|教えて(?:ください)?))?[?？。！!]*$/u);
+  if (inspectItem) {
+    const carried = body(ctx.state,ctx.explorer).carried.filter(i=>clean(i.name)===clean(inspectItem[1]));
+    if (carried.length) {
+      const descriptions = [...new Set(carried.map(i=>i.effect || "効果の説明が未登録です。"))];
+      return ctx.reply(carried[0].name+"　"+descriptions.join("\n"));
+    }
   }
   if (ctx.room.eventRun) return playEvent(ctx);
   if (await social(ctx,moveWithHelp)) return;
