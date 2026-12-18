@@ -259,6 +259,35 @@ test("silver voucher charges the same rounded price at the shop and door, only o
   assert.equal(actor().money,0);assert.equal(remaining(),0);assert.equal(actor().locationId,"dst");
 });
 
+test("role-play voucher orders produce a real discounted quote while questions and hypotheticals cannot spend",async t=>{
+  const f=fixture(t); await f.register("21");
+  const actor=()=>f.state.explorers[0], send=text=>f.act("21","entry",text);
+  actor().money=50;
+  const product=f.state.items.find(i=>i.location==="shop");
+  Object.assign(product,{name:"鉛筆",catalogKey:"鉛筆",price:13,carrySize:"small"});
+  f.state.items.push({id:"silver",name:"銀色の優待券",ownerId:actor().id,location:"explorer",carrySize:"small"});
+  const remaining=()=>f.state.items.find(i=>i.id==="silver").ownerId===actor().id;
+  const keeper=f.state.keepers[0].id;
+  f.state.keepers[0].money=20;
+  f.respond=data=>({action:"buy",target:"鉛筆",allowed:true,couponUse:true,couponId:"untrusted",couponEvidence:data.request,carry:"ok"});
+  for (const line of ["この券、鉛筆にも使える？","もし優待券を出したら、鉛筆はいくら？","優待券を見せただけ。今は買わない"]) {
+    await send(line);
+    if (line.includes("使える")) assert.match(f.rooms.at(-1),/10万円/);
+    await send("購入を確定");
+    assert.match(f.rooms.at(-1),/有効な提示がありません/);
+    assert.equal(actor().money,50);assert.ok(remaining());
+  }
+  await send("カウンターの優待券を指して「これでお願い。鉛筆が欲しいな」");
+  assert.match(f.rooms.at(-1),/支払額 10万円/);
+  await send("キャンセル");assert.ok(remaining());
+  await send("優待券を店員に出して、これで鉛筆を一本ください");
+  assert.match(f.rooms.at(-1),/支払額 10万円/);assert.ok(remaining());
+  await send("購入を確定");
+  assert.equal(actor().money,40);assert.equal(remaining(),false);
+  assert.equal(f.state.keepers.find(k=>k.id===keeper).money,30);
+  assert.equal(f.state.items.filter(i=>i.ownerId===actor().id && i.name==="鉛筆").length,1);
+});
+
 test("travel items move only this explorer into an existing eligible room and consume once",async t=>{
   const f=fixture(t);await f.register("21");
   const actor=()=>f.state.explorers[0];

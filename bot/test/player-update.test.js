@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { nextDoorPrice } from "../src/door-prices.js";
-import { handleCommand, handleModal } from "../src/commands.js";
+import { handleCommand, handleModal, refreshRoomDoorPrices } from "../src/commands.js";
 import { initKeeper, keeperPrompt, personality, roomTheme } from "../src/story.js";
 import { initialItemPrice } from "../src/shop.js";
 import { selectRulings } from "../src/rulings.js";
@@ -29,6 +29,27 @@ test("door bands exclude gaps and change exactly at 25 and 75", () => {
   }
   assert.equal(highAt(0,0),2000);
   assert.equal(highAt(10000,0.999999),20000);
+});
+
+test("through depth 50 at least one usable door has an ordinary price, including repairs", t=>{
+  t.mock.method(Math,"random",()=>0.99999);
+  for (const depth of [0,24,25,49,50,51,74,75]) {
+    const room={depth,doors:[{status:"closed",price:600},{price:2300,destinationId:"old"},{price:""}]};
+    for (const missingOnly of [true,false,false]) {
+      refreshRoomDoorPrices(room,missingOnly);
+      assert.equal(room.doors[0].price,600);
+      assert.equal(room.doors[1].destinationId,"old");
+      if (missingOnly) assert.equal(room.doors[1].price,2300);
+      assert.equal(room.doors.slice(1).some(d=>d.price>=500 && d.price<=1000),depth<=50);
+    }
+  }
+  const old={depth:50,doors:[{status:"closed",price:800},{price:2400},{status:"閉鎖",price:100}]};
+  assert.ok(refreshRoomDoorPrices(old,true));
+  assert.equal(old.doors[1].price,1000);
+  assert.equal(refreshRoomDoorPrices(old,true),false);
+  const closed={depth:50,doors:Array.from({length:3},()=>({status:"閉鎖",price:2500}))};
+  assert.equal(refreshRoomDoorPrices(closed),false);
+  assert.equal(refreshRoomDoorPrices({eventRun:{},doors:[]}),false);
 });
 
 test("each help topic opens from the slash command and returns one private answer", async () => {

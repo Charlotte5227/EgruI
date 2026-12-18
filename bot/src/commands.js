@@ -18,7 +18,7 @@ import { exportConversation, logScopes, logTurn, selectConversation } from "./co
 import { readRuntimeErrors, recordRuntimeError } from "./runtime-log.js";
 import { memoCommand, recall } from "./memory.js";
 import { ensureHandoffThread, syncHandoffThreads, maintainClosedThreads, parseRuling, rulingTemplate } from "./handoff-threads.js";
-import { nextDoorPrice } from "./door-prices.js";
+import { nextDoorPrice, ordinaryPrice, drawOrdinaryPrice } from "./door-prices.js";
 import { helpModal, helpAnswer } from "./player-help.js";
 import { initKeeper, passage, remember, keeperPrompt, personality, roomTheme, short } from "./story.js";
 import { publicField, setBase, trackLook } from "./appearance.js";
@@ -227,11 +227,14 @@ export function refreshRoomDoorPrices(room, missingOnly = false) {
   const previous = Array.isArray(room.doors) ? room.doors.map(d=>d.price) : [];
   if (!Array.isArray(room.doors)) room.doors = [];
   while (room.doors.length < 3) room.doors.push({ price: "", status: "未開封", destinationId: "", warpTo: "", event: "", notes: "" });
-  room.doors = room.doors.map((door) => {
-    if (["閉鎖", "closed"].includes(door.status)) return door;
-    if (missingOnly && door.price !== "" && door.price != null && Number.isFinite(Number(door.price))) return door;
-    return { ...door, price: nextDoorPrice(room.depth) };
-  });
+  const depth = room.isInitial ? 0 : Number(room.depth || 0);
+  const open = room.doors.filter(door => !["閉鎖", "closed"].includes(door.status));
+  const rolled = open.filter(door => !missingOnly || door.price === "" || door.price == null || !Number.isFinite(Number(door.price)));
+  for (const door of rolled) door.price = nextDoorPrice(depth);
+  if (depth <= 50 && open.length && !open.some(door => ordinaryPrice(door.price))) {
+    const candidates = rolled.length ? rolled : open;
+    candidates[Math.floor(Math.random() * candidates.length)].price = drawOrdinaryPrice();
+  }
   return room.doors.some((door,index)=>door.price!==previous[index]);
 }
 
@@ -651,6 +654,7 @@ export async function moveByText(i, plan) {
         const eventRoom = enterRouteEvent(draft, { source, door: liveDoor, doorNumber, destination, actor,
           companion: cost.both ? cost.helper : null, price, actionId: i.id });
         const arrival = eventRoom || destination;
+        if (eventRoom && !linked && !warped) refreshRoomDoorPrices(destination);
         const pricesChanged = !eventRoom && refreshRoomDoorPrices(destination);
         payAndFollow(cost,source,arrival,doorNumber,i.id);
         if(cost.helper) writeAudit(draft,"協力して扉を通過","探索進行",cost.helper.name,plan.cooperation.kind+" ／ 協力者負担 "+price+"万円 ／ "+cost.helper.id+" → "+actor.id,i.user.id);

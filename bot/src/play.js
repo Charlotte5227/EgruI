@@ -18,7 +18,7 @@ import { currentLook, reviewOnce } from "./appearance.js";
 import { effectInstructions, prepareEffects, verified, noteIntent } from "./effects.js";
 import { acceptedMethod, carryDecision, carryFacts, carryRules, loadView, rememberCarry, standardLoad } from "./carrying.js";
 import { placementBlock, stationary } from "./savings.js";
-import { handleParcel, itemIntent, resolveTicketPlan } from "./item-use.js";
+import { handleParcel, itemIntent, resolveCouponPlan, resolveTicketPlan } from "./item-use.js";
 import { travelRequest } from "./travel-items.js";
 import { ordinaryRequest, applyOrdinary } from "./ordinary-items.js";
 
@@ -124,7 +124,9 @@ function declaredTool(text,name) {
 async function interpret(ctx) {
   const { state, text, explorer, room, config } = ctx;
   const condition = body(state, explorer);
-  const use = itemIntent(ctx);
+  const view = roomView(state,room);
+  const goods = view.keeper?.goods || [];
+  let use = itemIntent(ctx,goods);
   if (use?.action === "chat") return use;
   if (use?.action === "applyCoupon") return use;
   const canHandleParcel = ["deliverParcel","openParcel"].includes(use?.action) &&
@@ -178,7 +180,6 @@ async function interpret(ctx) {
   const greeting = /^(?:こんにちは|こんばんは|おはよう|やあ|どうも|ありがとう)[。！!〜～\s]*$/u.test(text);
   const role = greeting || /店員|店主|店番|売り子|お店の人|売買|買|購入|売|買取|交渉|値段|商品|いくら|値引|安く/u.test(text) || quote || (pending && pending.action!=="carry") ? "keeper" : "progress";
   const explicit = explicitIntent(text);
-  const view = roomView(state,room);
   const context = {
     actor: { body: loadView(condition,explorer), appearance:currentLook(explorer,state.items), money: explorer.money },
     ...(use?.ticketId ? {doorPayment:{item:"白紙の切符",door:use.door,amountDue:0}} : {}),
@@ -194,6 +195,7 @@ async function interpret(ctx) {
   ctx.seenTraces=context.traces;
   const instructions = [
     effectInstructions,
+    "優待券を店員に差し出す、カウンターに滑らせるなど、今回の商品や扉の代金に充てる行為も使用宣言。今回使う意思が明確な場合だけcouponUse:trueと、その意思を示す発言の原文をcouponEvidenceに返す。商品ならbuyと実名、扉ならopenと番号。所持の説明、引用・仮定、効果や価格の質問だけならchat。勝手に適用しない。",
     "道具を新しく使うには今回の本人の使用宣言が必要。所持品を勝手に選んで効果を発動したり消費したりしない。装着済みの状態、合意済みの筆談は維持する。",
     senses,
     carryRules,
@@ -217,11 +219,10 @@ async function interpret(ctx) {
   const plan = JSON.parse(raw.slice(raw.indexOf("{"), raw.lastIndexOf("}") + 1));
   delete plan.ticketId;
   delete plan.couponId;
-  if (plan.aid && condition.carried.some(i=>i.name===plan.aid) && !declaredTool(text,plan.aid))
+  if (!use) use = resolveCouponPlan(ctx,plan,goods);
+  if (use?.action==="chat") return use;
+  if (plan.aid && !(use?.couponId && /優待券/u.test(plan.aid)) && condition.carried.some(i=>i.name===plan.aid) && !declaredTool(text,plan.aid))
     return {action:"chat",reply:plan.aid+"を使いますか？　使う場合は、どう使うか教えてください。"};
-  if (!use && /優待券/u.test(text) && ["open","buy"].includes(plan.action) &&
-      !(plan.target==="銀色の優待券" && plan.action==="buy" && !/使|適用/u.test(text)))
-    return {action:"chat",reply:"優待券を使う場合は「優待券で2番の扉を通る」または「優待券で鉛筆を買う」と指定できます。"};
   const clarification = !use && resolveTicketPlan(ctx,plan);
   if (clarification) return clarification;
   if (use && plan.allowed === true && !plan.needs_operator) Object.assign(plan,use);
@@ -234,7 +235,7 @@ async function interpret(ctx) {
   const safeRecovery = explicit && !condition.blind && !condition.bodyNotes && !condition.missingParts.length;
   const priceOnly = explicit?.action==="buy" && plan.needs_operator===true && !carryQuestion &&
     /価格|値段/u.test(String(plan.uncertainty || "")) && offeredGoods(view,explicit).length>0;
-  if (safeRecovery && !ctx.resumeId && (priceOnly || carryQuestion && fitsInventory(condition,view,explicit) &&
+  if (!use && safeRecovery && !ctx.resumeId && (priceOnly || carryQuestion && fitsInventory(condition,view,explicit) &&
       (!plan.allowed || plan.needs_operator || plan.action!==explicit.action))) {
     return {...explicit,allowed:true,carry:"ok"};
   }

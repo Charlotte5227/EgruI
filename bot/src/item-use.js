@@ -29,22 +29,75 @@ export function ticketText(ctx) {
   return text.replace(/[「『]白紙の切符[」』]/gu,ticket);
 }
 
-export function itemIntent(ctx) {
+// A shorthand such as "この券" needs an unambiguous physical ticket in hand.
+export function refersToCoupon(ctx, text) {
+  if (/優待券/u.test(text)) return true;
+  if (!/(?:この|その)券/u.test(text)) return false;
+  const tickets = ctx.state.items.filter(i=>i.ownerId===ctx.explorer.id && !i.archived && !i.voided &&
+    (!i.location || i.location==="explorer") && !i.savingId && !inSealedBag(ctx.state.items,i) && /券|切符/u.test(i.name));
+  return tickets.length>0 && tickets.every(i=>i.name===couponName);
+}
+
+const couponQuestion = /使える|使えます|使ったら|使うと|いくら|幾ら|何割|使えたら|利用でき|使っても(?:いい|良い)|使っていい/u;
+const couponExcluded = /もし|仮に|場合|ならば|たら|せず|ずに|しない|使わ(?:ず|な)|使いません|使用しな|出さ(?:ず|な)|渡さ(?:ず|な)|ていな|見せただけ|買わな|買いません|現金で|自腹で|使いますか|使うか|とは|例文|と(?:書|聞|仮定)|と言われ|と言っていた|キャンセル|やめ/u;
+function couponOffer(text, evidence) {
+  if (couponQuestion.test(text) || couponExcluded.test(text)) return false;
+  if (/(?:優待券|この券|その券)[」』]?(?:で|を[^。、！？!?「」]{0,24}(?:使[っいう]|使用|適用|出[しす]|渡[しす]|かざ|提示|差し出|滑らせ|すべらせ)|[^。、！？!?]{0,12}支払)/u.test(text)) return true;
+  // The model may quote a different payment gesture. Check it against this turn.
+  return typeof evidence==="string" && text.includes(evidence) && /(?:優待券|この券|その券)/u.test(evidence) &&
+    /代金|支払|勘定|会計|引き換え|割り?引|これでお願い|これで払/u.test(evidence);
+}
+
+export function resolveCouponPlan(ctx, plan, goods) {
   const text = ticketText(ctx);
+  if (!refersToCoupon(ctx,text) || !["open","buy"].includes(plan.action)) return;
+  if (plan.action==="buy" && plan.target===couponName && !couponOffer(text)) return;
+  const item = heldCoupon(ctx.state,ctx.explorer);
+  const target = plan.target;
+  const statedDoor = text.match(/([1-3一二三])番(?:目)?(?:の)?(?:扉|ドア)/gu) || [];
+  const shopTarget = plan.action==="buy" && typeof target==="string" && text.includes(target) &&
+    goods.some(i=>i.name===target);
+  const doorTarget = plan.action==="open" && statedDoor.length===1 && doorNumber(statedDoor[0][0])===plan.door &&
+    /通[るりっ]|くぐ|進[むみ]|開け|開く/u.test(text);
+  if (!couponOffer(text,plan.couponEvidence) || !(shopTarget || doorTarget) || plan.couponUse!==true)
+    return {action:"chat",reply:"優待券は商品1点か扉1枚の支払いに使うと2割引きです。使いたいときは、券を差し出して商品か扉を教えてください。"};
+  if (!item) return {action:"chat",reply:"使える銀色の優待券が手元にありません。"};
+  return shopTarget ? {action:"buy",target,couponId:item.id} : {action:"open",door:plan.door,couponId:item.id};
+}
+
+export function itemIntent(ctx, goods = []) {
+  const text = ticketText(ctx);
+  if (refersToCoupon(ctx,text)) {
+    const named = [...new Set(goods.filter(i=>text.includes(i.name)).map(i=>i.name))];
+    if (couponQuestion.test(text)) {
+      const price = named.length===1 ? goods.find(i=>i.name===named[0])?.price : undefined;
+      const amount = price!=null && price!=="" && Number.isFinite(Number(price))
+        ? named[0]+"はこの券で"+couponPrice(Number(price))+"万円です。" : "";
+      return {action:"chat",reply:"銀色の優待券は商品1点か扉1枚の支払いが2割引きになります。"+amount};
+    }
+    // A quoted order and a physical handover can be a single role-play action.
+    if (named.length===1 && couponOffer(text) && !/[?？]|と(?:言う例|いう例|書く|尋ねる)|(?:二|[2-9]|十|複数)(?:本|個|枚|つ|点)/u.test(text)) {
+      const tail = text.split(named[0]).at(-1);
+      if (/^[」』]?を?(?:ひとつ|一つ|1つ|(?:1|一)(?:本|個|枚|点))?(?:ください|下さい|ちょうだい|お願いします)[」』。！!]*$/u.test(tail)) {
+        const coupon = heldCoupon(ctx.state,ctx.explorer);
+        return coupon ? {action:"buy",target:named[0],couponId:coupon.id} : {action:"chat",reply:"使える銀色の優待券が手元にありません。"};
+      }
+    }
+  }
   const voucher = text.match(/^(?:銀色の)?優待券(?:を(?:1枚|一枚)?(?:使って|使用して|使い|使用し)|で)[、,\s]*(.+)$/u);
   const buyWith = text.match(/^[「『]?([^「」『』?？]+?)[」』]?を(?:銀色の)?優待券(?:で|を使って)(?:買う|買います|購入する|購入します)$/u);
   const atDoor = text.match(/^([1-3一二三])番(?:の)?(?:扉|ドア)(?:で|に)(?:銀色の)?優待券を(?:使う|使用する|使います)$/u);
   const doorWith = text.match(/^([1-3一二三])番(?:の)?(?:扉|ドア)を(?:銀色の)?優待券(?:で|を使って)(?:通る|開ける|通ります|開けます)$/u);
   const afterQuote = /^(?:銀色の)?優待券を(?:使う|使います|使用する|適用する)$/u.test(text);
-  if (voucher || atDoor || afterQuote || buyWith || doorWith) {
+  if ((voucher || atDoor || afterQuote || buyWith || doorWith) && !couponExcluded.test(text)) {
     const coupon = heldCoupon(ctx.state,ctx.explorer);
     if (!coupon) return {action:"chat",reply:"所持品に銀色の優待券がありません。"};
     const targetDoor = atDoor || doorWith || voucher?.[1].match(/^(?:第)?([1-3一二三])番(?:の?(?:扉|ドア))?(?:を|に|へ|から)?(?:開ける|開けます|通る|通ります|進む|進みます|くぐる)$/u);
     if (targetDoor) return {action:"open",door:doorNumber(targetDoor[1]),couponId:coupon.id};
     const buy = buyWith || voucher?.[1].match(/^[「『]?([^「」『』?？]+?)[」』]?を(?:買う|買います|購入する|購入します)$/u);
-    if (buy) return {action:"buy",target:buy[1],couponId:coupon.id};
+    if (buy && (!goods.length || goods.some(i=>i.name===buy[1]))) return {action:"buy",target:buy[1],couponId:coupon.id};
     if (afterQuote) return {action:"applyCoupon",couponId:coupon.id};
-    return {action:"chat",reply:"「優待券で2番の扉を通る」「優待券で鉛筆を買う」のように指定してください。"};
+    return null; // Let the dialogue interpreter resolve a free-form order.
   }
   if (ctx.dialogue?.pending?.action === "ticketDoor" && /^(?:キャンセル|取り消し|やめる)$/u.test(text))
     return {action:"chat",reply:"切符の使用を取りやめました。"};
