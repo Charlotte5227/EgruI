@@ -338,7 +338,7 @@ async function confirm(ctx, quote) {
     audit(draft, "商品を購入", actor.name, actor.name + " が「" + item.name + "」を " + offer.price + "万円で購入。" + (offer.codeWord ? " 通常"+regular+"万円、恩義により"+offer.discount+"万円引き。店員 "+keeper.id : ""), user.id,
       { explorerId: actor.id, roomId: room.id, itemId: purchasedItemId, amount: offer.price, keeperId:keeper.id, regularPrice:regular, discount:offer.discount||0 });
     return { changed: true, value: { text: actor.name + " が「" + item.name + "」を" + offer.price + "万円で購入しました。所持金 " + actor.money + "万円。" + placementNote(item) } };
-  });
+  }, { confirmedTrade: true });
   cancelTrade(ctx);
   if (result.value.death) await ctx.bury(result.value.death, result.state);
   if(!result.duplicate && !result.value.error) await broadcast(ctx,result.state,room,quote.kind==="buy"?

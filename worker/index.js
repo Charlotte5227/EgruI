@@ -324,7 +324,113 @@ function syncEventOccupancy(){
     else if(room.eventRun.emptySince==null)room.eventRun.emptySince=Date.now();
   }
 }
-async function persist(){syncEventOccupancy();let r=await fetch(API_BASE+'/api/state',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({...data,operatorSettings:data.operatorSettings?.filter(x=>!usageRow(x))})});if(r.status===409)throw Error('同じ記録が別の操作で先に変更されました。入力内容はこの画面に残っています。内容を控えてから再読み込みし、最新記録を確認してください。');if(!r.ok)throw Error('保存できませんでした。通信を確認してもう一度お試しください');let result=await r.json();data=result.state||data;data._revision=result.revision;}
+let pendingSave=Promise.resolve();
+const sameValue=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+
+function changedRows(before,draft){
+  const patch={};
+  for(const [collection,rows] of Object.entries(draft)){
+    if(!Array.isArray(rows)||collection==='hardDelete')continue;
+    const originals=new Map((before[collection]||[]).map(row=>[row.id,row]));
+    const changes=rows.filter(row=>!sameValue(row,originals.get(row.id)));
+    if(changes.length)patch[collection]=changes;
+  }
+  if(draft.hardDelete?.length)patch.hardDelete=draft.hardDelete;
+  return patch;
+}
+
+function rebaseEdits(base,patch,latest){
+  const body={};
+  for(const [collection,rows] of Object.entries(patch)){
+    if(collection==='hardDelete'){
+      for(const row of rows){
+        const live=latest[row.collection]?.find(x=>x.id===row.id);
+        if(live&&live._version!==row._version)throw Error('削除対象が更新されました。対象と関連記録を確認してください。');
+      }
+      body.hardDelete=rows;continue;
+    }
+    const originals=new Map((base[collection]||[]).map(row=>[row.id,row]));
+    const current=new Map((latest[collection]||[]).map(row=>[row.id,row]));
+    body[collection]=rows.map(desired=>{
+      const old=originals.get(desired.id), live=current.get(desired.id);
+      if(!old&&!live)return desired;
+      const label=desired.name||desired.title||desired.id;
+      if(!old||!live)throw Error('「'+label+'」の作成または削除が先に確定しました。対象を確認してください。');
+      if(old._version===live._version)return desired;
+      if(old.archived!==live.archived||old.voided!==live.voided||old.status!==live.status)
+        throw Error('「'+label+'」の状態が変わったため、操作内容をもう一度確認してください。');
+      const next={...live};
+      for(const key of new Set([...Object.keys(old),...Object.keys(desired)])){
+        if(key==='_version'||sameValue(old[key],desired[key]))continue;
+        if(key!=='updatedAt'&&!sameValue(old[key],live[key])&&!sameValue(desired[key],live[key]))
+          throw Error('「'+label+'」の同じ項目が変更されています。先に保存された値：'+String(live[key]??'空欄').slice(0,100)+'。入力内容を確認してください。');
+        if(Object.hasOwn(desired,key))next[key]=desired[key];else delete next[key];
+      }
+      return next;
+    });
+  }
+  return body;
+}
+
+async function readForSave(){
+  const res=await fetch(API_BASE+'/api/state',{cache:'no-store'});
+  if(!res.ok)throw Error('最新の記録を取得できませんでした。');
+  return res.json();
+}
+
+// Queue this tab's operations. Other clients coordinate through the API's version checks.
+function queuedSave(build){
+  const run=async()=>{
+    for(let attempt=0;attempt<7;attempt++){
+      const latest=await readForSave();
+      let body;
+      try{body=await build(latest)}catch(error){error.latestState=latest;throw error}
+      if(!body)return latest;
+      const encoded=typeof body==='string'?body:JSON.stringify(body);
+      let res;
+      try{
+        res=await fetch(API_BASE+'/api/state',{method:'POST',headers:{'content-type':'application/json'},body:encoded});
+        if(res.ok){
+          const result=await res.json();
+          if(result.state)return result.state;
+          throw Error('保存結果を取得できませんでした。');
+        }
+      }catch(error){
+        const receipt=JSON.parse(encoded).audit?.[0]?.id;
+        const checked=await readForSave();
+        if(receipt&&checked.audit?.some(row=>row.id===receipt))return checked;
+        throw error;
+      }
+      if(res.status!==409)throw Error('保存に失敗しました（'+res.status+'）。');
+      await new Promise(resolve=>setTimeout(resolve,Math.min(1200,70*2**attempt)+Math.random()*90));
+    }
+    throw Error('更新が続いています。少し待って、もう一度保存してください。');
+  };
+  const result=pendingSave.then(run);
+  pendingSave=result.catch(()=>{});
+  return result;
+}
+
+async function persist(before){
+  syncEventOccupancy();
+  const patch=structuredClone(changedRows(before,data));
+  data=before;
+  data=await queuedSave(latest=>rebaseEdits(before,patch,latest));
+}
+
+async function saveLiveOperation(apply){
+  let message;
+  data=await queuedSave(async latest=>{
+    const previous=data;
+    data=structuredClone(latest);
+    try{
+      message=await apply();
+      return changedRows(latest,data);
+    }finally{data=previous}
+  });
+  return message;
+}
+
 function nav(){let html=NAV.map(n=>'<button data-page="'+n[0]+'" class="'+(page===n[0]?'active':'')+'"><span class="ico">'+n[1]+'</span>'+n[2]+'</button>').join('');$('#sideNav').innerHTML=html;$('#mobileNav').innerHTML=NAV.filter(n=>['dashboard','explorers','rooms','items','economy','lore','rulings','maintenance','void','usage','history'].includes(n[0])).map(n=>'<button data-page="'+n[0]+'" class="'+(page===n[0]?'active':'')+'"><span class="ico">'+n[1]+'</span>'+n[2]+'</button>').join('');$('#crumb').textContent=NAV.find(n=>n[0]===page)?.[2]||''}
 function heading(title,sub,actions){return '<div class="heading"><div><p class="eyebrow">EGRUI · OPERATIONS</p><h1>'+title+'</h1><p class="sub">'+sub+'</p></div><div class="actions">'+(actions||'')+'</div></div>'}
 function btn(label,action,kind){return '<button class="btn '+(kind||'')+'" data-action="'+action+'">'+label+'</button>'}
@@ -514,44 +620,51 @@ function loreEdit(i){
 }
 async function saveLore(mode,values){
   if(loreBusy)return;
-  const [title,prop,,profile]=loreTabs[loreKind],owner=data[loreKind].find(x=>x.id===loreId);
-  const copy=structuredClone(owner),rows=copy[prop]||[];
-  const before=data.audit.slice();
-  if(mode==='profile'){
-    const text=values.text.trim();
-    if(profile==='appearance'){
-      if(text.length>160||values.visibleChange.trim().length>120)return alert('基本外見は160字、現在の変化は120字までです。');
-      if(text!==(owner.appearance||'')||!owner.appearanceOrigin){
-        copy.appearanceOrigin='運営設定';copy.appearanceReviewedAt=time();
-      }
-      copy.appearance=text;copy.visibleChange=values.visibleChange.trim();
-      rememberLook(copy,'運営による外見の編集');
-    }else copy[profile]=text.slice(0,280);
-  }
-  else if(!values){
-    if(!window.confirm('この記録を削除しますか？'))return;
-    rows.splice(Number(mode),1);
-  }else{
-    const i=Number(mode),old=rows[i];
-    if(!values.text.trim()||(prop!=='traces'&&!values.person))return alert('内容と対象を確認してください。');
-    if(prop==='contacts'&&rows.some((r,j)=>j!==i&&r.person===values.person))return alert('既存の呼び名を編集してください。');
-    if(old?.spent&&(old.kind!==values.kind||old.person!==values.person))return alert('返礼済みの恩義は相手や種類を変更できません。');
-    if(i<0&&rows.length>=({contacts:100,memories:80,traces:48})[prop])return alert('古い記録を整理してください。');
-    const entry={...old,...values,id:old?.id||id(),at:time(),text:values.text.trim().slice(0,prop==='contacts'?32:prop==='traces'?240:120)};
-    if(i<0)rows.unshift(entry);else rows[i]=entry;
-  }
-  copy[prop]=rows;
-  copy.updatedAt=time();
+  const collection=loreKind,[title,prop,detail,profile]=loreTabs[collection];
+  const owner=data[collection].find(x=>x.id===loreId),target=owner?.[prop]?.[Number(mode)];
+  if(!owner||(!values&&!window.confirm('この記録を削除しますか？')))return;
+  const audit={id:id(),at:time(),action:'記憶・痕跡の'+(!values?'削除':'編集'),type:title,label:loreName(owner),details:detail,actor:$('#operator').textContent};
   loreBusy=true;
   try{
-    log('記憶・痕跡の'+(!values?'削除':'編集'),title,loreName(owner),loreTabs[loreKind][2]);
-    const response=await fetch(API_BASE+'/api/state',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({[loreKind]:[copy],audit:[data.audit[0]]})});
-    if(!response.ok)throw Error(response.status===409?'記録が更新されました。入力を控えて「最新に更新」を押してください。':'保存できませんでした。');
-    const result=await response.json();
-    data=result.state||data;
-    if(!result.state)await load();
+    data=await queuedSave(latest=>{
+      const live=latest[collection].find(row=>row.id===owner.id&&usableRow(row));
+      if(!live)throw Error('対象の記録は退避または削除されています。');
+      const copy={...live,updatedAt:audit.at};
+      if(mode==='profile'){
+        const text=values.text.trim();
+        if(profile==='appearance'){
+          if(text.length>160||values.visibleChange.trim().length>120)throw Error('基本外見は160字、現在の変化は120字までです。');
+          if(text!==(owner.appearance||'')||!live.appearanceOrigin){
+            copy.appearance=text;copy.appearanceOrigin='運営設定';copy.appearanceReviewedAt=audit.at;
+          }
+          if(values.visibleChange.trim()!==(owner.visibleChange||''))copy.visibleChange=values.visibleChange.trim();
+          rememberLook(copy,'運営による外見の編集',latest.items);
+        }else copy[profile]=text.slice(0,280);
+      }else{
+        const rows=[...(live[prop]||[])];
+        let i=-1;
+        if(Number(mode)>=0){
+          i=rows.findIndex(row=>target?.id?row.id===target.id:sameValue(row,target));
+          if(i<0)throw Error('選んだ記録はすでに変更または削除されています。');
+        }
+        if(!values){
+          if(!sameValue(rows[i],target))throw Error('削除対象の内容が変わりました。最新の内容を確認してください。');
+          rows.splice(i,1);
+        }else{
+          if(!values.text.trim()||(prop!=='traces'&&!values.person))throw Error('内容と対象を確認してください。');
+          if(prop==='contacts'&&rows.some((r,j)=>j!==i&&r.person===values.person))throw Error('この相手の呼び名はすでに登録されています。');
+          const old=rows[i];
+          if(old?.spent&&(old.kind!==values.kind||old.person!==values.person))throw Error('返礼済みの恩義は相手や種類を変更できません。');
+          if(i<0&&rows.length>=({contacts:100,memories:80,traces:48})[prop])throw Error('古い記録を整理してください。');
+          const entry={...old,...values,id:old?.id||id(),at:audit.at,text:values.text.trim().slice(0,prop==='contacts'?32:prop==='traces'?240:120)};
+          if(i<0)rows.unshift(entry);else rows[i]=entry;
+        }
+        copy[prop]=rows;
+      }
+      return {[collection]:[copy],audit:[audit]};
+    });
     if(page==='lore')render();
-  }catch(e){data.audit=before;alert(e.message)}finally{loreBusy=false}
+  }catch(e){alert(e.message)}finally{loreBusy=false}
 }
 document.addEventListener('submit',e=>{
   if(!e.target.matches('[data-lore-form]'))return;
@@ -633,11 +746,22 @@ async function storeRuling(row,action){
   for(const el of rForm.querySelectorAll('button'))el.disabled=true;
   try{
     const audit={id:id(),at:time(),action,type:'運営判断',label:row.sourceHandoffId||row.id,details:rulingScopes[rulingScope(row)],actor:$('#operator').textContent};
-    const res=await fetch(API_BASE+'/api/state',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({aiRulings:[{...row,updatedAt:time()}],audit:[audit],_revision:data._revision})});
-    if(!res.ok)throw Error(res.status===409?'他の操作で更新されています。入力を控え、最新に更新してください。':'保存を確認できませんでした。最新に更新してください。');
-    const result=await res.json();if(result.state)data=result.state;else await load();
+    const old=rDialog.open&&editingRuling._version?editingRuling:(data.aiRulings||[]).find(x=>x.id===row.id);
+    const base={aiRulings:old?[old]:[]};
+    const patch={aiRulings:[{...row,updatedAt:time()}],audit:[audit]};
+    data=await queuedSave(latest=>rebaseEdits(base,patch,latest));
     rDialog.close();if(page==='rulings')render();
-  }catch(e){if(rDialog.open)$('#rulingNotice').textContent=e.message;else alert(e.message)}
+  }catch(e){if(e.latestState){
+      data=e.latestState;
+      const latest=data.aiRulings?.find(x=>x.id===row.id);
+      if(rDialog.open&&latest){
+        for(const key of ['ruling','rationale','condition','requiredItem']){
+          if(rForm.elements[key].value.trim()===(editingRuling[key]||''))rForm.elements[key].value=latest[key]||'';
+        }
+        editingRuling=latest;
+      }
+    }
+    if(rDialog.open)$('#rulingNotice').textContent=e.message;else alert(e.message)}
   finally{rulingBusy=false;for(const el of rForm.querySelectorAll('button'))el.disabled=false}
 }
 rDialog.addEventListener('cancel',e=>{if(rulingBusy)e.preventDefault()});
@@ -1042,30 +1166,20 @@ async function submitPurchase(){
   $('#buyNext').textContent='確認中…';
   let submitted=false;
   try{
-    const response=await fetch(API_BASE+'/api/state',{cache:'no-store'});
-    if(!response.ok)throw Error('最新の状態を取得できませんでした。');
-    let state=await response.json();
-    if(!state.events.some(x=>x.id===transaction)){
-      let current;
-      try{current=checkout(state,review.who,review.where,review.lines)}catch{}
-      if(JSON.stringify(current)!==JSON.stringify(review)){
-        data=state;render();lockPurchase(false);startPurchase(review.where,review.who);
-        $('#buyNotice').textContent='所持金、現在地、または商品が変わりました。精算していません。最新の内容で選び直してください。';
-        return;
-      }
-      const body=purchasePatch(state,review,transaction);
+    const state=await queuedSave(latest=>{
+      if(latest.events.some(x=>x.id===transaction))return null;
+      const current=checkout(latest,review.who,review.where,review.lines);
+      if(!sameValue({...review,balance:current.balance},current))throw Error('商品または売買所が変わりました。内容を確認してください。');
+      const body=purchasePatch(latest,current,transaction);
       submitted=true;
-      const result=await fetch(API_BASE+'/api/state',{method:'POST',headers:{'content-type':'application/json'},body});
-      if(result.status===409)throw Error('別の操作で記録が更新されました。もう一度確認してください。');
-      if(!result.ok)throw Error('保存結果が不明です。');
-      state=(await result.json()).state;
-      if(!state?.events?.some(x=>x.id===transaction))throw Error('取引を確認できませんでした。');
-    }
+      return body;
+    });
     data=state;render();
     buying.done=true;
     $('#buyBack').hidden=true;$('#buyTitle').textContent='精算が完了しました';
     $('#buyNext').textContent='閉じる';
   }catch(err){
+    if(err.latestState){data=err.latestState;submitted=false;buying.uncertain=false}
     $('#buyNotice').textContent=submitted?err.message+' 「結果を確認」で履歴を照合し、未反映の場合だけ再試行します。':err.message;
     if(submitted)buying.uncertain=true;
     $('#buyBack').hidden=!!buying.uncertain;
@@ -1271,7 +1385,7 @@ function refreshStorage(changeActor=false){
   $('#stAmountLabel').hidden=!needsMoney;
   $('#stPinLabel').hidden=!(placing&&kind==='金庫');
   $('#stRecoveryLabel').hidden=!placing;
-  $('#stTerms').hidden=!(mode==='collect'&&(kind==='タンス'||s.hidden||s.recovery));
+  $('#stTerms').hidden=!(mode==='collect'&&(kind==='タンス'||s?.hidden||s?.recovery));
   $('#stCondition').textContent=[s?.placement,s?.recovery].filter(Boolean).join(' ／ ')||'回収条件の記録なし';
   $('#stRoom').textContent=roomLabel(activeRoom(roomId))+(placing?'':'　'+(s?.name||kind)+' · '+fmt(s?.amount));
   const button=$('#stSubmit');
@@ -1416,17 +1530,15 @@ $('#storageForm').addEventListener('submit',async e=>{
   e.preventDefault();
   const form=e.target,button=$('#stSubmit');
   if(form.dataset.busy||button.disabled)return;
-  const previous=structuredClone(data);
-  form.dataset.busy='1';button.disabled=true;$('#stClose').disabled=true;
+  form.dataset.busy='1';form.inert=true;button.disabled=true;$('#stClose').disabled=true;
   try{
-    const result=await applyStorage(storageContext());
-    await persist();
+    const result=await saveLiveOperation(()=>applyStorage(storageContext()));
     $('#storageDialog').close();form.reset();render();
     $('#main').insertAdjacentHTML('afterbegin','<div class="banner" role="status">'+esc(result)+'</div>');
   }catch(error){
-    data=previous;
-    $('#stError').textContent='保存を確認できません。再読み込みして残高を確認してください。 '+error.message;
-  }finally{delete form.dataset.busy;$('#stClose').disabled=false}
+    if(error.latestState)data=error.latestState;
+    refreshStorage();$('#stError').textContent=error.message;
+  }finally{delete form.dataset.busy;form.inert=false;$('#stClose').disabled=false}
 });
 
 function lockLinkedFields(kind,record){
@@ -1509,18 +1621,16 @@ $('#safeForm').addEventListener('submit',async e=>{
   const button=$('#safeSubmit');
   if(button.disabled)return;
   button.disabled=true;$('#safeForm').querySelector('[data-close]').disabled=true;
-  const before=structuredClone(data),key=e.target.dataset.key;
-  const saving=data.savings.find(x=>x.id===key),actor=data.explorers.find(x=>x.id===$('#safeActor').value);
+  const key=e.target.dataset.key,actorId=$('#safeActor').value;
   const code=$('#safeCode').value;
   $('#safeCode').value='';
   try{
-    const result=await settleSafe(saving,actor,code);
-    await persist();
+    const result=await saveLiveOperation(()=>settleSafe(data.savings.find(x=>x.id===key),data.explorers.find(x=>x.id===actorId),code));
     $('#safeDialog').close();render();
     $('#main').insertAdjacentHTML('afterbegin','<div class="banner" role="status">'+esc(result)+'</div>');
   }catch(error){
-    data=before;$('#safeForm').querySelector('[data-close]').disabled=false;
-    $('#safeResult').textContent=error.message+' 最新の状態を再読み込みしてください。';
+    if(error.latestState)data=error.latestState;button.disabled=false;$('#safeForm').querySelector('[data-close]').disabled=false;
+    $('#safeResult').textContent=error.message;
   }
 });
 $('#safeDialog').addEventListener('cancel',e=>{if($('#safeForm').querySelector('[data-close]').disabled)e.preventDefault()});
@@ -1536,7 +1646,7 @@ function eventFrequencyForm(){
   const rate=setting?.percent;
   const current=Number.isFinite(rate)&&rate>=0&&rate<=100?rate:20;
   return '<section class="card"><div class="card-head"><h2>通常イベントの出現率</h2></div>'+
-    '<form id="eventFrequency" data-version="'+esc(setting?._version||0)+'" style="padding:0 18px 16px">'+
+    '<form id="eventFrequency" style="padding:0 18px 16px">'+
     '<p class="field-hint">固定イベントや価格帯別の抽選で当選がないとき、個別の出現率が空欄の候補をまとめて抽選します。初期値は20%（扉約5枚に1回）です。</p>'+
     '<label><span class="field-label">扉1枚あたりの出現率（%）</span><input class="field" style="max-width:9em" name="percent" type="number" min="0" max="100" step="any" required value="'+current+'"></label> '+
     '<button class="btn" type="submit">出現率を保存</button> <span role="status"></span></form></section>';
@@ -1550,18 +1660,15 @@ document.addEventListener('submit',async e=>{
   if(button.disabled||!form.reportValidity())return;
   const percent=field.valueAsNumber;
   if(!Number.isFinite(percent)||percent<0||percent>100){status.textContent='0〜100の数値を入力してください。';return}
-  const row={id:'event-frequency',percent,_version:Number(form.dataset.version)};
+  const row={id:'event-frequency',percent};
   const audit={id:id(),at:time(),action:'通常イベントの出現率を変更',type:'イベント',label:'通常イベント',details:percent+'%',actor:$('#operator').textContent};
   button.disabled=field.disabled=true;
   status.textContent='保存中…';
   try{
-    const response=await fetch(API_BASE+'/api/state',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({operatorSettings:[row],audit:[audit]})});
-    if(response.status===409)throw Error('ほかの運営が設定を変更しました。再読み込みして最新の値を確認してください。');
-    if(!response.ok)throw Error('保存できませんでした。通信状況を確認してください。');
-    const result=await response.json();
-    const saved=result.state?.operatorSettings?.find(x=>x.id===row.id);
-    if(saved?.percent!==percent)throw Error('保存結果を確認できませんでした。再読み込みして確認してください。');
-    data=result.state;
+    data=await queuedSave(latest=>{
+      const current=latest.operatorSettings?.find(x=>x.id===row.id);
+      return {operatorSettings:[{...current,...row,_version:current?._version||0}],audit:[audit]};
+    });
     if(page==='history'){
       render();
       $('#eventFrequency [role="status"]').textContent=percent+'%で保存しました。';
@@ -1581,8 +1688,8 @@ function integrityFindings(){let out=[];const exists=(kind,id)=>!id||Boolean(rec
 function maintenance(){let keys=Object.keys(MANAGED),kind=$('#maintKind')?.value||'explorer',includeArchived=$('#maintArchived')?.checked||false,term=($('#maintSearch')?.value||'').trim().toLowerCase(),[collection,label]=MANAGED[kind],rows=(data[collection]||[]).filter(x=>Boolean(x.archived)===includeArchived&&(!term||JSON.stringify(x).toLowerCase().includes(term))),findings=integrityFindings(),counts=keys.map(k=>{let [c,n]=MANAGED[k];return '<div class="quick-item"><div><strong>'+n+'</strong><small>有効 '+(data[c]||[]).filter(x=>!x.archived&&!x.voided).length+' 件 · 退避 '+(data[c]||[]).filter(x=>x.archived).length+' 件</small></div></div>'}).join('');return heading('運営保全','記録の状態確認、退避・復元・削除とバックアップ','<button class="btn" data-record="reload">最新状態を再読込</button>'+btn('バックアップを書き出す','export-data','primary')+btn('バックアップを復元','import-data'))+'<div class="banner">データベース版 '+fmt(data._revision)+' · 変更履歴 '+data.audit.length+' 件。部屋は関連記録があっても削除でき、部屋内の店員・未回収物・単発イベントを整理し、探索者の現在位置と扉の接続を外します。変更履歴とBot受付記録は残します。</div><div class="grid cards3">'+counts+'</div><section class="card" style="margin-top:18px"><div class="card-head"><h2>記録の不整合チェック</h2><span class="badge '+(findings.length?'amber':'green')+'">'+findings.length+' 件</span></div>'+(findings.length?'<div class="quick-list">'+findings.slice(0,100).map(f=>'<div class="quick-item"><div><strong>'+esc(titleFor(f.row,f.kind))+'</strong><small>'+esc(f.message)+'</small></div><button class="btn small" data-edit="'+f.kind+'" data-id="'+f.row.id+'">確認・修正</button></div>').join('')+'</div>':empty('参照先の不整合は見つかりませんでした','探索者・部屋・アイテム・店員・貯蓄の関連を確認しました。'))+'</section><section class="card" style="margin-top:18px"><div class="card-head"><h2>記録の整理</h2></div><div class="filter-row"><select id="maintKind" class="field" style="max-width:200px">'+keys.map(k=>'<option value="'+k+'" '+(kind===k?'selected':'')+'>'+MANAGED[k][1]+'</option>').join('')+'</select><input id="maintSearch" class="field" data-maint-search placeholder="名前・内容・IDで検索" value="'+esc($('#maintSearch')?.value||'')+'"><label class="check"><input id="maintArchived" type="checkbox" '+(includeArchived?'checked':'')+'>退避済みも表示</label></div>'+(rows.length?'<div class="table-wrap"><table><thead><tr><th>記録</th><th>状態</th><th>関連記録</th><th>操作</th></tr></thead><tbody>'+rows.map(x=>{let refs=referencesTo(kind,x),blocks=blockingReferences(refs),receipts=refs.length-blocks.length;return '<tr><td><div class="name">'+esc(titleFor(x,kind))+'</div><div class="muted">'+esc(x.id)+'</div></td><td>'+statusBadge(x.status|| (x.archived?'退避済み':'有効'))+'</td><td>'+blocks.length+' 件'+(receipts?'（Bot記録 '+receipts+'）':'')+'<br><button class="btn small" data-refs="'+kind+'" data-id="'+x.id+'">利用箇所</button></td><td><div class="row-actions"><button class="btn small" data-edit="'+kind+'" data-id="'+x.id+'">編集</button>'+(includeArchived?'<button class="btn small" data-record="restore:'+kind+':'+x.id+'">復元</button>':'<button class="btn small" data-record="archive:'+kind+':'+x.id+'">退避</button>')+'<button class="btn small danger" data-record="delete:'+kind+':'+x.id+'" '+(blocks.length&&kind!=='room'?'disabled title="他の記録が参照しているため削除できません"':'')+'>完全削除</button></div></td></tr>'}).join('')+'</tbody></table></div>':empty(includeArchived?'退避済みの記録はありません':'対象の記録はありません','種類や検索語を変えてください。'))+'</section><p class="footnote">探索者の死亡記録や過去の道筋を残す場合は「退避」を使ってください。完全削除は復元できません。部屋を削除すると、部屋内の商品・店員・未回収物・単発イベントも削除されます。現在そこにいる探索者は「要確認」になります。</p>'}
 function roomDeletePlan(room){let droppedItems=data.items.filter(x=>x.roomId===room.id&&['room','shop','saving'].includes(x.location)),keptItems=data.items.filter(x=>x.roomId===room.id&&!['room','shop','saving'].includes(x.location)),droppedSavings=data.savings.filter(x=>x.roomId===room.id&&(x.status!=='回収済み'||installed(x))),keptSavings=data.savings.filter(x=>x.roomId===room.id&&(x.status==='回収済み'&&!installed(x))),droppedKeepers=data.keepers.filter(x=>x.roomId===room.id),droppedEvents=data.events.filter(x=>x.roomId===room.id&&!x.isEventTemplate),keptTemplates=data.events.filter(x=>x.roomId===room.id&&x.isEventTemplate),occupants=data.explorers.filter(x=>x.locationId===room.id),connected=data.rooms.filter(x=>x.id!==room.id&&(x.doors||[]).some(d=>d.destinationId===room.id));return {droppedItems,keptItems,droppedSavings,keptSavings,droppedKeepers,droppedEvents,keptTemplates,occupants,connected}}
 function hardDeleteRows(collection,rows){data.hardDelete||=[];for(const row of rows){if(!data.hardDelete.some(x=>x.collection===collection&&x.id===row.id))data.hardDelete.push({collection,id:row.id,_version:row._version||0})}const ids=new Set(rows.map(x=>x.id));data[collection]=(data[collection]||[]).filter(x=>!ids.has(x.id))}
-async function deleteRoom(room){let p=roomDeletePlan(room),label=titleFor(room,'room'),summary=['部屋：1','店員：'+p.droppedKeepers.length,'部屋内商品・設置品：'+p.droppedItems.length,'貯蓄・設置記録・残留物：'+p.droppedSavings.length,'単発イベント記録：'+p.droppedEvents.length,'現在位置を要確認にする探索者：'+p.occupants.length,'扉の接続を外す部屋：'+p.connected.length,'保持する回収済み記録・アイテム・イベント候補：'+(p.keptItems.length+p.keptSavings.length+p.keptTemplates.length)].join('\n');if(prompt('この部屋と部屋専用の記録を完全削除します。変更履歴とBot受付記録は残します。\n\n'+summary+'\n\n実行するには部屋名を入力してください。\n'+label)!==label)return;const removed=[['rooms',[room]],['items',p.droppedItems],['savings',p.droppedSavings],['keepers',p.droppedKeepers],['events',p.droppedEvents]];for(const [collection,rows] of removed)hardDeleteRows(collection,rows);for(const x of p.occupants){x.locationId='';if(x.status==='探索中')x.status='要確認';x.updatedAt=time()}for(const x of p.keptItems){x.roomId='';x.updatedAt=time()}for(const x of p.keptSavings){x.roomId='';x.updatedAt=time()}for(const x of p.keptTemplates){x.roomId='';x.updatedAt=time()}for(const other of p.connected){other.doors=(other.doors||[]).map(d=>d.destinationId===room.id?{...d,destinationId:''}:d);other.updatedAt=time()}log('部屋を完全削除','部屋',label,'部屋内商品 '+p.droppedItems.length+' / 店員 '+p.droppedKeepers.length+' / 未回収物 '+p.droppedSavings.length+' / 出来事 '+p.droppedEvents.length+' / 現在位置の解除 '+p.occupants.length+' / 接続解除 '+p.connected.length);try{await persist();$('#editor').close();render()}catch(err){alert('部屋を削除できませんでした。最新状態を再読込します: '+err.message);await load();render()}}
-async function manageRecord(action,kind,key){let x=recordById(kind,key);if(!x)return;if(action==='archive'&&((kind==='saving'&&installed(x))||(kind==='item'&&x.savingId))){alert('設置品と貯蓄は連携中です。片方だけ退避できません。');return}if(action==='delete'&&kind==='room')return deleteRoom(x);let [collection,label]=MANAGED[kind],refs=referencesTo(kind,x),blockers=blockingReferences(refs),receipts=Array.from(new Map(refs.filter(ref=>ref.collection==='botReceipts').map(ref=>[ref.row.id,ref.row])).values());if(action==='delete'){if(blockers.length){alert('他の記録 '+blockers.length+' 件から参照されているため削除できません。先に「利用箇所」で参照元を確認してください。');return}let receiptNote=receipts.length?String.fromCharCode(10)+'Botの二重処理防止用一時記録 '+receipts.length+' 件は再送対策のため残し、期限切れ後にBotが掃除します。':'';if(prompt('完全削除は復元できません。実行するには記録名を入力してください。'+receiptNote+String.fromCharCode(10,10)+titleFor(x,kind))!==titleFor(x,kind))return;data.hardDelete=[{collection,id:x.id,_version:x._version||0}];data[collection]=data[collection].filter(y=>y.id!==x.id);log('記録を完全削除',label,titleFor(x,kind),'運営保全画面から削除')}else if(action==='archive'){if(!confirm('「'+titleFor(x,kind)+'」を一覧から退避しますか？記録と履歴は保持されます。'))return;x.archived=true;x.archivedAt=time();log('記録を退避',label,titleFor(x,kind),'関連記録を保持して一覧から非表示')}else{delete x.archived;delete x.archivedAt;x.updatedAt=time();log('記録を復元',label,titleFor(x,kind),'退避状態を解除')}try{await persist();render()}catch(err){alert('保存できませんでした。最新状態を再読込します: '+err.message);await load();render()}}
+async function deleteRoom(room){let p=roomDeletePlan(room),label=titleFor(room,'room'),summary=['部屋：1','店員：'+p.droppedKeepers.length,'部屋内商品・設置品：'+p.droppedItems.length,'貯蓄・設置記録・残留物：'+p.droppedSavings.length,'単発イベント記録：'+p.droppedEvents.length,'現在位置を要確認にする探索者：'+p.occupants.length,'扉の接続を外す部屋：'+p.connected.length,'保持する回収済み記録・アイテム・イベント候補：'+(p.keptItems.length+p.keptSavings.length+p.keptTemplates.length)].join('\n');if(prompt('この部屋と部屋専用の記録を完全削除します。変更履歴とBot受付記録は残します。\n\n'+summary+'\n\n実行するには部屋名を入力してください。\n'+label)!==label)return;const before=structuredClone(data),removed=[['rooms',[room]],['items',p.droppedItems],['savings',p.droppedSavings],['keepers',p.droppedKeepers],['events',p.droppedEvents]];for(const [collection,rows] of removed)hardDeleteRows(collection,rows);for(const x of p.occupants){x.locationId='';if(x.status==='探索中')x.status='要確認';x.updatedAt=time()}for(const x of p.keptItems){x.roomId='';x.updatedAt=time()}for(const x of p.keptSavings){x.roomId='';x.updatedAt=time()}for(const x of p.keptTemplates){x.roomId='';x.updatedAt=time()}for(const other of p.connected){other.doors=(other.doors||[]).map(d=>d.destinationId===room.id?{...d,destinationId:''}:d);other.updatedAt=time()}log('部屋を完全削除','部屋',label,'部屋内商品 '+p.droppedItems.length+' / 店員 '+p.droppedKeepers.length+' / 未回収物 '+p.droppedSavings.length+' / 出来事 '+p.droppedEvents.length+' / 現在位置の解除 '+p.occupants.length+' / 接続解除 '+p.connected.length);try{await persist(before);$('#editor').close();render()}catch(err){alert('部屋を削除できませんでした。最新状態を再読込します: '+err.message);await load();render()}}
+async function manageRecord(action,kind,key){const before=structuredClone(data);let x=recordById(kind,key);if(!x)return;if(action==='archive'&&((kind==='saving'&&installed(x))||(kind==='item'&&x.savingId))){alert('設置品と貯蓄は連携中です。片方だけ退避できません。');return}if(action==='delete'&&kind==='room')return deleteRoom(x);let [collection,label]=MANAGED[kind],refs=referencesTo(kind,x),blockers=blockingReferences(refs),receipts=Array.from(new Map(refs.filter(ref=>ref.collection==='botReceipts').map(ref=>[ref.row.id,ref.row])).values());if(action==='delete'){if(blockers.length){alert('他の記録 '+blockers.length+' 件から参照されているため削除できません。先に「利用箇所」で参照元を確認してください。');return}let receiptNote=receipts.length?String.fromCharCode(10)+'Botの二重処理防止用一時記録 '+receipts.length+' 件は再送対策のため残し、期限切れ後にBotが掃除します。':'';if(prompt('完全削除は復元できません。実行するには記録名を入力してください。'+receiptNote+String.fromCharCode(10,10)+titleFor(x,kind))!==titleFor(x,kind))return;data.hardDelete=[{collection,id:x.id,_version:x._version||0}];data[collection]=data[collection].filter(y=>y.id!==x.id);log('記録を完全削除',label,titleFor(x,kind),'運営保全画面から削除')}else if(action==='archive'){if(!confirm('「'+titleFor(x,kind)+'」を一覧から退避しますか？記録と履歴は保持されます。'))return;x.archived=true;x.archivedAt=time();log('記録を退避',label,titleFor(x,kind),'関連記録を保持して一覧から非表示')}else{delete x.archived;delete x.archivedAt;x.updatedAt=time();log('記録を復元',label,titleFor(x,kind),'退避状態を解除')}try{await persist(before);render()}catch(err){alert('保存できませんでした。最新状態を再読込します: '+err.message);await load();render()}}
 function voidPage(){let elig=data.explorers.filter(x=>!x.archived&&(x.status!=='void'||!x.voidedAt));return heading('void処理','影響対象を確認し、消滅記録を手動で実行', '')+'<div class="banner warn">voidは通常の死亡・記録削除と区別される運営処理です。実行前に対象探索者が生成した部屋、直接残した物品・貯蓄と接続への影響を確認します。訪問しただけの部屋と最初の部屋は消滅対象に含めません。</div><section class="card"><div class="form-grid"><label><span class="field-label">対象探索者</span><select class="field" id="voidTarget"><option value="">選択してください</option>'+elig.map(x=>'<option value="'+x.id+'">'+esc(x.name)+' · '+esc(x.status||'状態未設定')+'</option>').join('')+'</select></label><div><span class="field-label">優先記録</span><p class="footnote" style="margin:0">void処理は他の記録更新より優先する運営上の扱いとして記録されます。</p></div></div><div id="voidPreview" style="margin-top:18px"></div></section><div class="card" style="margin-top:18px"><div class="card-head"><h2>void済みの記録</h2></div>'+ (data.explorers.some(x=>x.status==='void'&&x.voidedAt)?'<div class="quick-list">'+data.explorers.filter(x=>x.status==='void'&&x.voidedAt).map(x=>'<div class="quick-item"><div><strong>'+esc(x.name)+'</strong><small>'+new Date(x.voidedAt||x.updatedAt||time()).toLocaleString('ja-JP')+' · '+esc(x.voidSummary||'処理済み')+'</small></div><div class="row-actions">'+statusBadge('void')+(x.voidSnapshot?'':'')+'</div></div>').join('')+'</div>':empty('void処理済みの探索者はいません',''))+'</div>'}
 function voidImpact(x){let rooms=data.rooms.filter(r=>r.creatorId===x.id&&!r.isInitial&&!r.voided), roomIds=new Set(rooms.map(r=>r.id)), directSavings=data.savings.filter(s=>!s.voided&&((s.placedBy===x.id&&(installed(s)||(!s.recoveredBy&&s.status!=='回収済み')))||(roomIds.has(s.roomId)&&(installed(s)||s.status!=='回収済み')))), directItems=data.items.filter(i=>!i.voided&&((i.savingId&&directSavings.some(s=>s.id===i.savingId))||(i.createdBy===x.id&&i.ownerId===x.id)||(roomIds.has(i.roomId)&&['room','shop','saving'].includes(i.location)))), keepers=data.keepers.filter(k=>roomIds.has(k.roomId)&&!k.voided), directEvents=data.events.filter(e=>e.explorerId===x.id&&!e.voided), orphan=[];for(const r of data.rooms.filter(r=>!r.voided&&!roomIds.has(r.id)))for(let i=0;i<(r.doors||[]).length;i++)if(roomIds.has(r.doors[i].destinationId))orphan.push({room:r,door:i+1});return {rooms,directSavings,directItems,keepers,directEvents,orphan}}
 function previewVoid(){let x=data.explorers.find(x=>x.id===$('#voidTarget').value),box=$('#voidPreview');if(!x){box.innerHTML='';return}let z=voidImpact(x);box.innerHTML='<h3 style="font-size:15px">影響対象一覧</h3><div class="grid stats" style="grid-template-columns:repeat(5,1fr)"><div class="card"><span class="stat-label">生成部屋</span><div class="stat-num">'+z.rooms.length+'</div></div><div class="card"><span class="stat-label">貯蓄・残留物</span><div class="stat-num">'+z.directSavings.length+'</div></div><div class="card"><span class="stat-label">アイテム</span><div class="stat-num">'+z.directItems.length+'</div></div><div class="card"><span class="stat-label">店員</span><div class="stat-num">'+z.keepers.length+'</div></div><div class="card"><span class="stat-label">接続の再確認</span><div class="stat-num">'+z.orphan.length+'</div></div></div>'+['生成部屋：'+(z.rooms.map(r=>r.name||('深度 '+r.depth)).join('、')||'なし'),'部屋内の貯蓄・残留物：'+(z.directSavings.map(s=>s.name).join('、')||'なし'),'部屋内または本人所持のアイテム：'+(z.directItems.map(i=>i.name).join('、')||'なし'),'消滅部屋に属する店員：'+(z.keepers.map(k=>k.name).join('、')||'なし'),'消滅部屋への接続（手動確認）：'+(z.orphan.map(o=>(o.room.name||o.room.depth)+' の扉 '+o.door).join('、')||'なし'),'訪問のみの部屋：消滅対象外','回収済み・他の探索者へ移動済みの物品：消滅対象外'].map(s=>'<p class="footnote">'+esc(s)+'</p>').join('')+'<label class="check" style="margin-top:14px"><input id="voidAck" type="checkbox">対象一覧を確認し、void処理を記録します</label><div style="margin-top:14px">'+btn('void処理を実行','void-run','danger')+'</div>'}
@@ -1759,9 +1866,8 @@ function assistOrder(state,input){
 }
 
 function assistSignature(order){
-  const row=x=>x?[x.id,x._version??x.updatedAt??null]:null;
   if(order.item)return JSON.stringify([order.actor.id,order.actor.name,order.item]);
-  return JSON.stringify([order.description,row(order.actor),row(order.here),row(order.room),order.furniture.map(row)]);
+  return JSON.stringify([order.description,order.actor.id,order.here?.id,order.room.id,order.furniture.map(x=>x.id).sort()]);
 }
 
 function assistPatch(state,order,reason,transaction,operator){
@@ -1884,30 +1990,18 @@ assistForm.addEventListener('submit',async e=>{
   $('#assistBack').hidden=true;
   for(const close of closers)close.disabled=true;
   try{
-    const response=await fetch(API_BASE+'/api/state',{cache:'no-store'});
-    if(!response.ok)throw Error('最新の状態を読み込めませんでした。');
-    let state=await response.json();
-    if(!state.events.some(x=>x.id===transaction)){
-      let order;
-      try{order=assistOrder(state,input)}catch{}
-      if(!order||assistSignature(order)!==signature){
-        data=state;render();resetAssist();
-        notice.textContent='対象の記録が変わりました。最新の内容を確認してください。';
-        return;
-      }
-      const body=assistPatch(state,order,input.reason,transaction,$('#operator').textContent);
-      const saved=await fetch(API_BASE+'/api/state',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)});
-      if(saved.status===409)throw Error('記録が更新されました。「結果を確認」で最新の状態を確認してください。');
-      if(!saved.ok)throw Error('保存結果を確認できませんでした。');
-      state=(await saved.json()).state;
-      if(!state?.events?.some(x=>x.id===transaction))throw Error('操作の記録を確認できませんでした。');
-    }
+    const state=await queuedSave(latest=>{
+      if(latest.events.some(x=>x.id===transaction))return null;
+      const order=assistOrder(latest,input);
+      if(assistSignature(order)!==signature)throw Error('対象が変わりました。最新の内容を確認してください。');
+      return assistPatch(latest,order,input.reason,transaction,$('#operator').textContent);
+    });
     data=state;render();assistance.done=true;
     $('#assistTitle').textContent='運営操作を反映しました';
     button.textContent='閉じる';
   }catch(err){
+    if(err.latestState){data=err.latestState;resetAssist();render()}else button.textContent='結果を確認';
     notice.textContent=err.message;
-    button.textContent='結果を確認';
   }finally{
     assistance.busy=false;
     for(const close of closers)close.disabled=false;
@@ -2009,7 +2103,12 @@ if(kind==='keeper'){f=input('店員名','name',x?.name,'text',false,'名前')+se
 if(kind==='event'){f='<label class="check full"><input type="checkbox" name="isEventTemplate" '+(x?.isEventTemplate?'checked':'')+'>イベント候補として登録（固定・任意）</label>'+input('イベント名','title',x?.title,'text',true,'自由記述')+area('イベント内容・起こりうる影響','description',x?.description,true)+input('扉価格との目安（自由記述）','priceGuidance',x?.priceGuidance,'text',true,'例：高額な扉で起こることがある')+eventPanel(x)+select('記録種別','kind',['取引','遭遇','譲渡','協力','情報共有','移動','イベント','その他'].map(s=>'<option '+(x?.kind===s?'selected':'')+'>'+s+'</option>').join(''),x?.kind)+select('探索者','explorerId',explorerOptions(x?.explorerId))+select('部屋','roomId',roomOptions(x?.roomId))+input('履歴用金額（所持金に影響しません）','amount',x?.amount,'number')+area('運営メモ','notes',x?.notes,true);}
 return '<div class="form-grid">'+f+'</div>'}
 const KIND_NAME={explorer:'探索者',room:'部屋',item:'アイテム',saving:'貯蓄・残留物',keeper:'店員',event:'出来事・取引'};
-function openEditor(kind,record){let x=record||null,dlg=$('#editor');$('#dialogTitle').textContent=(x?'編集':'登録')+'：'+KIND_NAME[kind];$('#dialogBody').innerHTML=formFor(kind,x);$('#dialogLeft').innerHTML=x&&kind==='room'?'<button type="button" class="btn danger" data-record="delete:room:'+x.id+'">部屋を完全削除</button>':'';dlg.dataset.kind=kind;dlg.dataset.id=x?.id||'';lockLinkedFields(kind,x);syncRules();dlg.showModal()}
+let openedInputs;
+const inputKey=el=>JSON.stringify([el.name,el.type==='checkbox'?el.value:null]);
+function editorInputs(form){
+  return new Map([...form.elements].filter(el=>el.name).map(el=>[inputKey(el),el.type==='checkbox'?el.checked:el.value]));
+}
+function openEditor(kind,record){let x=record||null,dlg=$('#editor');$('#dialogTitle').textContent=(x?'編集':'登録')+'：'+KIND_NAME[kind];$('#dialogBody').innerHTML=formFor(kind,x);$('#dialogLeft').innerHTML=x&&kind==='room'?'<button type="button" class="btn danger" data-record="delete:room:'+x.id+'">部屋を完全削除</button>':'';dlg.dataset.kind=kind;dlg.dataset.id=x?.id||'';lockLinkedFields(kind,x);syncRules();openedInputs=editorInputs($('#editForm'));if(!dlg.open)dlg.showModal()}
 function readForm(form){let o={};new FormData(form).forEach((v,k)=>{if(k==='missingParts'){(o[k]||(o[k]=[])).push(v)}else o[k]=v});form.querySelectorAll('input[type=number]').forEach(el=>{if(el.name)o[el.name]=el.value===''?'':Number(el.value)});form.querySelectorAll('input[type=checkbox]:not([name=missingParts])').forEach(el=>o[el.name]=el.checked);return o}
 function saveRecord(kind,x){let list=data[kind==='explorer'?'explorers':kind==='room'?'rooms':kind==='item'?'items':kind==='saving'?'savings':kind==='keeper'?'keepers':'events'];let was=list.find(y=>y.id===x.id),action=was?'更新':'登録',before=was?JSON.stringify(was):'';if(kind==='room'){let roomDepth=Number(x.depth)||0;x.layer=was?.eventRun?'イベント':x.isInitial||roomDepth<=0?'入口':'第'+Math.floor(roomDepth)+'層';x.doors=was?.eventRun?[]:[0,1,2].map(i=>({...was?.doors?.[i],price:x['door'+i+'_price'],status:x['door'+i+'_status'],destinationId:was?.doors?.[i]?.destinationId||'',warpTo:was?.doors?.[i]?.warpTo||'',event:was?.doors?.[i]?.event||'',notes:x['door'+i+'_notes']}));delete x.visitorsText;for(let i=0;i<3;i++)for(let k of ['price','status','notes'])delete x['door'+i+'_'+k];x.visitorIds=(($('#editForm [name=visitorsText]').value||'').split(/\r?\n/).map(n=>data.explorers.find(e=>e.name===n)?.id).filter(Boolean));}
 if(kind==='saving'){x.attempts={...was?.attempts};for(const e of data.explorers)x.attempts[e.id]=Number(x['attempt_'+e.id]||0);for(const k of Object.keys(x))if(k.startsWith('attempt_'))delete x[k]}
@@ -2034,10 +2133,10 @@ if(kind==='item'){
 }
 if(kind==='event'){x.at=time();if(!x.amount)x.amount=''}
 x.id=x.id||id();x.updatedAt=time();if(was)Object.assign(was,x);else list.unshift(x);let detail;if(!was)detail='新しい記録を作成';else{let old=JSON.parse(before),labels={adminExplorer:'現人神の設定',eventOnly:'イベント限定',eventRules:'発生条件・報酬',actionMemories:'行動記憶',name:'名前',status:'状態',money:'所持金',locationId:'現在位置',passedDoors:'通過扉数',missingParts:'身体状態',depth:'深度',creatorId:'生成者',doors:'扉接続',price:'価格',rank:'ランク',ownerId:'所持者',roomId:'所在部屋',amount:'金額'};let keys=['adminExplorer','eventOnly','eventRules','actionMemories','name','status','money','locationId','passedDoors','missingParts','depth','creatorId','doors','price','rank','ownerId','roomId','amount','bodyNotes','routeNotes','notes'];detail=keys.filter(k=>JSON.stringify(old[k]??'')!==JSON.stringify(x[k]??'')).map(k=>labels[k]||k).join('・')||'記録内容を更新';}log(action,KIND_NAME[kind],titleFor(x,kind),detail);}
-function archive(kind,key){let map={explorer:'explorers',room:'rooms',item:'items',saving:'savings',keeper:'keepers'},list=data[map[kind]],x=list?.find(x=>x.id===key);if(!x)return;let label=titleFor(x,kind);x.archived=true;x.archivedAt=time();log('記録を無効化',KIND_NAME[kind],label,'一覧から非表示にしました。データは保持されています。');$('#editor').close();persist().then(render)}
+function archive(kind,key){const before=structuredClone(data);let map={explorer:'explorers',room:'rooms',item:'items',saving:'savings',keeper:'keepers'},list=data[map[kind]],x=list?.find(x=>x.id===key);if(!x)return;let label=titleFor(x,kind);x.archived=true;x.archivedAt=time();log('記録を無効化',KIND_NAME[kind],label,'一覧から非表示にしました。データは保持されています。');$('#editor').close();persist(before).then(render).catch(err=>alert(err.message))}
 function doVoid(){
 let x=data.explorers.find(e=>e.id===$('#voidTarget').value);if(!x||!$('#voidAck')?.checked)return;
-let z=voidImpact(x),roomIds=new Set(z.rooms.map(r=>r.id)),removedItems=z.directItems,removedSavings=z.directSavings,removedKeepers=z.keepers;
+const before=structuredClone(data);let z=voidImpact(x),roomIds=new Set(z.rooms.map(r=>r.id)),removedItems=z.directItems,removedSavings=z.directSavings,removedKeepers=z.keepers;
 data.hardDelete=[];
 const removeRows=(collection,rows)=>{for(const row of rows)data.hardDelete.push({collection,id:row.id,_version:row._version||0});data[collection]=data[collection].filter(row=>!rows.some(target=>target.id===row.id))};
 const survivors=data.rooms.filter(r=>!r.voided&&!r.archived&&!roomIds.has(r.id));
@@ -2048,16 +2147,17 @@ const removedEvents=data.events.filter(e=>roomIds.has(e.roomId));removeRows('eve
 for(const r of data.rooms){if((r.doors||[]).some(d=>roomIds.has(d.destinationId)))r.doors=r.doors.map(d=>roomIds.has(d.destinationId)?{...d,destinationId:'',status:'未開封'}:d)}
 x.status='void';x.locationId='';x.voidedAt=time();x.routeNotes='';x.bodyNotes=x.bodyNotes||'';
 log('void処理','void',x.name,'消滅部屋 '+roomIds.size+' / アイテム '+removedItems.length+' / 貯蓄・残留物 '+removedSavings.length+' / 店員 '+removedKeepers.length+' / 巻き込まれ '+displaced.length+'。部屋記録は削除。');
-persist().then(render).catch(err=>alert('void処理を保存できませんでした。状態を再読み込みして運営者に確認してください: '+err.message))}
+persist(before).then(render).catch(err=>alert('void処理を保存できませんでした。'+err.message))}
 document.addEventListener('click',async e=>{let p=e.target.closest('[data-page]');if(p){page=p.dataset.page;query='';itemRank='';itemPlace='';render();return}let c=e.target.closest('[data-close]');if(c){c.closest('dialog')?.close();return}let a=e.target.closest('[data-action]');if(a){let op=a.dataset.action;if(op==='add-explorer')openEditor('explorer');else if(op==='add-room')openEditor('room');else if(op==='add-item')openEditor('item');else if(op==='add-saving')openEditor('saving');else if(op==='add-keeper')openEditor('keeper');else if(op==='add-template'){openEditor('event');$('#editForm [name=isEventTemplate]').checked=true;$('#editForm [name=kind]').value='イベント';syncRules()}else if(op==='add-event')openEditor('event');else if(op==='export-data'){let blob=new Blob([JSON.stringify(data,null,2)],{type:'application/json'}),link=document.createElement('a');link.href=URL.createObjectURL(blob);link.download='egrui-backup-'+new Date().toISOString().slice(0,10)+'.json';link.click();URL.revokeObjectURL(link.href)}else if(op==='import-data')$('#backupFile').click();else if(op.startsWith('edit-room:'))openEditor('room',data.rooms.find(x=>x.id===op.split(':')[1]));else if(op.startsWith('void-run')){if(!$('#voidAck')?.checked){alert('対象一覧を確認するチェックを入れてください。');return}$('#confirmBody').innerHTML='<p>探索者「'+esc(data.explorers.find(x=>x.id===$('#voidTarget').value)?.name)+'」に対するvoid処理を記録します。対象一覧を確認済みです。</p>';$('#confirmDo').onclick=()=>{$('#confirm').close();doVoid()};$('#confirm').showModal()}return}let ed=e.target.closest('[data-edit]');if(ed){let map={explorer:'explorers',room:'rooms',item:'items',saving:'savings',keeper:'keepers',event:'events'};openEditor(ed.dataset.edit,data[map[ed.dataset.edit]].find(x=>x.id===ed.dataset.id));return}});
-$('#backupFile').addEventListener('change',async e=>{let file=e.target.files[0];if(!file)return;try{let incoming=JSON.parse(await file.text()),keys=['explorers','rooms','items','savings','keepers','events','audit'];if(!keys.every(k=>Array.isArray(incoming[k])))throw Error('バックアップ形式が異なります');if(!confirm('現在の共有記録をバックアップ内容で置き換えます。事前に現データを書き出しましたか？'))return;for(const k of ['botReceipts','botHandoffs','operatorSettings','aiRulings','itemProposals'])incoming[k]=Array.isArray(incoming[k])?incoming[k]:(data[k]||[]);incoming.operatorSettings=incoming.operatorSettings.filter(x=>!usageRow(x)).concat((data.operatorSettings||[]).filter(usageRow));incoming.hardDelete=[];for(const k of [...keys,'botReceipts','botHandoffs','operatorSettings','aiRulings','itemProposals']){const current=data[k]||[],nextRows=incoming[k]||[],nextIds=new Set(nextRows.map(x=>x.id));for(const old of current){if(!nextIds.has(old.id))incoming.hardDelete.push({collection:k,id:old.id,_version:old._version||0})}for(const row of nextRows){const old=current.find(x=>x.id===row.id);row._version=old?old._version||0:0}}data=incoming;await persist();render()}catch(err){alert('読み込みに失敗しました: '+err.message)}finally{e.target.value=''}});
+$('#backupFile').addEventListener('change',async e=>{let file=e.target.files[0];if(!file)return;try{let incoming=JSON.parse(await file.text()),keys=['explorers','rooms','items','savings','keepers','events','audit'];if(!keys.every(k=>Array.isArray(incoming[k])))throw Error('バックアップ形式が異なります');if(!confirm('現在の共有記録をバックアップ内容で置き換えます。事前に現データを書き出しましたか？'))return;for(const k of ['botReceipts','botHandoffs','operatorSettings','aiRulings','itemProposals'])incoming[k]=Array.isArray(incoming[k])?incoming[k]:(data[k]||[]);incoming.operatorSettings=incoming.operatorSettings.filter(x=>!usageRow(x)).concat((data.operatorSettings||[]).filter(usageRow));incoming.hardDelete=[];for(const k of [...keys,'botReceipts','botHandoffs','operatorSettings','aiRulings','itemProposals']){const current=data[k]||[],nextRows=incoming[k]||[],nextIds=new Set(nextRows.map(x=>x.id));for(const old of current){if(!nextIds.has(old.id))incoming.hardDelete.push({collection:k,id:old.id,_version:old._version||0})}for(const row of nextRows){const old=current.find(x=>x.id===row.id);row._version=old?old._version||0:0}}const before=data;data=incoming;await persist(before);render()}catch(err){alert('読み込みに失敗しました: '+err.message)}finally{e.target.value=''}});
 document.addEventListener('submit',async e=>{
   if(e.target.id!=='editForm')return;
   e.preventDefault();
   const f=e.target,editor=$('#editor'),kind=editor.dataset.kind,key=editor.dataset.id,x=readForm(f),button=f.querySelector('[type="submit"]');
   if(button.disabled)return;
   button.disabled=true;
-  const before=structuredClone(data);
+  const before=structuredClone(data),label=button.textContent;
+  button.textContent='保存中…';
   try{
     if(key)x.id=key;
     checkLinkedEdit(kind,key,x);
@@ -2091,9 +2191,26 @@ document.addEventListener('submit',async e=>{
       }
     }
     saveRecord(kind,x);
-    await persist();editor.close();render();
-  }catch(err){data=before;alert(err.message)}
-  finally{button.disabled=false}
+    await persist(before);editor.close();render();
+   }catch(err){
+    data=err.latestState||before;
+    if(err.latestState&&key){
+      const values=editorInputs(f),latest=recordById(kind,key);
+      if(latest){
+        const original=openedInputs;
+        openEditor(kind,latest);
+        for(const el of f.elements){
+          const key=inputKey(el);
+          if(!values.has(key)||values.get(key)===original.get(key))continue;
+          if(el.type==='checkbox')el.checked=values.get(key);else el.value=values.get(key);
+        }
+        const actions=f.querySelector('#adminExplorerActions');
+        if(actions)actions.hidden=actions.disabled=!f.elements.adminExplorer.checked;
+        syncRules();
+      }
+    }
+    alert(err.message);
+  }finally{button.textContent=label;button.disabled=false}
 });
 document.addEventListener('click',e=>{let el=e.target.closest('[data-record]');if(!el)return;let [action,kind,key]=el.dataset.record.split(':');if(action==='reload'){load().then(render).catch(err=>alert(err.message));return}manageRecord(action,kind,key)});
 document.addEventListener('click',e=>{let inspect=e.target.closest('[data-refs]');if(inspect){openReferences(inspect.dataset.refs,inspect.dataset.id);return}let edit=e.target.closest('[data-reference-edit]');if(edit){let map={explorer:'explorers',room:'rooms',item:'items',saving:'savings',keeper:'keepers',event:'events'};$('#references').close();openEditor(edit.dataset.referenceEdit,data[map[edit.dataset.referenceEdit]]?.find(x=>x.id===edit.dataset.id))}});

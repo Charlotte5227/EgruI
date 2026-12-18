@@ -1103,14 +1103,37 @@ test("a safe bought second hand is tied to this shop, not the old pickup room",a
   f.respond=()=>({action:"buy",allowed:true,carry:"ok",target:"金庫"});
   await f.act("21","entry","金庫を購入する");
   assert.match(f.rooms.at(-1),/移動前/);
+  const transact=f.db.transact;
+  f.db.transact=(id,change)=>{
+    const live=f.state.explorers[0];
+    live.money=4900;live._version=7;
+    f.db.transact=transact;
+    return transact(id,change);
+  };
   await f.act("21","entry","購入を確定");
   assert.match(f.rooms.at(-1),/一時所持/);
+  assert.equal(f.state.explorers[0].money,4300);
   const held=f.state.items.find(x=>x.id==="second");
   assert.equal(held.roomId,"start");
   assert.equal(held.ownerId,actor.id);
   assert.equal(held.location,"explorer");
   const {containers}=await import("../src/savings.js");
   assert.ok(containers(f.state,actor,f.state.rooms[0]).some(c=>c.item.id===held.id));
+});
+
+test("a mention waits for an earlier reply in the same thread even during reference lookup",async t=>{
+  const f=fixture(t);
+  await f.register("21");
+  const channel=f.channels.get("entry");
+  let release;
+  const reference=new Promise(resolve=>{release=resolve});
+  const first=processRoomMessage({id:"first-reply",client:channel.client,guild:f.guild,channel,
+    author:{id:"21"},content:"外見：白い帽子",reference:{messageId:"bot-message"},
+    fetchReference:()=>reference,reply:async p=>f.rooms.push(p.content)},f.db,f.config);
+  const second=f.act("21","entry","外見：青い帽子");
+  release({author:channel.client.user});
+  await Promise.all([first,second]);
+  assert.equal(f.state.explorers[0].appearance,"青い帽子");
 });
 
 test("floor pickup is temporary and a helper carrying furniture cannot follow",async t=>{

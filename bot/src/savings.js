@@ -70,10 +70,16 @@ export function containers(state, actor, room) {
 }
 
 // The same object must still be in the same place after the modal, AI call and any 409 retry.
-export const stamp = target => digest("storage", JSON.stringify([target.item, target.saving]));
+export function stamp(target, mode) {
+  const {item, saving} = target;
+  if (mode !== "deposit" || !saving) return digest("storage", JSON.stringify([item, saving]));
+  // A deposit adds the agreed amount to the live balance. Moving or reconfiguring the container still invalidates it.
+  const {amount, updatedAt, _version, recoveredBy, ...terms} = saving;
+  return digest("deposit", JSON.stringify([item && {...item, _version:undefined, updatedAt:undefined}, terms, recoveredBy || ""]));
+}
 export function fingerprint(actor, room, body) {
-  return digest("actor", JSON.stringify([actor.id, actor.arrivalId, actor._version, actor.money, room.id,
-    room.discordThreadId, room._version, room.description, room.objects, body]));
+  return digest("actor", JSON.stringify([actor.id, actor.arrivalId, room.id,
+    room.discordThreadId, room.description, room.objects, room.visibleObjects, body]));
 }
 
 function record(draft, actor, room, target, action, amount, at) {
@@ -88,7 +94,7 @@ function record(draft, actor, room, target, action, amount, at) {
 
 // Caller checks the actor, room and disclosure/physical ruling before entering the transaction.
 export function settle(draft, actor, room, key, op) {
-  const target = containers(draft, actor, room).find(x => stamp(x) === key);
+  const target = containers(draft, actor, room).find(x => stamp(x,op.mode) === key);
   if (!target) return fail(changedMessage);
   const { item, saving: s, kind, balance } = target;
   if (!valid(balance) || !valid(actor.money)) return fail("金額の記録を運営に確認してください。");

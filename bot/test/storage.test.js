@@ -178,6 +178,21 @@ test("invalid, cancelled and stale drafts never debit", async t => {
   assert.equal(state.explorers[0].money,100);
 });
 
+test("a confirmed DM deposit adds to a concurrent operator deposit using the current wallet",async t=>{
+  const {state,a,receive,button,click}=fixture(t,"貯金箱");
+  await receive(a,"貯金箱を設置する");
+  await receive(a,"金額：10\n扱い：設置\n置き方：なし\n隠し方：なし");
+  await click(a,button());
+  await receive(a,"貯金箱に預ける");
+  await receive(a,"金額：15");
+  const confirm=button();
+  Object.assign(state.savings[0],{amount:18,_version:2,updatedAt:"operator",recoveredBy:""});
+  Object.assign(state.explorers[0],{money:82,_version:3});
+  await click(a,confirm);
+  assert.equal(state.savings[0].amount,33);
+  assert.equal(state.explorers[0].money,67);
+});
+
 test("same kind selection isolates real items, simultaneous claims settle only once", async t => {
   const {state,a,b,receive,click,button}=fixture(t,"貯金箱");
   state.items.push({...state.items[0],id:"second",storedAmount:5});

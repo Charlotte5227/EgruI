@@ -38,7 +38,7 @@ function forget(s) {
 const validSession = (s, ctx) => s && s.until > Date.now() && s.actorId === ctx.explorer.id &&
   s.guildId === ctx.guild.id && s.roomId === ctx.room.id && s.snapshot === current(ctx.explorer, ctx.room, ctx.state);
 const choicesFor = ctx => containers(ctx.state, ctx.explorer, ctx.room);
-const lookup = (ctx, s) => choicesFor(ctx).find(t => stamp(t) === s.choice?.key);
+const lookup = (ctx, s) => choicesFor(ctx).find(t => stamp(t,s.mode) === s.choice?.key);
 
 async function log(ctx, speaker, text) {
   await logTurn({ ...ctx, scope: "storage-dm", memoryCommand: true }, speaker, text);
@@ -250,7 +250,7 @@ async function start(ctx, intent, text) {
       const id = (t.saving || t.item).id;
       const where = t.saving ? "部屋" + (!t.saving.hidden && t.saving.placement ? "・" + clean(t.saving.placement).slice(0, 35) : "") :
         "手持ち" + (t.balance ? "・" + t.balance + "万円入り" : "");
-      return { key: stamp(t), held: !t.saving, kind: t.kind, label: t.kind + "（" + where + "） " + String(id).slice(-6) };
+      return { key: stamp(t,intent.mode), held: !t.saving, kind: t.kind, label: t.kind + "（" + where + "） " + String(id).slice(-6) };
     }) };
   remember(s);
   if (s.choices.length > 1) {

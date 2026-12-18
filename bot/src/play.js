@@ -260,14 +260,18 @@ function makeContext(message, guild, channel, state, room, explorer, text, scope
   const ctx = { id, user, guild, room, explorer, text, channel, scope, state, stateClient, config, client: message.client };
   ctx.referenceId = message.reference?.messageId;
   ctx.directDM = message.channel.type===ChannelType.DM;
-  ctx.commit = (change) => stateClient.transact(id, (draft) => {
+  ctx.commit = (change, { confirmedTrade = false } = {}) => stateClient.transact(id, (draft) => {
     const actor = draft.explorers?.find((x) => x.id === explorer.id && living(x, user.id));
     const current = findRoomForThread(draft, channel.id);
-    if (settings(draft).gameMode === "paused" || !actor || !current || current.id !== room.id || actor.locationId !== room.id ||
-        actor._version !== explorer._version || JSON.stringify(body(draft, actor)) !== JSON.stringify(body(state, explorer)) ||
-        JSON.stringify(scene(draft,current,actor))!==JSON.stringify(scene(state,room,explorer)) ||
-        JSON.stringify(roomView(draft, current)) !== JSON.stringify(roomView(state, room))) {
-      return { changed: false, value: { error: "処理中に状況が変わったか、ゲームが一時停止しました。/status で確認してください。" } };
+    if (settings(draft).gameMode === "paused") return { changed:false, value:{error:"運営がゲーム進行を一時停止しています。"} };
+    if (!actor || !current || current.id !== room.id || actor.locationId !== room.id || actor.arrivalId !== explorer.arrivalId)
+      return {changed:false,value:{error:"待機中に探索者の現在地または状態が変わりました。/status で現在地を確認できます。"}};
+    // A quote rechecks its own price, inventory, permissions and available funds inside change().
+    const actorKey = ({ _version, updatedAt, money, ...rest }) => JSON.stringify(confirmedTrade ? rest : {...rest,money});
+    if (actorKey(actor)!==actorKey(explorer) || JSON.stringify(body(draft,actor))!==JSON.stringify(body(state,explorer)) ||
+        (!confirmedTrade && (JSON.stringify(scene(draft,current,actor))!==JSON.stringify(scene(state,room,explorer)) ||
+          JSON.stringify(roomView(draft,current))!==JSON.stringify(roomView(state,room))))) {
+      return {changed:false,value:{error:"待機中に行動の前提となる状況が変わりました。今の状況で行動を指定してください。"}};
     }
     return change(draft, actor, current);
   });
@@ -510,8 +514,20 @@ export async function processRoomMessage(message, stateClient, config) {
   if (!dm) {
     if (!message.guild || message.channel.type !== ChannelType.PrivateThread || (config.guildId && message.guild.id !== config.guildId)) return;
     const direct = new RegExp("<@!?" + bot + ">").test(message.content);
-    if (!direct && (!message.reference?.messageId || (await message.fetchReference().catch(() => null))?.author?.id !== bot)) return;
+    if (!direct && !message.reference?.messageId) return;
+    // Reserve the thread's place before asynchronous reply lookup or a DB read can reorder messages.
+    return runRoomSerial("inbox:"+message.channel.id,async()=>{
+      if (!direct && (await message.fetchReference().catch(() => null))?.author?.id !== bot) return;
+      return processActionMessage(message,stateClient,config,dm,bot);
+    });
   }
+  // A DM has no room ID. Pin its intended visit on receipt, even if a prior action moves the player.
+  const initial=stateClient.read();
+  initial.catch(()=>{});
+  return runRoomSerial("dm-inbox:"+message.author.id,() => processActionMessage(message,stateClient,config,dm,bot,initial));
+}
+
+async function processActionMessage(message,stateClient,config,dm,bot,initialRead) {
   const original = (message.content.replace(new RegExp("<@!?" + bot + ">", "g"), "")).trim();
   const request = clean(original);
   const explicit = /^(?:DMで(?:返答|返信|回答)?|DM[:：]|非公開で)[、,。:\s]*/iu;
@@ -519,7 +535,7 @@ export async function processRoomMessage(message, stateClient, config) {
   const requestText = request.replace(explicit, "").trim();
   const resume = requestText.match(/^再開\s+([a-f0-9]{8})\s+([\s\S]+)$/iu);
   const text = resume ? resume[2].trim() : requestText;
-  const initial = await stateClient.read();
+  const initial = await (initialRead || stateClient.read());
   const explorers = (initial.explorers || []).filter((x) => living(x, message.author.id));
   const origin = dm ? initial.rooms?.find((x) => active(x) && x.id === explorers[0]?.locationId) : findRoomForThread(initial, message.channel.id);
   if (!dm && !origin) return;
@@ -541,7 +557,8 @@ export async function processRoomMessage(message, stateClient, config) {
     }
     const room = findRoomForThread(state, channel.id);
     const explorer = state.explorers?.find((x) => living(x, message.author.id) && x.id === explorers[0].id);
-    if (!room || room.id !== origin.id || !explorer || explorer.locationId !== room.id) return message.reply("現在地が変わりました。/status を確認してください。");
+    if (!room || room.id !== origin.id || !explorer || explorer.locationId !== room.id ||
+        (dm && explorer.arrivalId !== explorers[0].arrivalId)) return message.reply("現在地が変わりました。/status を確認してください。");
     if (state.botReceipts?.some((x) => x.actionId === message.id)) return;
     if (!resume && /^再開(?:\s|$)/u.test(requestText)) return message.reply("「再開 受付番号 元の行動文」の順で入力してください。");
     if (resume) {

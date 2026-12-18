@@ -1,9 +1,10 @@
 const RECEIPT_TTL_MS = 7 * 24 * 60 * 60 * 1000;
-const MAX_ATTEMPTS = 5;
+const MAX_ATTEMPTS = 7;
 
 export class StateClient {
   constructor(baseUrl) {
     this.baseUrl = baseUrl.replace(/\/+$/, "");
+    this.pendingWrite = Promise.resolve();
   }
 
   async read() {
@@ -12,8 +13,16 @@ export class StateClient {
     return response.json();
   }
 
-  async transact(actionId, mutate) {
+  transact(actionId, mutate) {
+    // Serialize DB transactions only. Narration and other rooms' AI can run concurrently.
+    const result = this.pendingWrite.then(() => this.save(actionId, mutate));
+    this.pendingWrite = result.catch(() => {});
+    return result;
+  }
+
+  async save(actionId, mutate) {
     for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
+      if (attempt) await new Promise(resolve => setTimeout(resolve, Math.min(1000, 60 * 2 ** (attempt - 1)) + Math.random() * 80));
       const state = await this.read();
       state.botReceipts = Array.isArray(state.botReceipts) ? state.botReceipts : [];
       const receipt = state.botReceipts.find((item) => item.actionId === actionId);
@@ -54,6 +63,6 @@ export class StateClient {
       }
     }
 
-    throw new Error("State changed too often; retry the action once the latest record is visible.");
+    throw new Error("ほかの更新が続き、今回の操作を確定できませんでした。");
   }
 }
