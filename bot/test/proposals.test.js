@@ -87,11 +87,13 @@ test("event reviews are bound to each post, rejection is final and approval carr
   f.answers.push({ title: "鐘の間", description: "鈴が落ちている", eventRules: {
     trigger: "fixed", fixedDepth: 5, reward: "items", rewardNames: ["鈴"], warp: "existing", distance: 3,
     clearCondition:"鐘を鳴らす",clearScene:"余韻の先に通路が現れる",
+    failureScene:"鐘が割れると10万円を失う",skipScene:"音が止む",
   } }, { title: "回廊", description: "音が反響する", eventRules:{clearCondition:"回廊を通る",clearScene:"残響が静まる"} });
   const first = await f.send(events, "<@!99> 鈴を拾える場所");
   const second = await f.send(events, "<@99> 音のイベント");
   assert.match(first.content, /固定深度 5.*鈴/);
   assert.match(first.content, /クリア条件 鐘を鳴らす/);
+  assert.match(first.content, /失敗時 鐘が割れると10万円を失う.*見送り時 音が止む/);
   await f.send(events, "他と似ている\n不採用", second);
   await f.send(events, "採用", second);
   assert.equal(f.state.events.length, 0);
@@ -103,6 +105,8 @@ test("event reviews are bound to each post, rejection is final and approval carr
   assert.equal(event.isEventTemplate, true);
   assert.equal(event.eventRules.fixedDepth, 5);
   assert.equal(event.eventRules.clearScene,"余韻の先に通路が現れる");
+  assert.equal(event.eventRules.failureScene,"鐘が割れると10万円を失う");
+  assert.equal(event.eventRules.skipScene,"音が止む");
   assert.deepEqual(event.eventRules.rewardIds, ["bell"]);
 });
 

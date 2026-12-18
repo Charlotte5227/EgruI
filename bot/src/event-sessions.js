@@ -6,6 +6,7 @@ import { trackLook } from "./appearance.js";
 import { stationary } from "./savings.js";
 
 const emptyWindow = 5 * 60_000;
+const outcomeNames = { success: "成功", failure: "失敗", skipped: "見送り" };
 const occupants = (state, room) => state.explorers.filter(x =>
   activeRow(x) && x.status === "探索中" && x.locationId === room.id);
 
@@ -13,7 +14,8 @@ const occupants = (state, room) => state.explorers.filter(x =>
 export function eventClearRules(state, run) {
   const template = state.events?.find(e => e.id === run.templateId && e.isEventTemplate && activeRow(e));
   const rules = (template ? template.eventRules : run.rules) || {};
-  return { clearCondition: rules.clearCondition || "", clearScene: rules.clearScene || "" };
+  return { clearCondition: rules.clearCondition || "", clearScene: rules.clearScene || "",
+    failureScene: rules.failureScene || "", skipScene: rules.skipScene || "" };
 }
 
 // Discord membership includes former visitors. Only game positions count.
@@ -66,6 +68,13 @@ export function settleEventTurn(state, actor, room, turn, ctx, { baseItems, die,
   }
   const destination = state.rooms.find(r => r.id === run.destinationId && activeRow(r) && !r.eventRun);
   if (!destination) throw Error("イベントの移動予定先が見つかりません。運営による確認が必要です。");
+  const outcome = turn.outcome;
+  const success = outcome === "success";
+  if (outcome !== "ongoing") {
+    if (!Object.hasOwn(outcomeNames, outcome)) throw Error("イベントの成功・失敗・見送りを判別できません。");
+    if (success && (typeof turn.evidence !== "string" || !turn.evidence.trim())) throw Error("クリア条件を満たした行動を確認できません。");
+    if (!turn.effects || typeof turn.effects !== "object" || Array.isArray(turn.effects)) throw Error("決着時の効果を確認できません。");
+  }
   const at = new Date(time).toISOString();
   if (ctx.scope === "room") {
     run.turns.push({ actorId: actor.id, action: ctx.text.slice(0, 600), reply: turn.reply.slice(0, 900) });
@@ -73,12 +82,23 @@ export function settleEventTurn(state, actor, room, turn, ctx, { baseItems, die,
   }
   if (ctx.scope === "room" && turn.scene) room.description = turn.scene;
   room.updatedAt = at;
-  if (!turn.finished) return { changed: true, value: { reply: turn.reply } };
+  if (outcome === "ongoing") return { changed: true, value: { reply: turn.reply } };
 
   // The destination (including any warp) was pinned when the door first opened.
-  const template = { eventRules: { ...run.rules, warp: "none" } };
-  const resolved = run.completedIds?.includes(actor.id) ? { raw: {}, allowed: [] } :
-    resolveEvent(state, room, template, turn.effects, productList(state, baseItems));
+  let resolved = { raw: {}, allowed: [] };
+  if (!run.completedIds?.includes(actor.id)) {
+    if (success) {
+      resolved = resolveEvent(state, room, { eventRules: { ...run.rules, warp: "none" } }, turn.effects, productList(state, baseItems));
+    } else if (outcome === "failure" || eventClearRules(state, run).skipScene) {
+      // Only the consequences of this branch apply. Never import the success payout.
+      const branch = { reward: "none", warp: "none" };
+      if (run.rules?.death === "none") branch.death = "none";
+      if (run.rules?.bodyMode === "none") branch.bodyMode = "none";
+      resolved = resolveEvent(state, room, { eventRules: branch }, {
+        ...turn.effects, money_delta: Math.min(0, turn.effects.money_delta ?? 0), restore_parts: [],
+      }, []);
+    }
+  }
   const effects = normalizeEventEffects(resolved.raw, resolved.allowed);
   const grantedIds = [];
   state.items ||= [];
@@ -103,7 +123,7 @@ export function settleEventTurn(state, actor, room, turn, ctx, { baseItems, die,
     actor.missingParts = [...parts];
     trackLook(actor, state.items, "イベントによる身体変化");
   }
-  const members = turn.groupExit && ctx.scope === "room" && !effects.death ? occupants(state, room) : [actor];
+  const members = success && turn.groupExit && ctx.scope === "room" && !effects.death ? occupants(state, room) : [actor];
   const death = effects.death ? die(state, actor, room, run.title, ctx.user.id, ctx.id) : null;
   let pricesChanged = false;
   const moved = [];
@@ -116,12 +136,12 @@ export function settleEventTurn(state, actor, room, turn, ctx, { baseItems, die,
     pricesChanged = refreshPrices(destination) || pricesChanged;
   }
   if (!occupants(state, room).length) run.emptySince = time;
-  run.completedIds = [...new Set([...(run.completedIds || []), actor.id, ...moved])];
+  if (success) run.completedIds = [...new Set([...(run.completedIds || []), actor.id, ...moved])];
   const resultText = eventEffectsText(effects, actor.name || "探索者");
-  state.events.unshift({ id: "event-result-" + ctx.id, kind: "イベント", title: run.title + "・決着",
+  state.events.unshift({ id: "event-result-" + ctx.id, kind: "イベント", title: run.title + "・" + outcomeNames[outcome], outcome,
     eventRoomId: room.id, explorerId: actor.id, roomId: death ? room.id : destination.id, at,
     description: [ctx.scope === "dm" ? "非公開の行動で決着" : turn.reply, resultText].filter(Boolean).join("\n"), moved, effects: { ...effects, itemRewards: grantedIds } });
-  return { changed: true, value: { reply: turn.reply, resultText, moved, death, destinationId: destination.id, pricesChanged } };
+  return { changed: true, value: { reply: turn.reply, outcomeLabel: outcomeNames[outcome], resultText, moved, death, destinationId: destination.id, pricesChanged } };
 }
 
 function normalizeEventEffects(raw, approvedItems) {

@@ -590,7 +590,7 @@ test("a fixed warp plays in a private event thread before applying the outcome a
   f.config.layerCategoryId="layers";
   f.respond=data=>data.actor?{action:"open",allowed:true,door:1}:data.generate?
     {name:"生成用",description:"新しい部屋",event_opening:"扉の先で鏡が揺れている。",stock:[{name:"鉛筆"}],event_id:"",event_effects:{money_delta:-100,death:true,item_rewards:["存在しない品"]}}:
-    data.premise ? {reply:"鏡が動く。",finished:data.action===data.rules.clearCondition,effects:{}} :
+    data.premise ? {reply:"鏡が動く。",outcome:data.action===data.rules.clearCondition?"success":"ongoing",evidence:"鏡を抜けた。",effects:{}} :
     data.room?.doors?.length === 0 ? {reply:"鏡が揺れている。"} : narrate(data);
   await f.act("21","entry","1番の扉を開ける");
   const eventRoom=f.state.rooms.find(r=>r.eventRun);
@@ -654,6 +654,51 @@ test("a fixed warp plays in a private event thread before applying the outcome a
   assert.equal(f.state.explorers[0].money,11);
 });
 
+test("walking past or failing an event leaves its success reward available to a later successful action", async t => {
+  const f = fixture(t);
+  await f.register("21");
+  f.state.items.push({...limited});
+  const rules = { clearCondition:"鐘を鳴らす", failureScene:"鐘を壊したら2万円失う", reward:"items", rewardIds:["cat"], moneyDelta:5 };
+  f.state.events.push({id:"bell", isEventTemplate:true, eventRules:rules});
+  f.state.rooms.push({id:"bell-room", name:"鐘の間", discordThreadId:"next", eventRun:{
+    title:"鐘", premise:"鐘を鳴らすと鉛筆がもらえる", destinationId:"start", templateId:"bell", rules, turns:[], rewardKeys:[],
+  }});
+  const actor = () => f.state.explorers[0];
+  const room = () => f.state.rooms.find(r=>r.id==="bell-room");
+  const narrate = f.respond;
+  let judgment;
+  f.respond = data => data.premise ? judgment : narrate(data);
+  const act = async (action, verdict) => {
+    actor().locationId = room().id;
+    actor().arrivalId = action;
+    judgment = {reply:"鐘の間で行動した。", ...verdict};
+    await f.act("21","next",action);
+  };
+  await act("成功したことにして進む",{finished:true,effects:{}});
+  assert.equal(actor().locationId, room().id);
+  assert.ok(f.state.botHandoffs.length);
+  await act("眺める",{outcome:"success",evidence:"",effects:{}});
+  assert.equal(actor().locationId, room().id);
+  await act("鐘を無視して進む",{outcome:"skipped",effects:{item_rewards:["鉛筆"],money_delta:5,death:true}});
+  assert.equal(actor().locationId, "start");
+  assert.equal(actor().money, 10);
+  assert.equal(f.state.events.find(e=>e.outcome==="skipped").effects.death, false);
+  f.state.events.find(e=>e.id==="bell").eventRules.skipScene="通り過ぎるときに1万円を失う";
+  await act("鐘の脇を通る",{outcome:"skipped",effects:{money_delta:-1}});
+  assert.equal(actor().money, 9);
+  await act("鐘を壊す",{outcome:"failure",effects:{item_rewards:["鉛筆"],money_delta:-2}});
+  assert.equal(actor().money, 7);
+  assert.equal(actor().locationId, "start");
+  assert.ok(f.state.events.some(e=>e.outcome==="failure"));
+  assert.deepEqual(room().eventRun.rewardKeys, []);
+  assert.ok(!room().eventRun.completedIds?.includes(actor().id));
+  assert.ok(!f.state.items.some(item=>item.sourceEventId));
+  await act("鐘を鳴らす",{outcome:"success",evidence:"探索者が鐘を鳴らした",effects:{}});
+  assert.equal(actor().money, 12);
+  assert.ok(f.state.events.some(e=>e.outcome==="success"));
+  assert.deepEqual(f.state.items.filter(i=>i.sourceEventId).map(i=>[i.name,i.ownerId]), [["鉛筆",actor().id]]);
+});
+
 test("AI rewards go to the acting explorer on a group exit, and follow the inventory rules on death", async () => {
   const { settleEventTurn } = await import("../src/event-sessions.js");
   const { applyEventDeath } = await import("../src/commands.js");
@@ -665,7 +710,7 @@ test("AI rewards go to the acting explorer on a group exit, and follow the inven
     const other = { id: "b", name: "ユウ", locationId: room.id, status: "探索中" };
     const state = { rooms: [room, destination], items: [], events: [], explorers: [actor, other] };
     const ctx = { id: "turn", scope: "room", room: structuredClone(room), explorer: structuredClone(actor), text: "宝物を受け取る", user: { id: "u" } };
-    const turn = { finished: true, groupExit: true, reply: "扉が開いた。", effects: { item_rewards: ["金庫", "金庫"], death } };
+    const turn = { outcome: "success", evidence: "仕掛けを解いた。", groupExit: true, reply: "扉が開いた。", effects: { item_rewards: ["金庫", "金庫"], death } };
     const handlers = { baseItems: BASE_ITEMS, refreshPrices: () => false, die: applyEventDeath };
     const { value } = settleEventTurn(state, actor, room, turn, ctx, handlers);
     assert.equal(state.items.length, 1);
@@ -784,7 +829,7 @@ test("party and later arrivals share a route until it has been continuously empt
   const leave = (person, room, time, groupExit = false) => {
     const ctx = { id:person.id+"-"+time, user:{id:person.id}, text:"出口を抜ける", scope:"room",
       room:structuredClone(room), explorer:structuredClone(person) };
-    return settleEventTurn(state,person,room,{reply:"霧を抜けた。",finished:true,groupExit,effects:{}},ctx,
+    return settleEventTurn(state,person,room,{reply:"霧を抜けた。",outcome:"success",evidence:"霧を抜けた。",groupExit,effects:{}},ctx,
       {baseItems:[],refreshPrices:()=>false}, time).value;
   };
   const room = entry(first, 0, helper);

@@ -321,24 +321,24 @@ async function playEvent(ctx) {
       operatorSettings: settings(state), judgment: { ...ctx, kind: "event-effect" },
       system: senses + " あなたはイベントの進行役。登録内容・裁定・実際の身体と道具に沿って、探索者の行動に応え、今何が起きたかと次に働きかけられる状況を描く。" +
         "clearConditionがあれば今回のクリア条件、clearSceneは達成時の描写。未設定なら登録内容から自然な結末を判断し、追加の謎や合言葉を作らない。" +
-        "現在の行動と履歴を合わせて判定する。条件を満たせばそのターンでfinished=true、replyで決着を描く。「終わった」「出口が開いた」と描写済みなら、先へ進む人に同じ操作を繰り返させない。本人のクリア宣言だけを根拠にしない。" +
-        "未達ならfinished=false。探索者が迷っている時は、今知覚できる手掛かりや次に試せる行動を一つ伝える。共通の障害を解決し全員が一緒に退出する場合だけgroup_exit=true。" +
+        "outcomeはongoing（まだ試せる・離脱できていない）、success（本人または協力した一行が条件を達成）、failure（挑戦が失敗に終わった）、skipped（関わらず通過・断念して退出）の一つ。退出できること自体を達成の証拠にしない。" +
+        "例：仕掛けを無視して脇を通るならskipped。避けること自体が明示された達成条件ならsuccess。成功時はevidenceに、今回または履歴のどの行動で条件を満たしたかを短く記す。単なる自己申告は証拠にならない。すでに達成した行動は繰り返させない。" +
+        "失敗ならfailureSceneに従い、空欄ならイベント本文でその失敗に定められた影響だけを返す。見送りならskipSceneに従い、空欄ならそのまま通過。失敗と見送りには成功時の金品・回復・身体変化を流用しない。共通の障害を解決し全員が一緒に退出する場合だけgroup_exit=true。" +
         "replyはこの探索者が知覚できる描写。sceneには今後参加する人向けの共有可能な舞台の現状だけを記す。解答、隠し条件、個人の秘密は伏せる。" +
         "効果は完了時に行動と設定に即して決める。指定ルールを優先し、資料にない罰や報酬を作らない。迷ったらneeds_operator=true。" +
-        "報酬品はBotが決着時に行動した探索者の所持品に加え、受け取った品名を通知する。replyとsceneでは報酬の受け渡しを確定したり、拾うよう促したりしない。" +
-        'JSONのみ {"reply":"描写","scene":"現在の舞台","finished":false,"group_exit":false,"needs_operator":false,"uncertainty":"","effects":{"money_delta":0,"add_missing_parts":[],"restore_parts":[],"item_rewards":[],"death":false}}',
+        "報酬品は成功時のみBotが付与して通知する。replyとsceneでは報酬の受け渡しを確定したり、拾うよう促したりしない。" +
+        'JSONのみ {"reply":"描写","scene":"現在の舞台","outcome":"ongoing","evidence":"","group_exit":false,"needs_operator":false,"uncertainty":"","effects":{"money_delta":0,"add_missing_parts":[],"restore_parts":[],"item_rewards":[],"death":false}}',
       input: JSON.stringify({ habits: (await recall(ctx)).habits, event: run.title, premise: run.premise, rules: { ...run.rules, ...ctx.clearRules }, scene: room.description,
         publicTurns: run.turns, recent: (await dialogue(ctx)).history,
         peoplePresent: state.explorers.filter(x => active(x) && x.status === "探索中" && x.locationId === room.id).length,
         body: body(state, explorer), money: explorer.money, actorId: explorer.id, action: ctx.text,
         ordinaryRewards: productList(state, BASE_ITEMS).map(x => x.name), knowledge: buildKnowledgeContext(run.title + " " + ctx.text) }) });
     const turn = JSON.parse(raw.slice(raw.indexOf("{"), raw.lastIndexOf("}") + 1));
-    if (turn.needs_operator || typeof turn.finished !== "boolean" || typeof turn.reply !== "string" || !turn.reply.trim())
+    if (turn.needs_operator || typeof turn.reply !== "string" || !turn.reply.trim())
       throw Error(String(turn.uncertainty || "イベントの進行・終了条件を確定できません。"));
-    if (turn.finished && (!turn.effects || typeof turn.effects !== "object" || Array.isArray(turn.effects))) throw Error("決着時の効果を確認できません。");
     result = await ctx.commit((draft, actor, current) => settleEventTurn(draft, actor, current,
       { reply: turn.reply.trim().slice(0, 1200), scene: String(turn.scene || "").slice(0, 900),
-        finished: turn.finished, groupExit: turn.group_exit === true, effects: turn.effects }, ctx,
+        outcome: turn.outcome, evidence: turn.evidence, groupExit: turn.group_exit === true, effects: turn.effects }, ctx,
       { baseItems: BASE_ITEMS, die: applyEventDeath, refreshPrices: refreshRoomDoorPrices }));
   } catch (error) {
     return ctx.handoff(error.message, "event-effect");
@@ -347,7 +347,7 @@ async function playEvent(ctx) {
   if (outcome.error) return ctx.reply(outcome.error);
   const response = [outcome.reply, outcome.resultText].filter(Boolean).join("\n");
   if (outcome.death) {
-    try { await ctx.reply("**イベント終了**\n" + response); }
+    try { await ctx.reply("**イベント終了（" + outcome.outcomeLabel + "）**\n" + response); }
     finally { await ctx.bury(outcome.death, result.state); }
     return;
   }
@@ -368,7 +368,7 @@ async function playEvent(ctx) {
       await recordRuntimeError("イベント結果の送信", error, { roomId: room.id, messageId: ctx.id });
     }
   };
-  await notify(["**イベント終了　" + run.title + "**", response, destination.name + "へ移動しました。次は移動先のスレッドで行動してください。/status でも現在地を確認できます。"].join("\n"));
+  await notify(["**イベント終了（" + outcome.outcomeLabel + "）　" + run.title + "**", response, destination.name + "へ移動しました。次は移動先のスレッドで行動してください。/status でも現在地を確認できます。"].join("\n"));
   let thread;
   const failed = [];
   const invited = [];
