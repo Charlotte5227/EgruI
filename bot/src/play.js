@@ -486,8 +486,9 @@ async function answerInventory(ctx, kind) {
   const info = body(state, explorer);
   const carried = loadView(info, explorer).carried;
   const capacity = inventoryCapacity(info);
+  const addedSlots = capacity.sources.map(s=>s.name + (s.quantity>1 ? " ×"+s.quantity : "") + " ＋"+s.bonus);
   const lines = ["**" + explorer.name + "の持ち物**",
-    "小物 " + capacity.count + "／" + capacity.limit + "点（" + (capacity.sourceName ? capacity.sourceName + " ＋" + capacity.bonus : "通常枠") + "）"];
+    "小物 " + capacity.count + "／" + capacity.limit + "点（" + (addedSlots.length ? addedSlots.join("、") : "通常枠") + "）"];
   if (!carried.length) lines.push("現在携帯しているアイテムはありません。");
   else if (kind === "list") {
     for (const item of carried) {

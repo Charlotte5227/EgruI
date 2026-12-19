@@ -1964,15 +1964,37 @@ test("bag thresholds apply to actual small items, at purchase and after an opera
   assert.equal(standardLoad(info,item),false);
   info.carried.push(bag,...Array(5).fill(item));
   assert.equal(standardLoad(info),true);
-  assert.deepEqual(inventoryCapacity(info),{count:14,limit:14,allSmall:true,sourceName:"普通のカバン",bonus:5});
+  assert.deepEqual(inventoryCapacity(info),{count:14,limit:14,allSmall:true,sources:[{name:"普通のカバン",quantity:1,bonus:5}]});
   assert.equal(standardLoad(info,item),false);
   assert.equal(standardLoad(info,{name:"タンス"}),false);
   info.carryLimits=carryLimits({operatorSettings:[{id:"carry-limits",baseSlots:4,bagSlots:16}]});
   assert.equal(standardLoad(info,item),true);
   info.carried.push({...bag,worn:true});
-  assert.equal(inventoryCapacity(info).limit,16);
+  assert.equal(inventoryCapacity(info).limit,28);
   info.carried=info.carried.filter(x=>x.name==="鉛筆");
   assert.equal(inventoryCapacity(info).limit,4);
+});
+
+test("each usable bag adds its own slots, including repeat copies and a prospective purchase",async t=>{
+  const {standardLoad,inventoryCapacity}=await import("../src/carrying.js");
+  const bag={name:"潜り屋の防水鞄"}, regular={name:"普通のカバン"};
+  const info={carried:[bag,{...bag,worn:true}]};
+  assert.equal(inventoryCapacity(info).limit,15);
+  info.carried.push(...Array.from({length:20},()=>({name:"鉛筆"})));
+  assert.equal(standardLoad(info),false);
+  assert.equal(standardLoad(info,regular),true);
+  info.carried.push(regular);
+  assert.equal(standardLoad(info,{name:"鉛筆"}),false);
+  assert.equal(inventoryCapacity({carried:[bag,{...bag,packedIn:"outer"},{...regular,condition:"使用不能"}]}).limit,12);
+  const f=fixture(t);
+  await f.register("21");
+  const ownerId=f.state.explorers[0].id;
+  for(const [index,item] of [bag,bag,regular].entries()) f.state.items.push({...item,id:"bag"+index,ownerId,location:"explorer"});
+  await f.act("21","entry","一旦持ち物確認");
+  const answer=f.personal.at(-1).payload.content;
+  assert.match(answer,/0／20点/u);
+  assert.match(answer,/潜り屋の防水鞄 ×2 ＋6/u);
+  assert.match(answer,/普通のカバン ＋5/u);
 });
 
 test("catalog capacity settings reach existing possessions, prospective purchases and floor pickups", async () => {
@@ -1999,8 +2021,8 @@ test("catalog capacity settings reach existing possessions, prospective purchase
   }
   state.items.push({id:"ring",name:"旅人の指輪",location:"catalog",carryBonus:6},
     {id:"worn",ownerId:"a",name:"旅人の指輪",location:"explorer",wornBy:"a"});
-  assert.equal(inventoryCapacity(carried()).limit,15);
-  assert.equal(inventoryCapacity(carried()).sourceName,"旅人の指輪");
+  assert.equal(inventoryCapacity(carried()).limit,18);
+  assert.deepEqual(inventoryCapacity(carried()).sources.map(s=>s.name),["潜り屋の防水鞄","旅人の指輪"]);
   state.items.at(-1).conditionNote="使用不能";
   assert.equal(inventoryCapacity(carried()).limit,12);
   state.items[1].location="room";

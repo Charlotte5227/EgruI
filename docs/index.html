@@ -1745,7 +1745,7 @@ function carryBonusForm(base,bag){
   return '<form id="itemCarryBonus" style="padding:0 18px 16px;max-width:36rem"><div class="form-grid">'+
     '<label><span class="field-label">採用済みアイテム</span><select class="field" name="product" required><option value="">品を選択</option>'+options+'</select></label>'+
     '<label><span class="field-label">携帯枠の増加量（＋点）</span><input class="field" name="bonus" type="number" min="0" step="1" disabled></label></div>'+
-    '<p class="field-hint">基本枠に加算します。0で加算なし、空欄で標準値に戻ります。複数持っている場合は最大の加算を一つ使います。</p>'+
+    '<p class="field-hint">基本枠に加算します。0で加算なし、空欄で標準値に戻ります。使える品は1個ずつ加算します。例：基本9枠に＋3の鞄を2個、＋5の鞄を1個持つと20枠です。</p>'+
     '<button type="submit" class="btn" disabled>この品の加算を保存</button> <span role="status"></span></form>';
 }
 document.addEventListener('change',e=>{
