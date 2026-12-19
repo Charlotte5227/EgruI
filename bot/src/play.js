@@ -17,7 +17,7 @@ import { broadcast, localKeeper, givePocketMoney, passage, portrait, scene, stor
 import { social, support } from "./cooperation.js";
 import { currentLook, reviewOnce } from "./appearance.js";
 import { effectInstructions, prepareEffects, verified, noteIntent } from "./effects.js";
-import { acceptedMethod, carryDecision, carryFacts, carryRules, loadView, rememberCarry, standardLoad } from "./carrying.js";
+import { acceptedMethod, carryDecision, carryFacts, carryRules, inventoryCapacity, loadView, rememberCarry, standardLoad } from "./carrying.js";
 import { placementBlock, stationary } from "./savings.js";
 import { handleParcel, itemIntent, resolveCouponPlan, resolveTicketPlan } from "./item-use.js";
 import { travelRequest } from "./travel-items.js";
@@ -383,8 +383,8 @@ async function playEvent(ctx, ordinary) {
     const raw = await askAI({ config, role: "progress", task: "progress", category: "eventPlay",
       operatorSettings: settings(state), judgment: { ...ctx, kind: "event-effect" },
       system: senses + "\nあなたはイベントの進行役。登録内容・裁定・実際の身体と道具に沿って、探索者の行動に応え、今何が起きたかと次に働きかけられる状況を描く。" +
-        "目的や進め方の説明だけを求める発言はintent:guidanceとgoal・exampleActionを返す。今の目的を平易な一文で、身体と状況に合う具体的な一手を対象＋動作で例示。正解・報酬は伏せ、行動結果は付けない。実際の行動宣言にはintent:action。途中ならreplyに、変わった点とそこから試せる具体的な一手を自然に添える。" +
-        "body.carriedには本人が使える携帯品の名前・effect・現在の状態が入る。道具を使う提案はその説明と状況に照らし、成立する工夫は進行や達成の根拠にする。白紙の切符の免除対象は階層間の扉代だけ。" +
+        "所持品の一覧を求めるならintent:inventory、所持品から役立ちそうな道具を尋ねられたらintent:item_adviceを返す（どちらも実行しない）。目的や進め方の説明だけを求める発言はintent:guidanceとgoal・exampleActionを返す。今の目的を平易な一文で、身体と状況に合う具体的な一手を対象＋動作で例示。正解・報酬は伏せ、行動結果は付けない。実際の行動宣言にはintent:action。途中ならreplyに、変わった点とそこから試せる具体的な一手を自然に添える。" +
+        "ownedInventoryは実際の持ち物一覧。body.carriedは今回使用宣言した品と着用品に限る。この欄が空でも手ぶらと解釈しない。body.carriedには本人が使える携帯品の名前・effect・現在の状態が入る。道具を使う提案はその説明と状況に照らし、成立する工夫は進行や達成の根拠にする。白紙の切符の免除対象は階層間の扉代だけ。" +
         "今回の使用品はusedItemsに実名で列挙。本人が今回使うと宣言した道具だけが使用可能。所持・装着・効果の質問は新たな操作への同意にはならない。過去に実行済みの作業は舞台の状態として扱い、再使用・再消費しない。" +
         "clearConditionがあれば今回のクリア条件、clearSceneは達成時の描写。未設定なら登録内容から自然な結末を判断し、追加の謎や合言葉を作らない。" +
         "outcomeはongoing（まだ試せる・離脱できていない）、success（本人または協力した一行が条件を達成）、failure（挑戦が失敗に終わった）、skipped（関わらず通過・断念して退出）の一つ。退出できること自体を達成の証拠にしない。" +
@@ -397,9 +397,10 @@ async function playEvent(ctx, ordinary) {
       input: JSON.stringify({ habits: (await recall(ctx)).habits, event: run.title, premise: brief.premise, rules: { ...run.rules, ...ctx.clearRules }, scene: room.description,
         publicTurns: run.turns, recent: (await dialogue(ctx)).history,
         peoplePresent: state.explorers.filter(x => active(x) && x.status === "探索中" && x.locationId === room.id).length,
-        body: {...actorBody,carried:actorBody.carried.filter(i=>i.worn || declared.includes(i))}, money: explorer.money, actorId: explorer.id, action: ctx.text,
+        ownedInventory:loadView(actorBody,explorer).carried, body: {...actorBody,carried:actorBody.carried.filter(i=>i.worn || declared.includes(i))}, money: explorer.money, actorId: explorer.id, action: ctx.text,
         ordinaryRewards: productList(state, BASE_ITEMS).map(x => x.name), knowledge: buildKnowledgeContext(run.title + " " + ctx.text) }) });
     const turn = JSON.parse(raw.slice(raw.indexOf("{"), raw.lastIndexOf("}") + 1));
+    if (turn.intent==="inventory" || turn.intent==="item_advice") return await answerInventory(ctx,turn.intent==="inventory"?"list":"advice");
     if (turn.intent==="guidance") return await explainEvent(ctx,turn,brief);
     if (Array.isArray(turn.usedItems) && turn.usedItems.some(name=>!declared.some(i=>i.name===name)))
       return ctx.reply("道具を使う場合は、使う品とその使い方を教えてください。");
@@ -471,6 +472,68 @@ async function playEvent(ctx, ordinary) {
   await passage(ctx, result.state, destination, true, outcome.moved, outcome.pricesChanged);
 }
 
+// Answer inventory questions before event guidance or any action that can settle a turn.
+function inventoryQuestion(input) {
+  const text = input.normalize("NFKC").replace(/[\s、。!?「」()]/gu,"");
+  const possessions = /持ち物|所持品|手持ち|持って(?:い?る)|携帯品|所持して(?:い?る)/u;
+  if (possessions.test(text) && /(?:使えそう|使える|役立ちそう|役立つ|役に立(?:つ|ちそう)).*(?:ない|ある|あるかな|ありますか|ませんか|どれ|なに|何|教えて|もの|道具|アイテム|は)(?:の|ですか|かな|か|でしょうか|ください)?$/u.test(text)) return "advice";
+  if (/^(?:(?:いったん|一旦|まず|今|現在|自分)(?:の)?)*(?:手持ち(?:のアイテム)?|持ち物|所持品|携帯品|持って(?:い?る)(?:もの|物|アイテム))(?:の|を|は|って|が)?(?:一覧|確認|チェック|見せて|教えて|見る|調べる|何がある|何があった|何)(?:する|します|したい|ください|して|ですか|かな)?$/u.test(text)) return "list";
+  return null;
+}
+
+async function answerInventory(ctx, kind) {
+  const {state, explorer, room} = ctx;
+  const info = body(state, explorer);
+  const carried = loadView(info, explorer).carried;
+  const capacity = inventoryCapacity(info);
+  const lines = ["**" + explorer.name + "の持ち物**",
+    "小物 " + capacity.count + "／" + capacity.limit + "点（" + (capacity.hasBag ? "カバンあり" : "通常枠") + "）"];
+  if (!carried.length) lines.push("現在携帯しているアイテムはありません。");
+  else if (kind === "list") {
+    for (const item of carried) {
+      const detail = [item.worn && "着用中", item.packedIn && "防水鞄の中", item.awaitingPlacement && "設置待ち", item.condition].filter(Boolean);
+      lines.push("・" + item.name + (item.quantity > 1 ? " ×" + item.quantity : "") + (detail.length ? "（" + detail.join("、") + "）" : ""));
+    }
+  } else {
+    let suggestions;
+    try {
+      const raw = await askAI({config:ctx.config,role:"progress",task:"progress",category:room.eventRun?"eventPlay":"progress",
+        operatorSettings:settings(state), system:senses + "\n持ち物についての相談。今の場面で実際に試せそうな所持品を最大3つ選び、登録された効果・状態に基づいて、それぞれどう役立ち得るかを一文で伝える。袋の中なら先に取り出す必要がある。正解や結果は保証せず、行動を実行しない。無関係なら空配列。JSONのみ {\"suggestions\":[{\"name\":\"所持品の実名\",\"reason\":\"具体的な使い道\"}]}",
+        input:JSON.stringify({question:ctx.text, body:{...info,carried},room:perceivedView(roomView(state,room),info),
+          event:room.eventRun ? {title:room.eventRun.title,scene:room.description,recent:room.eventRun.turns?.slice(-4)} : undefined})});
+      const result = JSON.parse(raw.slice(raw.indexOf("{"),raw.lastIndexOf("}")+1)).suggestions;
+      if (Array.isArray(result)) suggestions = result.filter(s => carried.some(i=>i.name===s?.name) && typeof s.reason==="string" && s.reason.trim()).slice(0,3);
+      if (result?.length && !suggestions?.length) suggestions = undefined;
+    } catch (error) { await recordRuntimeError("持ち物の相談",error,{messageId:ctx.message?.id}); }
+    if (suggestions?.length) lines.push(...suggestions.map(s=>"・"+s.name+"　"+s.reason.slice(0,240)));
+    else {
+      lines.push(suggestions ? "今の場面で明らかに役立つ品は見つかりませんでした。" : "今の場面でどれが役立つか判断できませんでした。");
+      for (const item of carried) lines.push("・"+item.name+"　"+(item.effect || "効果は未登録です。"));
+    }
+  }
+  if (kind === "advice" && carried.length) {
+    const latest = await ctx.stateClient.read();
+    const actor = latest.explorers.find(x=>active(x) && x.id===explorer.id);
+    const here = latest.rooms.find(x=>active(x) && x.id===room.id);
+    if (!actor || !here || actor.locationId!==room.id || actor.arrivalId!==explorer.arrivalId ||
+        JSON.stringify(body(latest,actor))!==JSON.stringify(info) ||
+        JSON.stringify(eventBrief(latest,here))!==JSON.stringify(eventBrief(state,room)))
+      return ctx.reply("持ち物か現在地の状況が変わりました。もう一度、今の持ち物を確認してください。");
+  }
+  const pages = lines.join("\n").match(/[\s\S]{1,1880}(?:\n|$)|[\s\S]{1,1880}/gu);
+  if (ctx.scope === "dm") {
+    for (const page of pages) await ctx.reply(page.trimEnd());
+    return;
+  }
+  const channel = await characterChannel(ctx.guild,explorer,state,ctx.config);
+  if (!channel) return ctx.reply("探索者専用チャンネルを確認できません。BotとのDMでも持ち物を確認できます。");
+  for (const page of pages) {
+    await channel.send({content:page.trimEnd(),allowedMentions:mutedMentions});
+    await logTurn({...ctx,scope:"personal"},"Bot",page);
+  }
+  return ctx.reply("持ち物について、探索者専用チャンネルにお知らせしました。");
+}
+
 async function execute(ctx) {
   const request = rememberRequest(ctx.text);
   if (request) {
@@ -478,6 +541,8 @@ async function execute(ctx) {
     if (/^(?:一覧|停止|削除|編集|再開)/u.test(request)) return ctx.reply("記憶の確認・変更は /memo で行えます。");
     return ctx.reply(await manageMemo(ctx, request));
   }
+  const inventory = inventoryQuestion(ctx.text);
+  if (inventory) return answerInventory(ctx,inventory);
   const inspectItem = ctx.text.match(/^(?:手持ちの|所持している)?[「『]?(.+?)[」』]?(?:の(?:効果|使い方|説明)(?:は|って何|を(?:確認(?:する|します)?|読む|見る|教えて(?:ください)?))?|(?:って|は)(?:何に使う|どう使う|どんな効果)(?:の|のかな|んですか|ですか)?)[?？。！!]*$/u);
   if (inspectItem) {
     const carried = body(ctx.state,ctx.explorer).carried.filter(i=>clean(i.name)===clean(inspectItem[1]));

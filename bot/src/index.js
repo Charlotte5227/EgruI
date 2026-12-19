@@ -13,6 +13,8 @@ import { storageInteraction } from "./storage-dm.js";
 import { retireRoomButtons } from "./discord-world.js";
 import { recordRuntimeError } from "./runtime-log.js";
 
+import { seedDoorEvents } from "./door-events.js";
+
 const config = loadConfig();
 config.usageMeter = createMeter(config.apiBaseUrl);
 const stateClient = new StateClient(config.apiBaseUrl);
@@ -38,6 +40,12 @@ try {
   }).then((result) => console.info("Base item catalog", result.value));
 } catch (error) {
   console.error("Rulebook load failed; AI actions will be handed to operators", error.message);
+}
+
+try {
+  await stateClient.transact("seed-door-band-events-v1", seedDoorEvents);
+} catch (error) {
+  console.error("扉限定イベントの登録に失敗", error.message);
 }
 
 try {

@@ -1928,3 +1928,83 @@ test("archive and retain the twenty newest actual closed operator threads per gu
   assert.ok(f.state.botHandoffs.find(h=>h.id==="ticket-0").operatorThreadRemovedAt);
   assert.deepEqual(f.state.aiRulings,[{id:"keep-decision"}]);
 });
+
+test("event inventory questions read the owner's ledger without advancing or using an item", async t => {
+  const f=fixture(t);
+  await f.register("21");
+  const actor=f.state.explorers[0], room=f.state.rooms[0];
+  room.eventRun={title:"二つの杯",turns:[],rules:{},destinationId:"elsewhere"};
+  room.description="天秤に二つの杯が載っている。";
+  f.state.items.push({id:"catalog-scale",name:"秤",location:"catalog",effect:"二つの重さを比べられる"},
+    ...["first","second"].map(id=>({id,name:"秤",ownerId:actor.id,location:"explorer"})),
+    {id:"other",name:"他人の鍵",ownerId:"other",location:"explorer"});
+  const before=structuredClone([f.state.items,room.eventRun,actor.money]);
+  const prompts=f.prompts.length;
+  await f.act("21","entry","一旦持ち物確認");
+  assert.equal(f.prompts.length,prompts);
+  assert.match(f.personal.at(-1).payload.content,/秤 ×2/);
+  assert.doesNotMatch(f.personal.at(-1).payload.content,/他人の鍵/);
+  f.respond=data=>{
+    assert.deepEqual(data.body.carried.map(x=>[x.name,x.effect,x.quantity]),[["秤","二つの重さを比べられる",2]]);
+    assert.equal(data.event.title,"二つの杯");
+    return {suggestions:[{name:"他人の鍵",reason:"開ける"},{name:"秤",reason:"杯の重さを比べられそうです。"}],outcome:"success"};
+  };
+  await f.act("21","entry","自分の持っているアイテムのうち使えそうなものはない？");
+  assert.match(f.personal.at(-1).payload.content,/秤　杯の重さ/);
+  assert.doesNotMatch(f.personal.at(-1).payload.content,/他人の鍵|今の目的/);
+  assert.doesNotMatch(f.rooms.at(-1),/秤/);
+  assert.deepEqual([f.state.items,f.state.rooms[0].eventRun,f.state.explorers[0].money],before);
+});
+
+test("bag thresholds apply to actual small items, at purchase and after an operator edit",async()=>{
+  const {carryLimits,standardLoad,inventoryCapacity}=await import("../src/carrying.js");
+  const item={name:"鉛筆"}, bag={name:"潜り屋の防水鞄"};
+  const info={carried:Array(9).fill(item)};
+  assert.equal(standardLoad(info),true);
+  assert.equal(standardLoad(info,item),false);
+  info.carried.push(bag,...Array(5).fill(item));
+  assert.equal(standardLoad(info),true);
+  assert.deepEqual(inventoryCapacity(info),{count:14,limit:14,allSmall:true,hasBag:true});
+  assert.equal(standardLoad(info,item),false);
+  assert.equal(standardLoad(info,{name:"タンス"}),false);
+  info.carryLimits=carryLimits({operatorSettings:[{id:"carry-limits",baseSlots:4,bagSlots:16}]});
+  assert.equal(standardLoad(info,item),true);
+  info.carried.push({...bag,worn:true});
+  assert.equal(inventoryCapacity(info).limit,16);
+  info.carried=info.carried.filter(x=>x.name==="鉛筆");
+  assert.equal(inventoryCapacity(info).limit,4);
+});
+
+test("price-band encounters remain optional, editable, and settle only the actual outcome",async t=>{
+  const {seedDoorEvents}=await import("../src/door-events.js");
+  const {eventsForDoor}=await import("../src/event-rules.js");
+  const f=fixture(t);
+  await f.register("21");
+  const actor=()=>f.state.explorers[0];
+  seedDoorEvents(f.state);
+  f.state.operatorSettings.push({id:"event-frequency",percent:100});
+  const ids=price=>eventsForDoor(f.state,actor(),f.state.rooms[0],price).choices.map(e=>e.id);
+  assert.deepEqual(ids(100),["door-band-loose-change"]);
+  assert.deepEqual(ids(800),[]);
+  assert.deepEqual(ids(3000),["door-band-night-refund"]);
+  f.state.operatorSettings.find(x=>x.id==="event-frequency").percent=0;
+  assert.deepEqual(ids(3000),[]);
+  for(const [templateId,outcome,expected] of [
+    ["door-band-night-refund","skipped",100],["door-band-night-refund","success",3100],
+    ["door-band-loose-change","failure",50],["door-band-loose-change","success",100],
+  ]){
+    const template=f.state.events.find(e=>e.id===templateId);
+    const eid=templateId+outcome;
+    actor().locationId=eid; actor().arrivalId=eid;actor().money=100;
+    f.state.rooms=f.state.rooms.filter(r=>r.discordThreadId!=="next");
+    f.state.rooms.push({id:eid,discordThreadId:"next",eventRun:{title:template.title,premise:template.description,templateId,destinationId:"start",rules:template.eventRules,turns:[]}});
+    const orig=f.respond;
+    f.respond=data=>data.premise ? {reply:"出口に着く。",evidence:"行動した",outcome,effects:{money_delta:0}} : orig(data);
+    await f.act("21","next","渡ってみる");
+    assert.equal(actor().money,expected);
+    assert.equal(actor().locationId,"start");
+  }
+  f.state.events=f.state.events.filter(e=>!e.isEventTemplate);
+  assert.equal(seedDoorEvents(f.state).changed,false);
+  assert.deepEqual(ids(3000),[]);
+});

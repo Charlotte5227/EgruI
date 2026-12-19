@@ -1,6 +1,6 @@
 import { ChannelType, PermissionFlagsBits } from "discord.js";
 import { judgmentText, selectRulings, visitKey } from "./rulings.js";
-import { carryFacts, loadView, inSealedBag } from "./carrying.js";
+import { carryFacts, loadView, inSealedBag, carryLimits } from "./carrying.js";
 import { stationary } from "./savings.js";
 import { reviewOnce, hints, acceptGenerated } from "./appearance.js";
 import { catalogItems, itemKey, limitedKeys, forSale } from "./catalog.js";
@@ -14,15 +14,20 @@ import { eventBrief, formatEventGuidance, guidanceInstructions } from "./event-g
 export const active = (x) => x && !x.voided && !x.archived;
 export const settings = (state) => state.operatorSettings?.find((x) => x.id === "global") || {};
 const itemInfo = ({ name, effect, rank, wornBy, ownerId, conditionNote, carrySize }) => ({ name, effect, rank, ...(carrySize?{carrySize}:{}), ...(wornBy && wornBy===ownerId ? {worn:true}:{}), ...(conditionNote?{condition:conditionNote}:{}) });
+function describeItem(item, catalog) {
+  const template = catalog.get(itemKey(item.catalogKey || item.name));
+  return itemInfo({...item, effect:item.effect?.trim() || template?.effect || "", carrySize:item.carrySize || template?.carrySize});
+}
+const itemCatalog = state => new Map(catalogItems(state).map(item => [itemKey(item.catalogKey || item.name), item]));
 export function body(state, explorer) {
   const lost = new Set(explorer.missingParts || []);
   const sensesAvailable = sensesOf(state,explorer);
-  const catalog = new Map(catalogItems(state).map(item => [itemKey(item.catalogKey || item.name), item]));
+  const catalog = itemCatalog(state);
   return {
-    missingParts: [...lost], bodyNotes: explorer.bodyNotes || "",
+    carryLimits: carryLimits(state), missingParts: [...lost], bodyNotes: explorer.bodyNotes || "",
     blind: !sensesAvailable.sight, mute: lost.has("口"), deaf: !sensesAvailable.sound,
     carried: (state.items || []).filter((x) => active(x) && x.ownerId === explorer.id && (!x.location || x.location === "explorer")).map(x=>({
-      ...itemInfo(x), effect: x.effect?.trim() || catalog.get(itemKey(x.catalogKey || x.name))?.effect || "",
+      ...describeItem(x,catalog),
       ...(inSealedBag(state.items,x)?{packedIn:"密閉した防水鞄（水濡れから保護・使う前に取り出す）"}:{}),
       ...(x.remainingSticks!=null?{remainingSticks:x.remainingSticks}:{}),
       ...(stationary(x)?{awaitingPlacement:true}:{}), ...(x.storedAmount>0 ? { filled:true } : {})
@@ -35,6 +40,7 @@ export function roomView(state, room) {
   const keeper = (state.keepers || []).find((x) => here(x) && x.id === room.keeperId) || (state.keepers || []).find(here);
   const items = (state.items || []).filter(here);
   const limits=limitedKeys(state);
+  const catalog=itemCatalog(state);
   const objects = [room.objects, room.visibleObjects].flatMap((v) => Array.isArray(v) ? v : v ? [v] : [])
     .filter((x) => x && !x.hidden && !x.voided && !x.archived)
     .map((x) => typeof x === "string" ? x : x.name || x.label || x.kind).filter(Boolean);
@@ -48,8 +54,8 @@ export function roomView(state, room) {
     depth: room.isInitial ? 0 : room.depth, objects, savings,
     doors: (room.doors || []).map((d, index) => ({ number: index + 1, price: d.price, status: d.status, appearance: d.appearance })),
     keeper: keeper ? { name: keeper.name, role: short(keeper.role,80) || undefined, goods: items.filter((x) => forSale(limits,x) && x.location === "shop" && x.shopKeeperId === keeper.id)
-      .map((x) => ({ ...itemInfo(x), price: x.price })) } : null,
-    floor: items.filter((x) => x.location === "room").map(itemInfo),
+      .map((x) => ({ ...describeItem(x,catalog), price: x.price })) } : null,
+    floor: items.filter((x) => x.location === "room").map(x=>describeItem(x,catalog)),
   };
 }
 

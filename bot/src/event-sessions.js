@@ -92,6 +92,8 @@ export function settleEventTurn(state, actor, room, turn, ctx, { baseItems, die,
     } else if (outcome === "failure" || eventClearRules(state, run).skipScene) {
       // Only the consequences of this branch apply. Never import the success payout.
       const branch = { reward: "none", warp: "none" };
+      if (outcome === "failure" && Number.isSafeInteger(run.rules?.failureLoss) && run.rules.failureLoss >= 0)
+        branch.moneyDelta = -Math.min(run.rules.failureLoss, Math.max(0, Number(actor.money || 0)));
       if (run.rules?.death === "none") branch.death = "none";
       if (run.rules?.bodyMode === "none") branch.bodyMode = "none";
       resolved = resolveEvent(state, room, { eventRules: branch }, {

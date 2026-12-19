@@ -1734,11 +1734,39 @@ $('#safeForm').addEventListener('submit',async e=>{
 $('#safeDialog').addEventListener('cancel',e=>{if($('#safeForm').querySelector('[data-close]').disabled)e.preventDefault()});
 
 function itemRows(list){const restricted=limitedNames();return (list.length?'<div class="table-wrap"><table><thead><tr><th>名称</th><th>ランク</th><th>価格</th><th>所在</th><th>所持者</th><th>操作</th></tr></thead><tbody>'+list.map(x=>'<tr><td class="name">'+esc(x.name)+(waitingItem(x)?' <span class="badge amber">設置待ち</span><div class="muted">'+esc(getName('room',acquiredRoom(x)||data.explorers.find(a=>a.id===x.ownerId)?.locationId))+' · 持ち出し不可</div>':'')+((restricted.has(eventKey(x.name))||restricted.has(eventKey(x.catalogKey)))?' <span class="badge green">イベント限定</span>':'')+(x.location==='shop'&&(restricted.has(eventKey(x.name))||restricted.has(eventKey(x.catalogKey)))&&!x.resale&&!x.recoveredBy&&!x.sourceEventId?' <span class="badge amber">通常販売停止</span>':'')+(x.resale?' <span class="badge">中古</span>':'')+(x.wornBy&&x.wornBy===x.ownerId?' <span class="badge green">着用中</span>':'')+(x.conditionNote?'<div class="muted">'+esc(x.conditionNote)+'</div>':'')+'</td><td>'+statusBadge(x.rank||'未設定')+'</td><td>'+((x.price===''||x.price==null)?'未確定':fmt(x.price))+'</td><td>'+esc(itemLocation(x))+'</td><td>'+esc(getName('explorer',x.ownerId))+'</td><td>'+storageItemAction(x)+(canGiveItem(x)?assistButton('give','',tradeKey(x),'渡す'):'')+'<button class="btn small" data-edit="item" data-id="'+esc(x.id)+'">編集</button></td></tr>').join('')+'</tbody></table></div>':empty('該当するアイテムはありません','検索条件を変えるか、条件をクリアしてください。'))}
-function items(){const list=filteredItems();return heading('アイテム','スペースで区切ると複数の条件で検索できます。','<button class="btn primary" data-bulk="">まとめ買い</button>'+btn('＋ アイテムを登録','add-item'))+itemSearch(list.length)+'<div class="split"><section id="itemResults">'+itemLibrary(list)+'</section><section class="card"><div class="card-head"><h2>ランク価格の参照</h2></div><div class="table-wrap"><table class="ref-table"><thead><tr><th>ランク</th><th>参考範囲（万円）</th></tr></thead><tbody>'+RANKS.map(x=>'<tr><td>'+x+'</td><td>'+RANK_RANGE[x]+'</td></tr>').join('')+'</tbody></table></div><p class="footnote">提案段階では名称・レアリティ・効果だけを決めます。初回購入時に店員AIまたは運営が範囲内の価格を決め、成立時に確定価格を記録します。</p></section></div>'}
+function items(){const list=filteredItems();return heading('アイテム','スペースで区切ると複数の条件で検索できます。','<button class="btn primary" data-bulk="">まとめ買い</button>'+btn('＋ アイテムを登録','add-item'))+carryLimitForm()+itemSearch(list.length)+'<div class="split"><section id="itemResults">'+itemLibrary(list)+'</section><section class="card"><div class="card-head"><h2>ランク価格の参照</h2></div><div class="table-wrap"><table class="ref-table"><thead><tr><th>ランク</th><th>参考範囲（万円）</th></tr></thead><tbody>'+RANKS.map(x=>'<tr><td>'+x+'</td><td>'+RANK_RANGE[x]+'</td></tr>').join('')+'</tbody></table></div><p class="footnote">提案段階では名称・レアリティ・効果だけを決めます。初回購入時に店員AIまたは運営が範囲内の価格を決め、成立時に確定価格を記録します。</p></section></div>'}
 function itemLocation(x){let keeper=data.keepers.find(k=>k.id===x.shopKeeperId);return x.location==='saving'?'設置中：'+getName('room',x.roomId):x.location==='room'?'部屋：'+getName('room',x.roomId):x.location==='explorer'?'探索者の所持':x.location==='shop'?'売買所：'+getName('room',x.roomId)+(keeper?' / '+keeper.name:'') :x.location==='catalog'?'採用済みアイテム':'未設定'}
 function economy(){let savings=data.savings.filter(x=>!x.voided&&!x.archived&&(!query||matchesWords(query,[x.name,x.kind,getName('room',x.roomId),getName('explorer',x.placedBy),x.status,x.notes,x.id]))),keepers=data.keepers.filter(x=>!x.voided&&!x.archived&&(!query||JSON.stringify(x).toLowerCase().includes(query.toLowerCase())));return heading('売買・貯蓄','店員の収支、取引、貯蓄と残留物を管理','<button class="btn primary" data-bulk="">まとめ買い</button><button class="btn" data-store="place">＋ 貯蓄を設置</button>'+btn('手動で記録','add-saving')+btn('＋ 店員','add-keeper'))+searchbar((savings.length+keepers.length)+' 件')+'<div class="grid dash-grid"><section class="card"><div class="card-head"><h2>貯蓄・残留物</h2><button class="link" data-store="place">設置</button></div>'+(savings.length?'<div class="quick-list">'+savings.map(x=>'<div class="quick-item saving-row"><div><strong>'+esc(x.name||x.kind)+' · '+esc(x.status||'未設定')+(installed(x)?' <span class="badge green">連携中</span>':'')+'</strong><small>'+esc(getName('room',x.roomId))+' · 設置者 '+esc(getName('explorer',x.placedBy))+' · '+fmt(x.amount)+(installed(x)?' · 品 '+esc(String(x.itemId).slice(-6)):'')+'</small></div><div class="safe-actions">'+storageActions(x)+'<button class="btn small" data-edit="saving" data-id="'+x.id+'">編集</button></div></div>').join('')+'</div>':empty('貯蓄の記録はありません','貯金箱・タンス・金庫・残留物を記録できます。'))+'</section><section class="card"><div class="card-head"><h2>店員</h2><button class="link" data-action="add-keeper">追加</button></div>'+(keepers.length?'<div class="quick-list">'+keepers.map(x=>'<div class="quick-item"><div><strong>'+esc(x.name)+'</strong><small>'+esc(getName('room',x.roomId))+' · 所持金 '+fmt(x.money)+'</small></div><button class="btn small" data-edit="keeper" data-id="'+x.id+'">編集</button></div>').join('')+'</div>':empty('店員の記録はありません','部屋ごとの店員と所持金を記録できます。'))+'</section></div><section class="card" style="margin-top:18px"><div class="card-head"><h2>身体部位の買取価格（参照・万円）</h2></div><div class="table-wrap"><table class="ref-table"><thead><tr><th>部位</th><th>価格</th></tr></thead><tbody>'+BUYBACK.map(x=>'<tr><td>'+x[0]+'</td><td>'+x[1]+'</td></tr>').join('')+'</tbody></table></div><p class="footnote">両目・両耳・両肺の一括価格は同時売却時のみ。腕・足の一括価格は指がすべて揃っている場合のみ。欠損部位は対象外です。店員の所持金は参考表示のみで、取引は自動確定しません。</p></section><section class="card" style="margin-top:18px"><div class="card-head"><h2>取引・イベント履歴</h2><button class="link" data-action="add-event">出来事を記録</button></div>'+eventPreview()+'</section>'}
 function eventPreview(){let list=data.events.filter(x=>!x.isEventTemplate).slice().sort((a,b)=>(b.at||'').localeCompare(a.at||'')).slice(0,6);return list.length?'<div class="timeline">'+list.map(eventLine).join('')+'</div>':empty('取引・イベントはありません','内容は運営が自由記述で記録します。')}
 function eventLine(e){return '<div class="event"><div class="event-dot"></div><div><p><strong>'+esc(e.title)+'</strong>　'+esc(e.kind||'記録')+'</p><p>'+esc(e.description||'')+'</p><small>'+new Date(e.at).toLocaleString('ja-JP')+' · '+esc(getName('explorer',e.explorerId))+' · '+esc(getName('room',e.roomId))+'</small></div></div>'}
+function carryLimitForm(){
+  const row=data.operatorSettings?.find(x=>x.id==='carry-limits');
+  const valid=n=>Number.isSafeInteger(n)&&n>=0;
+  const base=valid(row?.baseSlots)?row.baseSlots:9;
+  const bag=Math.max(base,valid(row?.bagSlots)?row.bagSlots:14);
+  const input=(name,label,value)=>'<label><span class="field-label">'+label+'</span><input class="field" name="'+name+'" type="number" min="0" step="1" required value="'+value+'"></label>';
+  return '<details class="card" id="carrySettings"><summary style="padding:14px 18px;cursor:pointer"><strong>小物の携帯枠</strong>　通常 '+base+'点 ／ カバンあり '+bag+'点</summary>'+
+    '<form id="carryLimitForm" style="padding:0 18px 16px;max-width:36rem"><p class="field-hint">この点数までは運び方を尋ねません。カバンありは合計の枠数です。複数持っても枠は増えません。着用品は点数に含まず、大型品と設置待ちの家具は個別に扱います。</p><div class="form-grid">'+input('baseSlots','通常（点）',base)+input('bagSlots','カバンあり（点）',bag)+'</div><button type="submit" class="btn">携帯枠を保存</button> <span role="status"></span></form></details>';
+}
+document.addEventListener('submit',async e=>{
+  const form=e.target;
+  if(form.id!=='carryLimitForm')return;
+  e.preventDefault();
+  const button=form.querySelector('button'),status=form.querySelector('[role="status"]');
+  if(button.disabled||!form.reportValidity())return;
+  const baseSlots=form.elements.baseSlots.valueAsNumber,bagSlots=form.elements.bagSlots.valueAsNumber;
+  if(![baseSlots,bagSlots].every(n=>Number.isSafeInteger(n)&&n>=0)||bagSlots<baseSlots){status.textContent='0以上の整数で、カバンありは通常枠以上にしてください。';return}
+  const audit={id:id(),at:time(),action:'小物の携帯枠を変更',type:'アイテム',label:'携帯枠',details:'通常 '+baseSlots+'点、カバンあり '+bagSlots+'点',actor:$('#operator').textContent};
+  button.disabled=true;
+  try{
+    data=await queuedSave(latest=>{
+      const row=latest.operatorSettings?.find(x=>x.id==='carry-limits');
+      return {operatorSettings:[{...row,id:'carry-limits',baseSlots,bagSlots,_version:row?._version||0}],audit:[audit]};
+    });
+    if(page==='items'){render();$('#carrySettings').open=true;$('#carryLimitForm [role="status"]').textContent='保存しました。次の所持判定から適用します。'}
+  }catch(err){status.textContent=err.message}finally{button.disabled=false}
+});
+
 function eventFrequencyForm(){
   const setting=data.operatorSettings?.find(row=>row.id==='event-frequency');
   const rate=setting?.percent;
@@ -1800,7 +1828,7 @@ const eventKey=v=>String(v||'').normalize('NFKC').trim().toLocaleLowerCase('ja')
 function rewardProducts(){return data.items.filter(x=>!x.voided&&!x.archived&&x.location==='catalog'&&eventKey(x.name))}
 function limitedNames(){return new Set(rewardProducts().filter(x=>x.eventOnly).flatMap(x=>[eventKey(x.catalogKey),eventKey(x.name)]).filter(Boolean))}
 function itemLimitField(x){
-  return '<div class="full rule-box" id="limitBox" '+(x?.location==='catalog'?'':'hidden')+'><label class="check"><input type="checkbox" name="eventOnly" '+(x?.eventOnly?'checked':'')+'>イベント限定獲得</label><p class="field-hint">イベントの指定報酬としてのみ新規出現します。通常の入荷・補充を止めます。拾得品の売却や中古品の購入は可能です。</p></div>';
+  return '<label class="full"><span class="field-label">携帯時の分類</span><select class="field" name="carrySize">'+[['','自動（採用品の設定・名称・説明）'],['small','小物'],['bag','カバン'],['large','大型品']].map(([value,label])=>'<option value="'+value+'" '+(x?.carrySize===value?'selected':'')+'>'+label+'</option>').join('')+'</select></label><div class="full rule-box" id="limitBox" '+(x?.location==='catalog'?'':'hidden')+'><label class="check"><input type="checkbox" name="eventOnly" '+(x?.eventOnly?'checked':'')+'>イベント限定獲得</label><p class="field-hint">イベントの指定報酬としてのみ新規出現します。通常の入荷・補充を止めます。拾得品の売却や中古品の購入は可能です。</p></div>';
 }
 function eventLabel(x,items){
   const r=x.eventRules||{};
@@ -1839,7 +1867,8 @@ function eventPanel(x){
       area('見送り時（無視・断念して通過）','ev_skipScene',r.skipScene,true,'例　何もせず出口を通ると、鐘が一度鳴る。')+
       note('各300字まで。失敗時が空欄なら本文にある失敗の影響を使い、見送り時が空欄ならそのまま通過します。結末欄の変更は進行中のイベントにも適用されます。'),true)+
     group('成功時の報酬・所持金',pick('reward','アイテム報酬',[['ai','内容に沿ってAI判断'],['items','指定した品を探索者に渡す'],['none','アイテムなし']])+
-      field('moneyDelta','所持金の増減（万円）','number','空欄はAI、0は変化なし')+
+      field('moneyDelta','成功時の所持金の増減（万円）','number','空欄はAI、0は変化なし')+
+      field('failureLoss','失敗時に失う金額（万円）','number','空欄は失敗時の描写に従う')+
       row('prizeFields',note('クリア行動をした探索者の所持品に、選んだ品が各1点入ります。最大4種類です。')+
         '<input class="field full" type="search" id="prizeSearch" aria-label="報酬を検索" placeholder="品名で絞り込み"><div class="full prize-list">'+(productList||'先に「アイテム」で採用済みの品を登録してください。')+'</div><div class="full field-hint" id="prizeSummary"></div>')+
       note('所持金を減らすときはマイナスで指定します。'),true)+
@@ -1911,7 +1940,7 @@ function readRules(f,x){
   if(r.bodyMode!=='set'){delete r.lose;delete r.restore}
   if(!['existing','new'].includes(r.warp))for(const k of ['direction','distance','warpMin','warpMax','noTarget'])delete r[k];
   for(const [k,v] of Object.entries(r))if(!chanceKeys.includes(k)&&typeof v==='number'&&(!Number.isSafeInteger(v)||(k!=='moneyDelta'&&v<0)||
-    (k==='moneyDelta'&&Math.abs(v)>100000000)||(/depth|distance|warp/i.test(k)&&v>10000)))throw Error('条件は整数で指定してください。深度と移動幅は0〜10000、所持金の増減は±1億万円までです。');
+    (['moneyDelta','failureLoss'].includes(k)&&Math.abs(v)>100000000)||(/depth|distance|warp/i.test(k)&&v>10000)))throw Error('条件は整数で指定してください。深度と移動幅は0〜10000、所持金の増減は±1億万円までです。');
   for(const [lo,hi] of [['minDepth','maxDepth'],['minPrice','maxPrice'],['minMoney','maxMoney'],['warpMin','warpMax']])if(r[lo]>r[hi])throw Error('条件の下限が上限を超えています。');
   const parts=k=>String(r[k]||'').split(/[,、]/u).map(s=>s.trim()).filter(Boolean);
   for(const [a,b] of [['hasItems','noItems'],['missing','intact'],['lose','restore']])if(parts(a).some(v=>parts(b).includes(v)))throw Error('相反する条件に同じ品や部位が指定されています。');
