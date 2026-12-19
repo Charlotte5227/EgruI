@@ -16,7 +16,9 @@ export const settings = (state) => state.operatorSettings?.find((x) => x.id === 
 const itemInfo = ({ name, effect, rank, wornBy, ownerId, conditionNote, carrySize }) => ({ name, effect, rank, ...(carrySize?{carrySize}:{}), ...(wornBy && wornBy===ownerId ? {worn:true}:{}), ...(conditionNote?{condition:conditionNote}:{}) });
 function describeItem(item, catalog) {
   const template = catalog.get(itemKey(item.catalogKey || item.name));
-  return itemInfo({...item, effect:item.effect?.trim() || template?.effect || "", carrySize:item.carrySize || template?.carrySize});
+  const info = itemInfo({...item, effect:item.effect?.trim() || template?.effect || "", carrySize:item.carrySize || template?.carrySize});
+  if (Number.isSafeInteger(template?.carryBonus) && template.carryBonus >= 0) info.carryBonus = template.carryBonus;
+  return info;
 }
 const itemCatalog = state => new Map(catalogItems(state).map(item => [itemKey(item.catalogKey || item.name), item]));
 export function body(state, explorer) {

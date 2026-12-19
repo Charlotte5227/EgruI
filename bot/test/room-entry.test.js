@@ -1958,13 +1958,13 @@ test("event inventory questions read the owner's ledger without advancing or usi
 
 test("bag thresholds apply to actual small items, at purchase and after an operator edit",async()=>{
   const {carryLimits,standardLoad,inventoryCapacity}=await import("../src/carrying.js");
-  const item={name:"鉛筆"}, bag={name:"潜り屋の防水鞄"};
+  const item={name:"鉛筆"}, bag={name:"普通のカバン"};
   const info={carried:Array(9).fill(item)};
   assert.equal(standardLoad(info),true);
   assert.equal(standardLoad(info,item),false);
   info.carried.push(bag,...Array(5).fill(item));
   assert.equal(standardLoad(info),true);
-  assert.deepEqual(inventoryCapacity(info),{count:14,limit:14,allSmall:true,hasBag:true});
+  assert.deepEqual(inventoryCapacity(info),{count:14,limit:14,allSmall:true,sourceName:"普通のカバン",bonus:5});
   assert.equal(standardLoad(info,item),false);
   assert.equal(standardLoad(info,{name:"タンス"}),false);
   info.carryLimits=carryLimits({operatorSettings:[{id:"carry-limits",baseSlots:4,bagSlots:16}]});
@@ -1973,6 +1973,38 @@ test("bag thresholds apply to actual small items, at purchase and after an opera
   assert.equal(inventoryCapacity(info).limit,16);
   info.carried=info.carried.filter(x=>x.name==="鉛筆");
   assert.equal(inventoryCapacity(info).limit,4);
+});
+
+test("catalog capacity settings reach existing possessions, prospective purchases and floor pickups", async () => {
+  const {body,roomView}=await import("../src/perception.js");
+  const {inventoryCapacity,standardLoad}=await import("../src/carrying.js");
+  const bag={id:"template",name:"潜り屋の防水鞄",location:"catalog"};
+  const actor={id:"a"},room={id:"r",keeperId:"k"};
+  const state={keepers:[{id:"k",roomId:"r"}],items:[bag,
+    {id:"held",ownerId:"a",name:bag.name,location:"explorer"},
+    {id:"sale",roomId:"r",shopKeeperId:"k",name:bag.name,location:"shop"},
+    {id:"floor",roomId:"r",name:bag.name,location:"room"}]};
+  const carried=()=>body(state,actor);
+  assert.equal(inventoryCapacity(carried()).limit,12);
+  for(const n of [7,0,null]){
+    bag.carryBonus=n;
+    const expected=9+(n??3);
+    assert.equal(inventoryCapacity(carried()).limit,expected);
+    const view=roomView(state,room);
+    const load={carried:Array.from({length:expected},()=>({name:"鉛筆"}))};
+    for(const extra of [view.floor[0],view.keeper.goods[0]]){
+      assert.equal(inventoryCapacity(load,extra).limit,expected);
+      assert.equal(standardLoad(load,extra),true);
+    }
+  }
+  state.items.push({id:"ring",name:"旅人の指輪",location:"catalog",carryBonus:6},
+    {id:"worn",ownerId:"a",name:"旅人の指輪",location:"explorer",wornBy:"a"});
+  assert.equal(inventoryCapacity(carried()).limit,15);
+  assert.equal(inventoryCapacity(carried()).sourceName,"旅人の指輪");
+  state.items.at(-1).conditionNote="使用不能";
+  assert.equal(inventoryCapacity(carried()).limit,12);
+  state.items[1].location="room";
+  assert.equal(inventoryCapacity(carried()).limit,9);
 });
 
 test("price-band encounters remain optional, editable, and settle only the actual outcome",async t=>{

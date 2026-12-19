@@ -1739,14 +1739,65 @@ function itemLocation(x){let keeper=data.keepers.find(k=>k.id===x.shopKeeperId);
 function economy(){let savings=data.savings.filter(x=>!x.voided&&!x.archived&&(!query||matchesWords(query,[x.name,x.kind,getName('room',x.roomId),getName('explorer',x.placedBy),x.status,x.notes,x.id]))),keepers=data.keepers.filter(x=>!x.voided&&!x.archived&&(!query||JSON.stringify(x).toLowerCase().includes(query.toLowerCase())));return heading('売買・貯蓄','店員の収支、取引、貯蓄と残留物を管理','<button class="btn primary" data-bulk="">まとめ買い</button><button class="btn" data-store="place">＋ 貯蓄を設置</button>'+btn('手動で記録','add-saving')+btn('＋ 店員','add-keeper'))+searchbar((savings.length+keepers.length)+' 件')+'<div class="grid dash-grid"><section class="card"><div class="card-head"><h2>貯蓄・残留物</h2><button class="link" data-store="place">設置</button></div>'+(savings.length?'<div class="quick-list">'+savings.map(x=>'<div class="quick-item saving-row"><div><strong>'+esc(x.name||x.kind)+' · '+esc(x.status||'未設定')+(installed(x)?' <span class="badge green">連携中</span>':'')+'</strong><small>'+esc(getName('room',x.roomId))+' · 設置者 '+esc(getName('explorer',x.placedBy))+' · '+fmt(x.amount)+(installed(x)?' · 品 '+esc(String(x.itemId).slice(-6)):'')+'</small></div><div class="safe-actions">'+storageActions(x)+'<button class="btn small" data-edit="saving" data-id="'+x.id+'">編集</button></div></div>').join('')+'</div>':empty('貯蓄の記録はありません','貯金箱・タンス・金庫・残留物を記録できます。'))+'</section><section class="card"><div class="card-head"><h2>店員</h2><button class="link" data-action="add-keeper">追加</button></div>'+(keepers.length?'<div class="quick-list">'+keepers.map(x=>'<div class="quick-item"><div><strong>'+esc(x.name)+'</strong><small>'+esc(getName('room',x.roomId))+' · 所持金 '+fmt(x.money)+'</small></div><button class="btn small" data-edit="keeper" data-id="'+x.id+'">編集</button></div>').join('')+'</div>':empty('店員の記録はありません','部屋ごとの店員と所持金を記録できます。'))+'</section></div><section class="card" style="margin-top:18px"><div class="card-head"><h2>身体部位の買取価格（参照・万円）</h2></div><div class="table-wrap"><table class="ref-table"><thead><tr><th>部位</th><th>価格</th></tr></thead><tbody>'+BUYBACK.map(x=>'<tr><td>'+x[0]+'</td><td>'+x[1]+'</td></tr>').join('')+'</tbody></table></div><p class="footnote">両目・両耳・両肺の一括価格は同時売却時のみ。腕・足の一括価格は指がすべて揃っている場合のみ。欠損部位は対象外です。店員の所持金は参考表示のみで、取引は自動確定しません。</p></section><section class="card" style="margin-top:18px"><div class="card-head"><h2>取引・イベント履歴</h2><button class="link" data-action="add-event">出来事を記録</button></div>'+eventPreview()+'</section>'}
 function eventPreview(){let list=data.events.filter(x=>!x.isEventTemplate).slice().sort((a,b)=>(b.at||'').localeCompare(a.at||'')).slice(0,6);return list.length?'<div class="timeline">'+list.map(eventLine).join('')+'</div>':empty('取引・イベントはありません','内容は運営が自由記述で記録します。')}
 function eventLine(e){return '<div class="event"><div class="event-dot"></div><div><p><strong>'+esc(e.title)+'</strong>　'+esc(e.kind||'記録')+'</p><p>'+esc(e.description||'')+'</p><small>'+new Date(e.at).toLocaleString('ja-JP')+' · '+esc(getName('explorer',e.explorerId))+' · '+esc(getName('room',e.roomId))+'</small></div></div>'}
+function defaultItemBonus(item,base,bag){
+  if(item.name==='潜り屋の防水鞄')return 3;
+  const isBag=item.carrySize==='bag'||(!item.carrySize&&/(?:かばん|カバン|鞄|バッグ|バックパック|リュック(?:サック)?)$/u.test(item.name));
+  return isBag?bag-base:0;
+}
+function carryBonusForm(base,bag){
+  const products=rewardProducts().sort((a,b)=>a.name.localeCompare(b.name,'ja'));
+  const options=products.map(item=>{
+    const fallback=defaultItemBonus(item,base,bag);
+    const custom=Number.isSafeInteger(item.carryBonus)&&item.carryBonus>=0;
+    return '<option value="'+esc(item.id)+'" data-default="'+fallback+'" data-bonus="'+(custom?item.carryBonus:'')+'">'+esc(item.name)+'（＋'+(custom?item.carryBonus:fallback)+'点）</option>';
+  }).join('');
+  return '<form id="itemCarryBonus" style="padding:0 18px 16px;max-width:36rem"><div class="form-grid">'+
+    '<label><span class="field-label">採用済みアイテム</span><select class="field" name="product" required><option value="">品を選択</option>'+options+'</select></label>'+
+    '<label><span class="field-label">携帯枠の増加量（＋点）</span><input class="field" name="bonus" type="number" min="0" step="1" disabled></label></div>'+
+    '<p class="field-hint">基本枠に加算します。0で加算なし、空欄で標準値に戻ります。複数持っている場合は最大の加算を一つ使います。</p>'+
+    '<button type="submit" class="btn" disabled>この品の加算を保存</button> <span role="status"></span></form>';
+}
+document.addEventListener('change',e=>{
+  const select=e.target.closest('#itemCarryBonus select');
+  if(!select)return;
+  const form=select.form,option=select.selectedOptions[0],amount=form.elements.bonus;
+  amount.disabled=form.querySelector('button').disabled=!select.value;
+  amount.value=option.dataset.bonus||'';
+  amount.placeholder=select.value?'標準：＋'+option.dataset.default+'点':'';
+  form.querySelector('[role="status"]').textContent='';
+});
+document.addEventListener('submit',async e=>{
+  const form=e.target;
+  if(form.id!=='itemCarryBonus')return;
+  e.preventDefault();
+  const button=form.querySelector('button'),status=form.querySelector('[role="status"]');
+  if(button.disabled||!form.reportValidity())return;
+  const productId=form.elements.product.value,field=form.elements.bonus;
+  const bonus=field.value===''?null:field.valueAsNumber;
+  if(bonus!==null&&(!Number.isSafeInteger(bonus)||bonus<0)){status.textContent='0以上の整数を指定してください。';return}
+  button.disabled=form.elements.product.disabled=field.disabled=true;
+  try{
+    data=await queuedSave(latest=>{
+      const item=latest.items.find(x=>x.id===productId&&x.location==='catalog'&&!x.archived&&!x.voided);
+      if(!item)throw Error('この品は採用済み一覧にありません。もう一度品を選んでください。');
+      const audit={id:id(),at:time(),action:'携帯枠の加算を設定',type:'アイテム',label:item.name,details:bonus===null?'標準値':'＋'+bonus+'点',actor:$('#operator').textContent};
+      return {items:[{...item,carryBonus:bonus,_version:item._version||0}],audit:[audit]};
+    });
+    if(page==='items'){
+      render();$('#carrySettings').open=true;
+      const select=$('#itemCarryBonus select');select.value=productId;select.dispatchEvent(new Event('change',{bubbles:true}));
+      $('#itemCarryBonus [role="status"]').textContent='保存しました。すでに所持している同じ品にも適用されます。';
+    }
+  }catch(err){status.textContent=err.message}finally{button.disabled=form.elements.product.disabled=field.disabled=false}
+});
 function carryLimitForm(){
   const row=data.operatorSettings?.find(x=>x.id==='carry-limits');
   const valid=n=>Number.isSafeInteger(n)&&n>=0;
   const base=valid(row?.baseSlots)?row.baseSlots:9;
   const bag=Math.max(base,valid(row?.bagSlots)?row.bagSlots:14);
   const input=(name,label,value)=>'<label><span class="field-label">'+label+'</span><input class="field" name="'+name+'" type="number" min="0" step="1" required value="'+value+'"></label>';
-  return '<details class="card" id="carrySettings"><summary style="padding:14px 18px;cursor:pointer"><strong>小物の携帯枠</strong>　通常 '+base+'点 ／ カバンあり '+bag+'点</summary>'+
-    '<form id="carryLimitForm" style="padding:0 18px 16px;max-width:36rem"><p class="field-hint">この点数までは運び方を尋ねません。カバンありは合計の枠数です。複数持っても枠は増えません。着用品は点数に含まず、大型品と設置待ちの家具は個別に扱います。</p><div class="form-grid">'+input('baseSlots','通常（点）',base)+input('bagSlots','カバンあり（点）',bag)+'</div><button type="submit" class="btn">携帯枠を保存</button> <span role="status"></span></form></details>';
+  return '<details class="card" id="carrySettings"><summary style="padding:14px 18px;cursor:pointer"><strong>小物の携帯枠</strong>　通常 '+base+'点</summary>'+carryBonusForm(base,bag)+
+    '<form id="carryLimitForm" style="padding:0 18px 16px;max-width:36rem"><p class="field-hint">この点数までは運び方を尋ねません。個別設定のない一般のカバンには下の合計枠を使います。潜り屋の防水鞄の標準加算は＋3点です。着用品は点数に含まず、大型品と設置待ちの家具は個別に扱います。</p><div class="form-grid">'+input('baseSlots','通常（点）',base)+input('bagSlots','未指定の一般のカバン（合計点）',bag)+'</div><button type="submit" class="btn">携帯枠を保存</button> <span role="status"></span></form></details>';
 }
 document.addEventListener('submit',async e=>{
   const form=e.target;
@@ -1828,7 +1879,7 @@ const eventKey=v=>String(v||'').normalize('NFKC').trim().toLocaleLowerCase('ja')
 function rewardProducts(){return data.items.filter(x=>!x.voided&&!x.archived&&x.location==='catalog'&&eventKey(x.name))}
 function limitedNames(){return new Set(rewardProducts().filter(x=>x.eventOnly).flatMap(x=>[eventKey(x.catalogKey),eventKey(x.name)]).filter(Boolean))}
 function itemLimitField(x){
-  return '<label class="full"><span class="field-label">携帯時の分類</span><select class="field" name="carrySize">'+[['','自動（採用品の設定・名称・説明）'],['small','小物'],['bag','カバン'],['large','大型品']].map(([value,label])=>'<option value="'+value+'" '+(x?.carrySize===value?'selected':'')+'>'+label+'</option>').join('')+'</select></label><div class="full rule-box" id="limitBox" '+(x?.location==='catalog'?'':'hidden')+'><label class="check"><input type="checkbox" name="eventOnly" '+(x?.eventOnly?'checked':'')+'>イベント限定獲得</label><p class="field-hint">イベントの指定報酬としてのみ新規出現します。通常の入荷・補充を止めます。拾得品の売却や中古品の購入は可能です。</p></div>';
+  return '<label class="full"><span class="field-label">携帯時の分類</span><select class="field" name="carrySize">'+[['','自動（採用品の設定・名称・説明）'],['small','小物'],['bag','カバン'],['large','大型品']].map(([value,label])=>'<option value="'+value+'" '+(x?.carrySize===value?'selected':'')+'>'+label+'</option>').join('')+'</select></label><div class="full rule-box" id="limitBox" '+(x?.location==='catalog'?'':'hidden')+'><label><span class="field-label">携帯枠の増加量（＋点）</span><input class="field" name="carryBonus" type="number" min="0" step="1" value="'+esc(x?.carryBonus??'')+'" placeholder="空欄は標準値"></label><label class="check"><input type="checkbox" name="eventOnly" '+(x?.eventOnly?'checked':'')+'>イベント限定獲得</label><p class="field-hint">イベントの指定報酬としてのみ新規出現します。通常の入荷・補充を止めます。拾得品の売却や中古品の購入は可能です。</p></div>';
 }
 function eventLabel(x,items){
   const r=x.eventRules||{};
@@ -2251,6 +2302,8 @@ if(kind==='item'){
       throw Error('元の入手部屋と現在地が異なります。所在を確認し、補正する場合は「部屋」に現在地を明示してください。');
     x.roomId=owner.locationId;
   }
+  if(x.location!=='catalog'||x.carryBonus==='')x.carryBonus=null;
+  if(x.carryBonus!=null&&(!Number.isSafeInteger(x.carryBonus)||x.carryBonus<0))throw Error('携帯枠の増加量は0以上の整数で指定してください。');
   x.eventOnly=x.location==='catalog'&&!!x.eventOnly;
   if(x.location==='catalog'){
     x.name=x.name.trim();
